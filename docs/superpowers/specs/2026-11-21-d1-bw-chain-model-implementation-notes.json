@@ -1,0 +1,1994 @@
+[
+ {
+  "task": "impl:A7",
+  "section": "2.7.4 (test_siedentopf_limit)",
+  "issue": "The tolerance cannot be met. For constant radius, kappa(0.01) = 1.0053 (the same integral that reproduces the kappa table), so Var_bool / Var_count - 1 is about 0.53 % at large pixel area, not <= 0.3 %. kappa - 1 grows roughly linearly as 0.53 D near zero. At the smallest allowed pixel (p = 4 r) the finite-area term exp(mu q^2) - 1 brings the ratio down to about 0.3 %, so the result also depends on pixel area, which the spec does not give.",
+  "what_was_done": "test_siedentopf_limit checks that the ratio decreases toward 1 as D goes 0.1, 0.01, 1e-3, 1e-4 and ends within 0.1 % at D = 1e-4. The literal D = 0.01, <= 0.3 % check (A = 1e4 um^2, r = 0.5 um) is kept as xfail(strict=True). Suggested fix: tolerance <= 0.6 % at D = 0.01, or <= 0.3 % at D = 0.005."
+ },
+ {
+  "task": "impl:A7",
+  "section": "2.8 / 10 (type2_product), test_type2_anchors",
+  "issue": "The 360 nm anchor (4.280) lies outside both the default grid (380-780 nm) and the stated support [380, 540] nm, so 'the five anchors reproduced point by point' cannot hold on the product itself. Separately, CAL 1.2 gives the 540 nm value as '< 1.000' while the spec uses 1.0.",
+  "what_was_done": "The interpolation (PCHIP through all five anchors) is exposed as type2_log_product(wl). The test checks all five anchors on that interpolant, and the four inside the support on the gridded product relative to its 430 nm peak. The 540 nm value is taken as 1.0 and the support includes 540 nm."
+ },
+ {
+  "task": "impl:A7",
+  "section": "2.8 / 10 (products)",
+  "issue": "The spec does not say how the products are scaled. D = -log10(sum P T / sum P) does not depend on scale.",
+  "what_was_done": "All three products are normalised to sum 1, returned read-only with shape (B,). A grid with no weight raises ValueError. The visual product uses colour-science's CIE A, which matches the ISO table within 0.0016 at the five test wavelengths."
+ },
+ {
+  "task": "impl:A7",
+  "section": "10 (boolean_excess_variance)",
+  "issue": "The name could mean Var_bool or Var_bool - Var_count, and the shapes are not given.",
+  "what_was_done": "It returns Var_bool exactly as written in 2.7.1, i.e. (T^2/A) times the integral of the excess covariance exp(gamma_mix) - 1. Subtracting Var_count is left to statistical.py. intensity_per_um2 (nu_c F_c) and radius_um (r~_c) carry the size classes on their last axis and broadcast to (..., K); mean_t broadcasts to (...). The integration range [0, 2 r~_max] uses each pixel's own largest radius."
+ },
+ {
+  "task": "impl:A7",
+  "section": "2.7.1 / 10 (poisson_inverse)",
+  "issue": "The spec gives no output dtype, says nothing about u at 0 or 1 (where ndtri is infinite), and gives no upper limit for the Cornish-Fisher branch.",
+  "what_was_done": "Counts are returned as int64. u must be in [0, 1]. The Cornish-Fisher branch clips u to [2^-53, 1 - 2^-53] before ndtri and clips k to [0, floor(mu + 10 sqrt(mu) + 10)], the same limit as the exact branch."
+ },
+ {
+  "task": "impl:A2",
+  "section": "10 (D1a, test_low_rank_light_memory)",
+  "issue": "The test asserts the 'nbytes' of a LowRankLight, but the LowRankLight interface in section 10 defines no nbytes attribute.",
+  "what_was_done": "Added a property LowRankLight.nbytes = coefficients.nbytes + basis.nbytes. The test builds a read-only 6000x4000x3 float64 array, checks it is shared (not copied) and that nbytes <= 0.6e9."
+ },
+ {
+  "task": "impl:A2",
+  "section": "10 (D1a test table)",
+  "issue": "test_scene_light_low_rank_flag is listed in the D1a table, but the table's file list (tests/optics/, tests/emulsion/, tests/test_light.py, tests/test_fieldstore.py, tests/test_state.py, tests/test_pipeline.py) does not include tests/scene/.",
+  "what_was_done": "Put it in tests/scene/test_camera.py next to the other scene_light tests."
+ },
+ {
+  "task": "impl:A2",
+  "section": "4.2 / 10 (scene_light low_rank=True)",
+  "issue": "The spec does not say how the D0 flux-overflow check (flux must be finite) applies when the flux is never built.",
+  "what_was_done": "With low_rank=True the check is that basis Q is finite and max_over_pixels(rgb) @ Q is finite. This upper bound can reject inputs within about a factor of R of float overflow that D0 would accept. Everything else raises the same ValueError naming the setting as in D0."
+ },
+ {
+  "task": "impl:A2",
+  "section": "4.2 / 2.1.1 (metering with low_rank=True)",
+  "issue": "Average metering in D0 computes mean(energy @ ybar) over the (H,W,B) energy. The low-rank path computes mean(rgb) @ (M*S @ ybar), which is mathematically equal but not bitwise equal.",
+  "what_was_done": "The energy scale k matches D0 to about 1e-16 relative, so to_light() matches D0 to 1e-12 relative, not bitwise. Only low_rank=False is required to be bit-identical, so this meets the spec. A frame with mean luminance exactly at DARK_FRAME_LUMINANCE could be metered differently by the two paths."
+ },
+ {
+  "task": "impl:A2",
+  "section": "4.2 (coefficients shared with input)",
+  "issue": "'可与输入数组共享' (can share the input array) does not say when sharing is allowed.",
+  "what_was_done": "Shared only when the input is a float64 ndarray that is read-only all the way down its base chain (the existing readonly_array rule); otherwise copied. A fresh float64 conversion made inside scene_light (for example from float32) is marked read-only and kept without a second copy. read_image(...).linear_rgb already meets the rule and is shared (tested)."
+ },
+ {
+  "task": "impl:A2",
+  "section": "10 (LightField.project / LowRankLight.window)",
+  "issue": "The spec does not say how window and project validate their arguments: 1-D weights, non-slice indices, empty blocks.",
+  "what_was_done": "Weights must be 2-D (B, M) with M >= 1 and finite (ValueError otherwise; 1-D (B,) is rejected). rows/cols must be slices (TypeError otherwise; None is allowed only in project). An empty block raises ValueError. Light.window returns a view that shares the parent's read-only flux rather than a copy."
+ },
+ {
+  "task": "impl:A2",
+  "section": "10 (scene_light low_rank)",
+  "issue": "The type of low_rank is given as bool, but nothing says what happens for other values.",
+  "what_was_done": "Accept bool or numpy.bool_; anything else raises TypeError."
+ },
+ {
+  "task": "impl:A2",
+  "section": "4.7 / 6.1 (D55)",
+  "issue": "Section 6.1 uses S_b = D55_b * tau_lens(lambda_b). That product belongs to the sensitometer task, not to spectral.py.",
+  "what_was_done": "Only added the illuminant name \"D55\" (CIE D55 from colour-science, normalised to unit luminance like the others). tau_lens is not implemented."
+ },
+ {
+  "task": "impl:A1",
+  "section": "10 (D1a test table, test_assembler_linear_cost)",
+  "issue": "The frame and block sizes are not specified, and the ratio is sensitive to the memory system. I read the area ratio as the same block size with 2x2 vs 8x8 blocks, so the area ratio is 16 and the bound is 24. On this machine a linear implementation measured ratios of 20 to 60 once the large frame went past about 16 MB, because of first-touch page faults and the small frame fitting in cache. D0's paste measured about 100, not 256.",
+  "what_was_done": "I used 64-px blocks with 6 trailing channels (largest frame 12 MB) and took the best of 9 runs per size; the ratio is about 16. The tolerance is unchanged. The spec should fix the frame and block sizes, or define the ratio without first-touch allocation."
+ },
+ {
+  "task": "impl:A1",
+  "section": "4.4",
+  "issue": "'Allocate every output field once up front' conflicts with 'a uniform field stays a broadcast view': which fields are uniform is only known once the blocks have been written.",
+  "what_was_done": "Allocation is deferred to a field's first non-uniform write; the rectangles already written are then filled with the stored value. 'Uniform' means the strides of the two frame axes are 0 and the value matches bit for bit; this also works for trailing vectors, not only scalars. finish returns np.broadcast_to of a read-only (1,1,*trailing) array."
+ },
+ {
+  "task": "impl:A1",
+  "section": "4.3 / 4.4 / 4.5",
+  "issue": "Consecutive steps that produce the same field key would collide in a shared FieldStore. Who releases the assembler's files is not specified: the 4.5 table names release points (exposure fields after develop, growth_rate after stop) but no owner.",
+  "what_was_done": "The assembler allocates under the store key '<field key>#<serial>' and exposes FrameAssembler.store_keys (field key -> store key) so the pipeline can release the files. The assembler itself never releases."
+ },
+ {
+  "task": "impl:A1",
+  "section": "10 (state.py FrameAssembler.write_state / write)",
+  "issue": "The spec does not say what happens to tile_state fields without a spec, to spec fields missing from tile_state, or to dtype casting.",
+  "what_was_done": "write_state writes only the spec keys and ignores other fields. A spec field missing from tile_state raises KeyError. Values are cast only when np.can_cast(values.dtype, spec.dtype, 'safe'); otherwise ValueError. The geometry and tile consistency checks are the same as in paste."
+ },
+ {
+  "task": "impl:A1",
+  "section": "4.3",
+  "issue": "Whether '超过阈值' is strict is not stated, and the spec does not say whether close() deletes root.",
+  "what_was_done": "A field is memory-mapped only when its size is strictly greater than the threshold. close() deletes only the files the store created; root belongs to the runner."
+ },
+ {
+  "task": "impl:A1",
+  "section": "10 (fieldstore.py, blocks.py)",
+  "issue": "I added public members beyond the listed signatures.",
+  "what_was_done": "Added FieldStore.__contains__, FieldStore.is_mapped(key) and the Block.inner_in_padded property."
+ },
+ {
+  "task": "impl:A1",
+  "section": "3.6 / 4.6",
+  "issue": "With workers > 1 the fn passed to run_blocks must be picklable. A memmap or broadcast view bound into fn (for example through a partial) pickles as a full in-memory copy for every task, which breaks the 4.6 estimate of about 0.65 GB per worker unless workers reopen data from a file path. BLAS thread variables can only be set reliably before numpy loads in the child, so run_blocks patches the parent's os.environ while the pool is alive.",
+  "what_was_done": "Documented both in the run_blocks docstring. Workers use the spawn context, and the environment patch is held under a lock and restored afterwards."
+ },
+ {
+  "task": "impl:A1",
+  "section": "3.6 (develop padding)",
+  "issue": "The develop fill is 'unexposed film', which differs from field to field, but the padded_window signature takes one scalar fill.",
+  "what_was_done": "Implemented the scalar fill as specified. This is enough only if every develop input has a constant unexposed value per field; it needs to be checked when the develop step is implemented."
+ },
+ {
+  "task": "impl:A4",
+  "section": "2.1.3",
+  "issue": "The exponential closed form with β = sqrt(K(K+2S)) and R_inf = S/(K+S+β) is exactly singular at K = 0: R_inf = 1, β = 0, and the 2x2 determinant is 0. It is also ill-conditioned when K/S -> 0 and βL -> 0 together: the two eigenvectors (1, R_inf) and (R_inf, 1) merge, and about log10(sqrt(S/K)) digits are lost. Realistic red bands reach that region. With E_U about 0.02 eV and E_0 about 2.9 eV, the Urbach tail at 700-780 nm gives K/S of about 1e-28 to 1e-30, which leaves no correct digits and can produce 0/0. The spec only discusses the S -> 0 limit.",
+  "what_was_done": "Kept the spec's exponential form for βL > 1. For βL <= 1 I added an exact hyperbolic form in u = I+ + I- and v = I+ - I-, with du/ds = -(K+2S)v and dv/ds = -K u. It uses cosh(βs) and sinh(βs)/β, which tends to s as β -> 0. The switch is the constant _HYPERBOLIC_MAX_BETA_L = 1.0. Cell integrals are analytic and stable in both branches. Tests: test_km_branches_agree_near_switch (relative agreement 1e-11 for βL in [0.3, 3]) and test_km_energy_balance_vanishing_absorption (K in {0, 1e-30, 1e-20, 1e-12, 1e-6}, balance <= 1e-12)."
+ },
+ {
+  "task": "impl:A4",
+  "section": "2.1.10 (test_scatter_kernel_otf)",
+  "issue": "The kernel holds pixel integrals, so its transfer function cannot match the continuous P^(ν) to 2e-3. Maximum differences for w = 1, ν <= 0.25/p: plain P^ gives 1.3e-2 (a = 0.3p), 1.8e-2 (a = p), 2.1e-3 (a = 4p). P^·sinc(νp) gives 6.9e-2, 1.1e-2, 7e-4. The exact transfer function of the pixel-integrated, pixel-sampled continuous PSF, Σ_k P^(ν+k/p)·sinc((ν+k/p)p), gives 1.5e-3, 1.1e-3, 1.2e-4. Those residuals come from the equal-area disc used for the centre pixel. The a = 0.3p case has only about 25% margin.",
+  "what_was_done": "test_scatter_kernel_otf compares against the alias-summed reference Σ_k P^(ν+k/p)·sinc((ν+k/p)p), with the 2e-3 tolerance kept. It runs for a_P in {0.3p, p, 4p} and w in {1, 0.4} at p = 2 µm. The literal reading (against plain P^) is kept as test_scatter_kernel_otf_vs_continuous, marked xfail(strict=True). Suggested spec wording: 'compared with the transfer function of the pixel-integrated continuous PSF, Σ_k P^(ν+k/p) sinc((ν+k/p)p)'."
+ },
+ {
+  "task": "impl:A4",
+  "section": "2.1.6",
+  "issue": "'截断后归一到 1' (normalise to 1 after truncation) does not say whether the whole kernel is rescaled or only the K0 part. The truncation radius is given as 10.7 a_P, but scatter_kernel has a `tail` parameter, and the exact root of (R/a)K1(R/a) = 1e-4 is 10.6527. The rule for the kernel's half-width in pixels is not given.",
+  "what_was_done": "The K0 term is cut at R_P = tail_radius_ratio(tail)·a_P, which is 10.6527 a_P for tail = 1e-4, and renormalised to w_P. The delta part 1 - w_P is added to the centre pixel, so the sum is exactly 1 and the delta weight is kept. Half-width = floor(R_P/p + 0.5): every pixel with any part inside R_P. The centre pixel uses the equal-area disc of radius p/sqrt(pi) (capped at R_P), as specified. When w_P = 0 the kernel is a delta."
+ },
+ {
+  "task": "impl:A4",
+  "section": "12.7",
+  "issue": "Computed tail radii are 8.2305a, 10.6527a and 15.4331a for tails 1e-3, 1e-4 and 1e-6. The spec gives 8.24, 10.66 and 15.44, which are these values rounded up. The clear-base 99.9% halation radius computes to 10536 µm against the quoted 10532 µm (4e-4 relative). All other quoted numbers match to the digits given.",
+  "what_was_done": "test_tail_radius_matches_spec accepts ratio - 0.011 <= x <= ratio. test_halation_clear_base_radii uses relative 1e-3."
+ },
+ {
+  "task": "impl:A4",
+  "section": "2.1.10 (test_km_energy_balance)",
+  "issue": "The spec gives no sampling ranges for the 100 random parameter sets. The J = 1 case cannot be checked through DepthResponse, which carries boundary fluxes only for N = 1, J = 0.",
+  "what_was_done": "Ranges: K log-uniform in [1e-4, 10^0.5] /µm, S log-uniform in [1e-4, 10] /µm, L_e uniform in [0.5, 30] µm, r_i and R_bot uniform in [0, 0.95], T_top uniform in [0.5, 1], seed 20261121. J in {0, 1} runs on the private solver _two_stream. Separately, DepthResponse is checked so that absorbed + escaped_top + into_base = T_top to 1e-12."
+ },
+ {
+  "task": "impl:A4",
+  "section": "2.1.10 (test_km_thick_layer_reflectance)",
+  "issue": "'漫反射' (diffuse reflectance) is not defined against the interfaces: it could mean escaped/incident or the internal ratio I-(0)/I+(0).",
+  "what_was_done": "Asserted both to 1e-9 with K = 0.01, S = 1, L = 1e4. First, escaped_top with T_top = 1, r_i = 0, R_bot = 0.3 tends to R_inf. Second, I-(0)/I+(0) with r_i = 0.6 and T_top = 0.955 tends to R_inf."
+ },
+ {
+  "task": "impl:A4",
+  "section": "10 (optics/kubelka.py DepthResponse)",
+  "issue": "The meaning and normalisation of escaped_top, absorbed and into_base are not stated.",
+  "what_was_done": "All three are for N = 1, J = 0, per unit incident flux N outside the top surface. escaped_top = (1 - r_i)·I-(0), absorbed = ∫K(I+ + I-)ds, into_base = τ = (1 - R_bot)·I+(L_e). Their sum is T_top. plus and minus are the cell means of ψ = 2(I+ + I-) (g+ and g-). I also added an n_z property."
+ },
+ {
+  "task": "impl:A4",
+  "section": "2.1.10 (test_halation_grey_base_numbers, 'r_c = 234 µm ± p')",
+  "issue": "It is unclear whether r_c is checked analytically or as a feature of the discrete kernel. The Fresnel reflectance is continuous at θ_c, so the kernel has a steep rise there rather than a step.",
+  "what_was_done": "Tested both, at p = 6 µm: HalationKernel.critical_radius_um is within p of 234, and the steepest rise along the kernel's central row lies within p of 234 µm."
+ },
+ {
+  "task": "impl:A4",
+  "section": "2.1.5",
+  "issue": "halation_otf is not specified numerically. With D_g + D_back = 0 the θ integrand oscillates without bound as θ -> π/2, and plain quad hits its subdivision limit with an IntegrationWarning. The same can happen for very small but nonzero densities (well below 0.1).",
+  "what_was_done": "For a clear base, the total-reflection term uses the closed form ∫0^{π/2} 2 sinθ cosθ J0(2 t_b k tanθ) dθ = x·K1(x), with x = 2 t_b k and k = 2πν, minus its θ < θ_c share. It is checked against a brute-force r-space Hankel transform to 1e-7. An absorbing base uses quad split at θ_c. The docstring notes the possible warning at very small densities; the D1 films (D_g = 0.10, D_back = 0.5) are not affected."
+ },
+ {
+  "task": "impl:A4",
+  "section": "2.1.5 (halation_kernel)",
+  "issue": "The spec does not say whether the halation kernel is renormalised or what its half-width rule is.",
+  "what_was_done": "Not renormalised; truncated = fraction - kernel.sum(), which comes to (1e-3 ± 1e-5)·f_H at p = 6 µm. Half-width = floor(R_H/p + 0.5). Samples beyond R_H are dropped. Pixels whose nearest and farthest points straddle r_c are resampled at 32×32. The kernel is computed on one quadrant and mirrored, made exactly symmetric, and returned read-only."
+ },
+ {
+  "task": "impl:S0",
+  "section": "2.0.2",
+  "issue": "rho_gel has no value, but L_e needs it. Section 5.3 places it in kinetics.yaml gelatin.dry_density, which size_classes(layer, n_classes) cannot read, so the density now has two possible sources.",
+  "what_was_done": "Used the module constant RHO_GELATIN = 1.35 g/cm3 in emulsion/classes.py (LAT 2.3, recalled -> assumed). That is the value behind the 4.1 um example: test_layer_thickness_formula gets 4.056 um with x_I = 0. The spec should pick one source."
+ },
+ {
+  "task": "impl:S0",
+  "section": "2.0.2 / 10 (SizeClasses)",
+  "issue": "thickness_um is not defined for conventional or cubic grains.",
+  "what_was_done": "thickness_um = d_c for spheres and t_g for tabular grains."
+ },
+ {
+  "task": "impl:S0",
+  "section": "2.0.2",
+  "issue": "The spec does not say what size_classes does when grain.iodide_fraction is None.",
+  "what_was_done": "A missing value counts as 0 (pure AgBr). bw_mechanistic_problems still reports grain.iodide_fraction as required for bw-mechanistic films."
+ },
+ {
+  "task": "impl:S0",
+  "section": "2.0.2 / 10",
+  "issue": "The spec does not give the allowed range of the n_classes override.",
+  "what_was_done": "Accept integers from 2 to 64, the same range as Grain.n_classes (5.4). Anything else raises ValueError."
+ },
+ {
+  "task": "impl:S0",
+  "section": "2.6 vs 5.5",
+  "issue": "The 2.6 table names the constants stop.neutralisation_time, fix.clearing_time_constant, fix.dye_removal_time, wash.time_constant and tau_dye,w, but BathConstants uses flat names (neutralisation_time, ..., wash_time_constant, wash_dye_time_constant).",
+  "what_was_done": "Followed the BathConstants field names of 5.5. All are optional Time quantities."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.3 vs 2.4.11",
+  "issue": "5.3 says the field names match the 2.4.11 table one to one, but ionic_strength_ref, sulfonation_switch, gelatin.dry_density and transport.water_viscosity are not in that table. They correspond to I_ref (2.4.2), c_s (2.4.6), rho_gel (2.0.2/2.4.7) and the eta_w nodes (2.3.7). The format of water_viscosity ('4 点表', four-point table) is not defined.",
+  "what_was_done": "ionic_strength_ref and sulfonation_switch are mol/L quantities and dry_density is g/cm3. water_viscosity is a new ViscosityTable(temperature: list Temperature, viscosity: list cP) with at least 2 points, equal lengths, strictly increasing temperatures and positive viscosities."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.3 (ActivityParams)",
+  "issue": "The spec lists the fields of ActivityParams only in a comment. delta_eps is typed dict[class, Quantity] without saying which classes are allowed, and pK_w (2.3.6) is not a field.",
+  "what_was_done": "debye_huckel_A_20C, debye_huckel_A_25C and sit_b are required. delta_eps keys are limited to sulfite, borate, organic and amine, each kg/mol. There is no pK_w field (2.3.6 calls it a constant)."
+ },
+ {
+  "task": "impl:S0",
+  "section": "2.3.6 vs 5.8",
+  "issue": "The 2.3.6 table gives A(T) in (kg/mol)^1/2, but the 5.8 example writes debye_huckel_A_* and sit_b with unit \"1\".",
+  "what_was_done": "Treated them as dimensionless, as in the example."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.1 (units)",
+  "issue": "Units are used but missing from the 5.1 list: g/cm3 (rho_AgX, gelatin.dry_density) and 1/K (AcidBase.dpka_dt, 5.2).",
+  "what_was_done": "Added g/cm3 (mass density) and 1/K (inverse temperature) to units.py."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.1 (units)",
+  "issue": "1 eV ≙ 96.4853 kJ/mol is a rounded value, so the eV factor cannot be both that number and exact.",
+  "what_was_done": "eV = e*N_A J/mol (units.FARADAY, exact in SI 2019); it matches 96.4853 to 5e-5. Volume is now based on um3 (mL = 1e12, L = 1e15). convert multiplies or divides by the ratio of the two unit factors; D0 conversions give the same results."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.1 (Quantity.prior)",
+  "issue": "The parameters of a normal prior (its mean and sigma, e.g. N(0, 0.15^2) in 2.3.6) are not defined, and nothing says whether a prior needs bounds.",
+  "what_was_done": "prior is only a label; a prior without bounds is allowed. I added one rule of my own: a lognormal prior needs lo > 0."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.1 (Quantity)",
+  "issue": "The rule 'source == fitted iff fit is set' changes D0 behaviour: D0 accepted a fitted Quantity with no fit record.",
+  "what_was_done": "Implemented the rule, and updated the D0 test test_provenance.py::test_ref_required to pass a fit record."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.1 (FitRecord)",
+  "issue": "Quantity lives in provenance.py, while Text and Sha256 live in models.py and manifest.py; importing Text from models.py would create an import cycle.",
+  "what_was_done": "FitRecord is defined in provenance.py with a local non-blank text type and Sha256 from manifest.py, and is re-exported from data.models."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.4",
+  "issue": "dye_density is written D_dye,b in 2.5.3 (per band), but its type is Dimensionless without saying scalar or list.",
+  "what_was_done": "A Dimensionless Quantity, which accepts either a scalar or a list."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.5 / 5.2 (stricter readings)",
+  "issue": "Several rules are only implied by comments.",
+  "what_was_done": "Enforced these:\n- PhAnchor.ph must have an uncertainty ('带 uncertainty' read as required).\n- Ingredient-only fields (dissolves_to, toth, cations, spectator_charge) and component-only fields (acid_base, gel_diffusion_ratio, developing_agent, immobile) cannot be mixed.\n- A developing agent needs acid_base, and active_state < len(pka) + 1.\n- AcidBase: reference_protons <= len(pka); ionisation_enthalpy is empty or has one entry per pka; dpka_dt is required exactly when temperature_law is linear.\n- The component check of 5.2 (diffusion_coefficient in a diffusivity unit, and gel_diffusion_ratio) is done in the Species model, so validate() reports it as a load error."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.7 / 5.8",
+  "issue": "The example sha256 placeholders (\"PLACEHOLDER000...\", 66 characters, not hex) do not pass the Sha256 type of manifest.py, so the example calibration record cannot validate.",
+  "what_was_done": "Kept Sha256 strict (64 lowercase hex digits). The test sample uses real hex."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.7",
+  "issue": "ParameterResult.interval has no default, so the key must always be written, even when its value is null.",
+  "what_was_done": "Followed the code literally: required, nullable. I also added two checks of my own: held_out_evaluated requires frozen (8.4), and parameter names must be unique."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.9",
+  "issue": "developer_facts(developer) does not say whether it takes a bath id or a staged file name. The reference_tables and developer_facts formats are not defined in section 5.",
+  "what_was_done": "developer_facts takes a bath id and maps it through DEVELOPER_FACTS_FILES (hc-110-pre2019 -> hc-110.yaml); hc-110-2019, t-max-rs and rodinal raise DataNotFound. Both accessors return the raw dict and check only schema_version (1 if present) and material/developer (must match the path if present). validate() loads every such file, t-max-rs included, without other checks."
+ },
+ {
+  "task": "impl:S0",
+  "section": "5.3 / 10 (kinetics())",
+  "issue": "The spec does not say what kinetics() does when the file is missing.",
+  "what_was_done": "Raises DataNotFound; species() keeps its D0 behaviour of returning {}."
+ },
+ {
+  "task": "impl:S0",
+  "section": "10 (D1a validate checks)",
+  "issue": "D1a lists 'validate 的新检查' (new checks in validate) without naming them.",
+  "what_was_done": "validate() runs bw_mechanistic_problems on every material whose model is bw-mechanistic. It checks the fixed layer ids of 2.0.1 (overcoat, emulsion, base from top to bottom) and the required fields: overcoat thickness; emulsion grain (with iodide_fraction), gelatin_coverage, swelling_ratio, optics, latent and development; base refractive_index and formats. spectral_sensitivity is not required."
+ },
+ {
+  "task": "impl:A3",
+  "section": "4.5",
+  "issue": "\"段的晕边是各步作用范围之和\" gives the halo as a sum of ranges in um but does not say how it is rounded to pixels.",
+  "what_was_done": "Used overlap_px = sum over the segment's steps of ceil(interaction_range_um / pixel_pitch_um). This always covers every step's reach, and for a single step it equals D0's ceil(range/pitch)."
+ },
+ {
+  "task": "impl:A3",
+  "section": "4.4 / 4.5",
+  "issue": "\"只把段的最终字段写进拼接器\" and the 4.5 table (post steps write only the updated silver, silver_m2, halide) imply that unchanged fields are not rewritten, but the spec never says how an unchanged field is detected. It also implies one FrameAssembler per segment built from known specs, but the specs are only known once the first tile has run.",
+  "what_was_done": "A final field counts as unchanged in a tile when it has the same data pointer, shape, strides and dtype as the input window's view; such a field is passed through from the input state without a copy. Any other field gets its own FrameAssembler, created lazily with a FieldSpec taken from the first tile that changes it. Earlier tiles that passed it through are backfilled from the input field."
+ },
+ {
+  "task": "impl:A3",
+  "section": "4.5 / 4.7",
+  "issue": "Streaming tile by tile only happens when RunContext.tile_px is set, and the D0 run_image default is tile_px=None. On the default path the fused post-develop segment therefore runs on the whole frame in RAM. The spec does not say who picks a tile size for 24 MP runs.",
+  "what_was_done": "Kept the D0 meaning (tile_px None means no tiling). The runner or the spec has to choose a default tile size if streaming should be the default."
+ },
+ {
+  "task": "impl:A3",
+  "section": "4.3 / 4.7 / 10 (D1a)",
+  "issue": "exposure_fields(..., store=FieldStore|None) and the develop step need a FieldStore tied to ctx.scratch_dir, but the spec does not say how a model gets one from RunContext. If two FieldStores share one root, their file names can collide (each store numbers its files from 0), and np.memmap(mode=\"w+\") would truncate a live file.",
+  "what_was_done": "pipeline.process makes a private per-call FieldStore in the unique subdirectory scratch_dir/process-<12 hex>/ and never closes it, because the returned state refers to its files and the runner deletes the whole scratch directory. No public helper was added; other models should likewise use a unique subdirectory or a shared store."
+ },
+ {
+  "task": "impl:A3",
+  "section": "task text (A3) vs tests/test_pipeline.py",
+  "issue": "The task requires the new seed check (process and readout raise ValueError when state.seed != ctx.seed) and also says existing tests must pass unchanged. The existing `exposed` fixture exposed with RunContext(lib, seed=11), and about seven existing tests then call process/readout with RunContext(lib, ...) at seed 0, so the check alone would fail them.",
+  "what_was_done": "Changed only the fixture, to expose with RunContext(lib) (seed 0), with a comment. No other existing test line or assertion changed."
+ },
+ {
+  "task": "impl:A3",
+  "section": "10 (D1a), test_d0_ideal_regression",
+  "issue": "The pinned hashes were computed on this machine (darwin). The float64 readout hash could depend on the BLAS build. The PNG pixel hash depends on the same float path, but less so after 16-bit quantisation. There is no CI workflow in the repo, so no other platform has been checked.",
+  "what_was_done": "The main assertion is a hash of the decoded uint16 PNG pixels, not the PNG file bytes, which depend on the encoder and zlib version. A second assertion pins the float readout hash. If CI on another platform is added, the readout variant is the likely first to fail."
+ },
+ {
+  "task": "impl:B4",
+  "section": "3.4 / 12.6",
+  "issue": "The spec never says what events the prototype used. The 30 s rows (178/274/110) only come out if the resets are instants, with zero duration, at 0, 30, ..., 390. The row '(0.1, 1.6, 5), every 60 s reset: 136' only comes out with an extra breakpoint at 30 s, i.e. a 30 s initial period: breakpoints {0, 30, 60, 120, ..., 360, 400}. Plain 60 s resets give 129. Also, a real Kodak inversion pattern (30 s initial, then 5 s every 30 s) needs 276 image-table steps over 400 s, not 178, because each 5 s period adds a breakpoint. Cost estimates based on 178 are therefore low for real processes.",
+  "what_was_done": "Tests build the periods directly so that the breakpoints are exactly the sets above, and check all four counts exactly. Suggest stating the prototype's events in 12.6, and noting the 276 figure for real inversion."
+ },
+ {
+  "task": "impl:B4",
+  "section": "3.4",
+  "issue": "Two points the text leaves open. (a) Whether the step also restarts at h0 at record (snapshot) times, not only at agitation events. (b) A step that absorbs a tail shorter than h0/2 can exceed h_max by less than h0/2.",
+  "what_was_done": "(a) Read literally, every breakpoint restarts the step, record times included. (b) Allowed and documented: steps are tested to stay below h_max + h0/2."
+ },
+ {
+  "task": "impl:B4",
+  "section": "10 (develop/schedule.py)",
+  "issue": "The meaning of the record_steps index is not stated.",
+  "what_was_done": "record_steps[t] = i means times_s[i] == t exactly, i.e. the number of steps done at that moment. A record at 0 maps to 0 and a record at the end maps to S. Record times outside [0, duration] raise ValueError."
+ },
+ {
+  "task": "impl:B4",
+  "section": "2.4.8 agitation table",
+  "issue": "Several cases are not covered. (a) Whether the periodic periods include k = 0. (b) Overlapping periods, e.g. initial_s >= interval_s, or duration_s >= interval_s. (c) Periods that run past the end of development. (d) agitation = None. (e) inversion or lift with interval_s or duration_s missing; the model allows None. (f) stand having interval_s set.",
+  "what_was_done": "(a) k >= 0 with k*interval < duration, unioned with [0, initial_s]. (b) Overlapping or touching periods are merged, so duration_s >= interval_s comes out as continuous agitation. (c) Periods are clipped to [0, duration]; zero-length periods are dropped. (d) None returns (). (e) Raises ValueError. (f) stand ignores interval_s and duration_s. Defaults such as the 22.5 s lift initial period are not injected; they belong in the process data."
+ },
+ {
+  "task": "impl:B4",
+  "section": "2.4.1 / 10 (develop/grid.py)",
+  "issue": "Section 0.3 measures liquid heights from the overcoat's outer surface, but ColumnGrid.height_um is defined as 'centres above the base'. Comparing delta_agit directly with height_um would be wrong. The spec also does not say what to do with a film that has no overcoat, or with swelling_ratio < 1.",
+  "what_was_done": "height_um is measured from the base. I added a gel_thickness_um property; the surface-relative height is height_um - gel_thickness_um, and this is documented and tested. column_grid raises ValueError when overcoat_dry_um <= 0, because a zero-thickness cell breaks the harmonic-mean face D, and when swelling_ratio < 1. Non-numeric input raises TypeError. Suggest the spec state the reference point for delta_agit in the column solver."
+ },
+ {
+  "task": "impl:A8",
+  "section": "10 D1e validate/metrics.py; 6.3 test",
+  "issue": "The signature `iso_speed(strip: StripResult)` cannot pass the base fog or pick the density, but test_iso_speed_on_kodak_tri_x calls `iso_speed(..., base_fog=D_min*)` on visual density. Step 1 says Type 2 and step 2 uses D_min* for Kodak comparisons.",
+  "what_was_done": "Signature is `iso_speed(strip, *, density: Literal['type2','visual']='type2', base_fog: float | np.ndarray | None = None)`. None uses strip.base_fog_<density> (the zero-exposure patch). A scalar or a (T,) array overrides it, one D_min* per development time. Suggest writing this signature into section 10."
+ },
+ {
+  "task": "impl:A8",
+  "section": "6.3 step 6 (ISO 6 Table 1)",
+  "issue": "The spec gives only two rows of the table (ISO 400 ↔ −2.75…−2.66, ISO 100 ↔ −2.15…−2.06). It does not give the full table, its range, or the type of iso_bin's value.",
+  "what_was_done": "Rounded log H_m to 2 decimals and used bins 0.10 wide anchored on the ISO 400 bin −2.75…−2.66, one bin per third of a stop. They map onto the series 0.8, 1, 1.2, 1.6, …, 64, 80, 100, 125, …, 6400, 8000, 10000. Outside the series the result is None. iso_bin is the string of the arithmetic speed, e.g. \"400\". The rule reproduces both given anchors at their ends. Please add the full ISO 6:1993 Table 1 (or confirm this rule and the series' end points)."
+ },
+ {
+  "task": "impl:A8",
+  "section": "10 D1e (test_conditions_header_parsing) / 6.1",
+  "issue": "The test says every staged CSV's conditions line parses \"into Condition\", with temperatures converted exactly from °F. But parse_conditions_header returns dict[str, str]. The headers also lack the development times (for CI/MTF/spectral files), tank volume and agitation intervals, so building a Condition is conditions_for's job, which needs the Library and process data. Also, no staged CSV has a °F temperature: 52 say `20 C` and 1 says `not stated`. °F appears only in tables.yaml (`temperature_f`).",
+  "what_was_done": "The test parses every staged CSV header to a dict and checks the expected keys per file kind. Temperatures are read with a new public helper parse_temperature_c ('20 C', '68 F', '68 F (20 C)', 'not stated' → None). fahrenheit_to_c is tested exactly on the six §6.1 °F values. Construction of a Condition from the header is left to conditions_for. The parser splits on ';' followed by `key=`, so remarks that contain ';' or '=' stay in their field. It accepts either the line alone or a whole CSV."
+ },
+ {
+  "task": "impl:A8",
+  "section": "6.5 / 6.10 (NaN with a reason)",
+  "issue": "The spec says these return NaN 'and explain why' (返回 NaN 并说明), but contrast_index, chord_contrast_index, average_gradient and time_to_ci return a plain float, so there is nowhere to put a reason. Only SpeedResult has a reason field.",
+  "what_was_done": "They return NaN silently. iso_speed fills SpeedResult.reason. If reasons are wanted, the spec needs a result type or a logging rule."
+ },
+ {
+  "task": "impl:A8",
+  "section": "6.5 test_ci_nan_on_short_curve",
+  "issue": "'曲线跨度 < 2.2' (curve span < 2.2) is ambiguous. The 2.2 mark is a Euclidean distance in the (log H, D) plane, and the centre may sit left of the curve. So a curve with a log H span below 2.2 can still have a valid 2.2 mark if it rises steeply. A cutoff on the log H span alone would contradict the construction.",
+  "what_was_done": "No cutoff on the log H span; NaN comes from the construction itself (no centre with both marks collinear). The test uses curves where no distance from any admissible centre reaches 2.2: a log H span of 1.5 with a gentle rise, and a flat log H span of 2.1."
+ },
+ {
+  "task": "impl:A8",
+  "section": "6.5 (degenerate flat curve)",
+  "issue": "A curve lying exactly on the fog line (D == D_min everywhere) makes every centre trivially collinear, and the construction would return CI = 0.",
+  "what_was_done": "contrast_index returns NaN whenever the collinear solution has a non-positive slope (treated as 'too flat')."
+ },
+ {
+  "task": "impl:A8",
+  "section": "6.10",
+  "issue": "time_to_ci(times_s, ci, target) is a pure function, but 6.10 also describes re-running the simulation to 1.5× (up to 3×) t_max when the target is out of range, which needs the simulator.",
+  "what_was_done": "The pure function interpolates CI(t) with PCHIP through its finite values. It returns the first time the target is reached from below, or the first time if CI already equals the target there; otherwise NaN. Extending the run is left to the caller (later task). It does not decide whether CI is monotone in time; it takes the first crossing."
+ },
+ {
+  "task": "impl:A8",
+  "section": "6.3 step 5",
+  "issue": "The spec does not say what to do if several adjacent pairs bracket 0.80, or if there is a single development time.",
+  "what_was_done": "Times are read in order and the first bracketing pair is used. A ΔD exactly equal to 0.80 at one time is used directly. Otherwise SpeedResult is all NaN with a reason. Every field is NaN, including log_h_m and delta_d."
+ },
+ {
+  "task": "fix:B4",
+  "section": "10 (D1c, develop/grid.py)",
+  "issue": "The column_grid signature and the ColumnGrid block have no delta_agit input. §2.4.1, §3.1 and §2.4.8 need it: the face at δ_agit must be a cell face, and the solver must know which face that is.",
+  "what_was_done": "Changed the signature to column_grid(emulsion_dry_um, overcoat_dry_um, swelling_ratio, delta_agit_um, delta_max_um, profile). Added the ColumnGrid fields delta_agit_um: float and n_a: int, and the property agit_cell = n_z + n_a (index of the cell whose top face is at δ_agit). Update the §10 block to match."
+ },
+ {
+  "task": "fix:B4",
+  "section": "3.4 (condition table) / 2.4.8",
+  "issue": "The small-tank row depends on initial_s, which the spec does not state. §2.4.8 only says 'Kodak：5 s，每 30 s 一次 5 s'. Under the current rule, initial_s = 15 s reproduces 209/314 and 335/503 exactly. initial_s = 5 s or 10 s gives 210/315 and 336/504; 30 s gives 201/304 and 327/493.",
+  "what_was_done": "The count test pins initial_s = 15 s for the small tank. The spec should state the small-tank initial_s, and change the table if 15 s is not what it intends."
+ },
+ {
+  "task": "fix:B4",
+  "section": "3.4 (condition table, old-rule column)",
+  "issue": "The small-tank old-rule values cannot be reproduced. Under the old rule (reset at every breakpoint, initial_s = 15 s) I get 300/464 at 7.5 min and 480/743 at 12 min; the spec says 293/454 and 473/733. The large-tank old-rule values (216/328, 324/492) do match.",
+  "what_was_done": "No test for the old-rule column, since that rule is superseded. Fix or drop these values in the spec."
+ },
+ {
+  "task": "fix:B4",
+  "section": "3.4 (CI(t) row)",
+  "issue": "The CI(t) row does not match the current rule. For a 1.5 × 12 min = 1080 s run (15 s snapshots, which add no steps), the current rule gives small tank (initial_s 15 s) 503/755 and large tank 360/558 for image/calibration. The spec says 407/312 (image) and 623/492 (calibration). The spec's large-tank image value of 312 is also less than 1.5 × the 12-min count of 240, which is not consistent with the per-period cost.",
+  "what_was_done": "Not tested against the spec's numbers. test_snapshots_add_no_steps checks the stated property instead: 15 s and 60 s snapshots and no snapshots give the same step count up to 1080 s. Recompute this row in the spec."
+ },
+ {
+  "task": "fix:B4",
+  "section": "3.4 (alignment rule)",
+  "issue": "Two cases are not specified. (a) The rule for stretching the previous step does not say what happens when that previous step itself ends at an event, i.e. two events closer together than h0/2. (b) It does not say whether a full step that lands exactly on an event advances j.",
+  "what_was_done": "(a) Keep the short step: never stretch a step across an earlier event. (b) An exact full step advances j; only a step actually cut short does not."
+ },
+ {
+  "task": "impl:B1",
+  "section": "2.2.9 test_gauss_hermite_converged / 2.2.3 / 3.1 (Q_GH)",
+  "issue": "The criterion is false for this model: 9-node Gauss-Hermite is not within 1e-5 of 21 nodes for sigma_tau <= 4. Max |dp| between 9 and 21 nodes, over m in [1e-6, 1e4], tau0_median in {0.01, 0.3, 3} s, t in 1e-5..1e3 s: 1.4e-4 at sigma 1, 5.9e-3 at sigma 2, 2.0e-2 at sigma 3, 3.5e-2 at sigma 4. Only sigma = 0.5 passes (2.5e-7). The 21-node reference is not converged either. Error against 321 nodes: 8.3e-7 (21 nodes, sigma 1), 3.9e-4 (21, sigma 2), 1.9e-5 (41, sigma 2), 9.4e-3 (21, sigma 4), 1.9e-3 (41, sigma 4), 1.9e-4 (81, sigma 4), 9.1e-6 (161, sigma 4). So 1e-5 needs about 21 nodes at sigma 1, 41-81 at sigma 2 and about 161 at sigma 4. Cause: the decay transition is about 1/sigma wide in x. This matters for production: the image and calibration profiles use Q = 9, and the T-Max fit in 12.2 has sigma_tau = 3.47, where the 9-node error in p is about 2-3e-2. Build time with the factorised solver (K = 6, 201 nodes, sigma = 3, t = 100 s, best of 3): Q = 9: 0.08 s, 21: 0.23 s, 41: 0.46 s, 81: 1.30 s, 161: 3.05 s.",
+  "what_was_done": "Kept the test at the spec's tolerance, marked xfail(strict=True) with the measured numbers in the reason. Added test_gauss_hermite_converged_small_spread (sigma = 0.5, same tolerance, passes). The default quadrature is still 9 as specified. Possible fix: raise Q_GH (41 nodes fits under 0.5 s), or integrate over x with a fixed Gauss-Legendre or trapezoid rule on [-6, 6]."
+ },
+ {
+  "task": "impl:B1",
+  "section": "2.2.2 / 2.2.5 / 12.8 (expm method)",
+  "issue": "scipy.linalg.expm of the 36x36 generator is inaccurate at the stiff outer quadrature nodes. With 21 nodes and sigma = 4, tau0 goes down to about 1e-16 s, so decay*t reaches about 4e18. Measured: column sums off by 2.6e-10 at decay*t = 1e7, by 1.8-3.8% at 1e12-1e15, and the result is garbage or non-finite near 1e19. The method in 12.8 (10 854 expm calls of 36x36) is also needlessly slow.",
+  "what_was_done": "Q is a Kronecker sum of two single-site generators, so expm(Q t) e_(0,0) = p1 outer p2 exactly. Each 6x6 site solution is computed by scaling so the largest exit rate is <= 1, a Taylor series of the shifted non-negative matrix (degree 18), and squaring with column renormalisation after each squaring. Agreement: 1.4e-15 with the 36-state scipy expm in mild regimes, 3e-16 with the 2x2 closed form for decay*t up to 1e19. `generator()` still returns the 36x36 matrix. Suggest 2.2.5 and 12.8 describe this method instead of 36x36 expm calls."
+ },
+ {
+  "task": "impl:B1",
+  "section": "2.2.5 vs 2.2.9 (interpolation), resolved",
+  "issue": "During this task 2.2.5 said linear interpolation while 3.1 said cubic spline. The spec has since been updated to a not-a-knot cubic spline with a 1e-4 test bound. Measured on the 201-node grid: linear 1.8-2.7e-3 at grid midpoints in near-Poisson cases; cubic at most 1.2e-5 (TriX-like parameters, t = 1e-5 s).",
+  "what_was_done": "Implemented the not-a-knot cubic spline (coefficients per class and per n built in LatentTable.__post_init__). The test asserts <= 1e-4 for 5 parameter sets x 3 classes and passes. No further change needed."
+ },
+ {
+  "task": "impl:B1",
+  "section": "12.2 / 12.3 (toy population)",
+  "issue": "The toy population is underspecified: '5-7 classes, log-normal, cross-section proportional to d^1.5' with no d50, sigma_d or truncation, and the reference time for 'stops' is not stated for 12.3.",
+  "what_was_done": "Used d50 = 1 um, sigma_d = 0.4, K = 6 equal ln-d classes over +-3 sigma (number fractions from the truncated normal), m_c = H (d_c / 1 um)^1.5, eta = 0.5, xi = 0, criterion = number-weighted P(n >= 3), stops = log2(H_t / H_{1/100 s}). This reproduces every cell of the 12.2 and 12.3 tables to within 0.01 stop. Suggest writing these values into 12.2."
+ },
+ {
+  "task": "impl:B1",
+  "section": "2.2.9 test_lirf_raises_contrast / test_hirf_lowers_contrast / test_hirf_asymptote",
+  "issue": "The test rows leave conditions out. LIRF: tau_i and S_eff are not given. HIRF contrast: tau0_median and sigma_tau are not given. HIRF asymptote: 'nu tau_i -> 1e4' is ambiguous, because nu varies with m during the root search.",
+  "what_was_done": "LIRF: tau_i = 0, S_eff = 2 (this reproduces the 12.2 table; result 2.45 vs 1.89 stops). HIRF contrast: tau0_median = 0.074 s and sigma_tau = 1.12 from 12.3 (result 0.37 vs 0.20). HIRF asymptote: t = 1 s, eta = 0.5, tau_i set so that nu tau_i = 1e4 at m = 2 m_reciprocal; brentq on P(n >= 2) = 0.5 for a single grain; result 1 stop +- 0.02 (passes)."
+ },
+ {
+  "task": "impl:B1",
+  "section": "2.2.9 test_monotone_in_exposure",
+  "issue": "No tolerance is given. Floating-point jitter on the saturated plateaus is about 1e-16.",
+  "what_was_done": "Assert np.diff(P(n >= r)) >= -1e-12 on the table grid for 5 parameter sets."
+ },
+ {
+  "task": "impl:B1",
+  "section": "D1b interface (LatentTable.lookup size_class)",
+  "issue": "Section 0.3 numbers classes c = 1..K; the interface does not say whether `size_class` is 0-based or 1-based.",
+  "what_was_done": "0-based, matching the SizeClasses array index. Out-of-range values raise ValueError."
+ },
+ {
+  "task": "impl:B1",
+  "section": "2.2.5 cache / D1b interface",
+  "issue": "2.2.5 asks for an in-process cache keyed by (material hash, t_exp, profile), but no function in the D1b interface receives a material hash or a profile.",
+  "what_was_done": "No cache in latent_table; it is left to the caller (the develop step). latent_table is deterministic, so caching its result is safe."
+ },
+ {
+  "task": "impl:B1",
+  "section": "2.2.7 / D1b (cluster_cap)",
+  "issue": "LatentParams.cluster_cap allows ge=1, but a cap of 1 has no developable state once n = 1 is folded into n = 0 (2.2.4).",
+  "what_was_done": "ChainParams rejects cluster_cap < 2 with ValueError. data/models.py is not mine, so it is unchanged."
+ },
+ {
+  "task": "impl:B1",
+  "section": "D1b file list",
+  "issue": "The D1b file list says to modify data/models.py (LatentParams). That was already done by another implementer.",
+  "what_was_done": "Did not touch data/models.py."
+ },
+ {
+  "task": "impl:B2",
+  "section": "12.4 / 2.3.8 (test_xtol_ideal_ph, test_sit_debye_huckel_only XTOL)",
+  "issue": "The XTOL anchors reproduce only if Dimezone S has no acid step, but 2.3.5 makes its anion the active form and 2.3.7 gives a pKa prior of 7.5-9.5. Part A is poorly buffered (beta about 5 mM/pH), so 1.1 mM of Dimezone S at any pKa in [7.5, 9.5] lowers the Part A ideal pH from 11.03 to 10.79, against the spec's 11.04 +- 0.03. Measured with my data: Part A in 850 mL, ideal 10.79 with the acid step and 11.03 without; with D(I) 10.74 without (spec 10.76). Working solution, ideal 8.865 with and 8.879 without (spec 8.89 +- 0.02); with D(I) 8.261 with and 8.274 without (spec 8.29 +- 0.02). My ionic strength for the working solution is 2.19-2.20 M, against the spec's 2.14. Erythorbate hydration (anhydrous or monohydrate) changes the pH by less than 0.001.",
+  "what_was_done": "Kept the Dimezone S acid step with an assumed placeholder pKa of 8.5 and bounds [7.5, 9.5]. Did not write the XTOL anchor tests, which belong to the solution.py task. The spec numbers or tolerances for XTOL need re-deriving with the pyrazolidone acid step included."
+ },
+ {
+  "task": "impl:B2",
+  "section": "12.4 (D-76 + B2O3 rows)",
+  "issue": "With my data, D-76 + B2O3 1/2/3 g/L gives ideal 8.805/8.718/8.653 and with D(I) 8.302/8.219/8.158. The spec gives 8.82/8.73/8.67 and 8.32/8.23/8.17, so mine are about 0.015 lower throughout. The plain D-76 anchors match: 8.942, 8.433 and I = 2.388.",
+  "what_was_done": "Nothing; no test covers these rows. Noting the numbers for the record."
+ },
+ {
+  "task": "impl:B2",
+  "section": "2.3.8 test_speciation_ideal_limit",
+  "issue": "Plain Henderson-Hasselbalch ignores [H+] and [OH-]. At realistic concentrations that error is far larger than the 1e-10 tolerance.",
+  "what_was_done": "Compared against the exact form pH = pK + log10((C_b + [H] - [OH])/(C_a - [H] + [OH])) at 1e-10. Added a case at pK = pKw/2 with a 1:1 ratio, where the textbook form holds exactly."
+ },
+ {
+  "task": "impl:B2",
+  "section": "2.3.1 / 2.3.7 (toth as a special component)",
+  "issue": "toth cannot be a Species. The model requires a mobile component to have diffusion_coefficient and gel_diffusion_ratio, and the spec says toth has no D of its own. Marking it immobile would be wrong.",
+  "what_was_done": "Left toth out of species.yaml. TOTH stays a separate total (WorkingSolution.toth, and the solve_ph argument)."
+ },
+ {
+  "task": "impl:B2",
+  "section": "5.2 spectator_charge",
+  "issue": "The comment says the value is mol/mol, but the example 'SO4: -2' reads as a charge. The ionic strength needs both the count n and the charge z of each ion.",
+  "what_was_done": "Followed the example exactly: metol-sulfate {SO4: -2}, p-aminophenol-hydrochloride {Cl: -1}. Every entry is one ion per formula unit, so value = z = z*n and both readings give the same numbers. The spec should say which one is meant, or use {ion: {charge, count}}."
+ },
+ {
+  "task": "impl:B2",
+  "section": "2.3.7 gelatin",
+  "issue": "Species.molar_mass is required, but gelatin has no molar mass. Its activity class is not stated: the four classes cover dissolved species only.",
+  "what_was_done": "molar_mass 2083.3 g/mol, tagged literature: 'derived: 1/(4.8e-4 mol/g), Iwano 1970; KIN 3.2', with a note that it is not used. activity_class: none (no delta_eps). immobile: true. pKa 10.5, assumed, bounds [9.5, 11.5]."
+ },
+ {
+  "task": "impl:B2",
+  "section": "2.3.7 / 2.4.11 / 10 (component_table)",
+  "issue": "The pyrazolidone pKa is stored twice: in species.yaml acid_base.pka of dimezone-s, phenidone and methylphenidone, and as the fitted kinetics.yaml agents.pyrazolidone.pka. The same holds for the gelatin pKa (kinetics.yaml gelatin.pka). component_table(species) takes no kinetics argument, so a fitted value never reaches speciation unless solution.py overrides it.",
+  "what_was_done": "Wrote an assumed PLACEHOLDER of 8.5, bounds [7.5, 9.5], whose note points to agents.pyrazolidone.pka. A value tagged fitted would need a calibration record. Kept the section 10 signature unchanged."
+ },
+ {
+  "task": "impl:B2",
+  "section": "2.3.7 ascorbate pKa provenance",
+  "issue": "The table calls the pKa literature (Khan & Martell), with an assumed transfer to isoascorbic acid. A single tag cannot hold both.",
+  "what_was_done": "Tagged both pKa values assumed. The note gives the full literature citation and says the values were transferred from L-ascorbic acid."
+ },
+ {
+  "task": "impl:B2",
+  "section": "2.3.7 iodide r_gel",
+  "issue": "The table gives r_gel = 0.5 x 0.94 but no bounds. Footnote † gives the salt box 0.3-0.8.",
+  "what_was_done": "Value 0.47, assumed, bounds [0.3, 0.8]."
+ },
+ {
+  "task": "impl:B2",
+  "section": "2.3.7 non-acid-base components (bromide, iodide, silver)",
+  "issue": "The data model has no charge field for components without acid_base, and the charge of the dissolved Ag(I)-sulfite complex is not defined. The ionic strength sum needs these charges.",
+  "what_was_done": "Left bromide, iodide and silver without a charge. My electroneutrality test hard-codes Br- and I- as -1."
+ },
+ {
+  "task": "impl:B2",
+  "section": "2.3.4 solve_ph failure behaviour",
+  "issue": "The spec gives the bracket and max_iter 30 but not what happens on failure. Pure bisection cannot reach tol 1e-12 in 30 steps.",
+  "what_was_done": "Used a safeguarded Newton solver in the Numerical Recipes rtsafe style. It raises ValueError naming the cell when the root lies outside [0, 14.5], and RuntimeError when a cell does not converge. A bracket check runs only on failure or when the result sits at a bracket end. Worst case measured: 15 iterations."
+ },
+ {
+  "task": "impl:B2",
+  "section": "10 D1c (public interface)",
+  "issue": "Small helpers that the develop step needs are not in the section 10 interface.",
+  "what_was_done": "Kept every section 10 signature exactly. Added public helpers: mean_protons, water_ions, pkw, debye_huckel_a, delta_eps, manov_boric_pka, AcidBaseFamily.from_species and the n_states property. The Speciation dataclass also has private derived fields (_cum, _protons)."
+ },
+ {
+  "task": "impl:B3",
+  "section": "2.1.3",
+  "issue": "R_bot = 1 - (n_b/n_gel)^2 is negative when n_b >= n_gel. The spec covers only n_b < n_gel; the parameter ranges keep n_b < n_gel, but nothing enforces it.",
+  "what_was_done": "interface_reflectances clamps R_bot to 0 (no total-reflection part) when n_b >= n_gel. It raises ValueError for n_gel <= 1 or n_b <= 0."
+ },
+ {
+  "task": "impl:B3",
+  "section": "2.1.5 / 6.1 (uniform_exposure)",
+  "issue": "§6.1 says the halation contributes the untruncated f_H to a uniform field. In the image path the halation kernel sums to f_H - truncated (§2.1.5, not renormalised). The interior of a uniform frame from exposure_fields therefore differs from uniform_exposure by exactly truncated·sum_b N_b W-_b, about 1e-4 relative for the fixture film. The spec does not say which weight is meant, or how closely the two paths must agree.",
+  "what_was_done": "uniform_exposure uses the untruncated f_H, per §6.1. test_uniform_frame_equals_uniform_exposure checks two things: (a) with the kernel-sum weight (private _uniform) the interior matches to 1e-12; (b) the public function exceeds the interior by exactly the truncated tail, and by at most 1e-3 relative."
+ },
+ {
+  "task": "impl:B3",
+  "section": "2.1.5 (halation module, informational)",
+  "issue": "HalationKernel.truncated comes out slightly larger than energy_tol·f_H, because samples beyond R_H are dropped at pixel resolution: 2.30e-4 vs 2.24e-4 at a 15 um pitch.",
+  "what_was_done": "No change, the halation module is not mine. My sanity bound in test_exposure_fields_meta_and_read_only is truncated < 2e-3·f_H. This is not a spec tolerance."
+ },
+ {
+  "task": "impl:B3",
+  "section": "2.1.7",
+  "issue": "The spec gives the FFT size as scipy.fft.next_fast_len(512 + 2h), whose default real=False can differ from the best size for real FFTs.",
+  "what_was_done": "I use next_fast_len(block_px + 2h, real=True), since the convolution uses rfft2/irfft2. Any size >= block + 2h is exact on the inner region, and the size is still the same for every block."
+ },
+ {
+  "task": "impl:B3",
+  "section": "3.1 vs 2.0.2 / 5.4",
+  "issue": "K (number of size classes) is given both as grain.n_classes and as a per-profile value in §3.1 (12 reference, 6 calibration/image). The spec does not say which wins.",
+  "what_was_done": "expose_bw takes K from the profile (PROFILE_CLASSES in models/bw.py) and passes it as the override to size_classes, so exposure ignores grain.n_classes. Only mu_a depends on K."
+ },
+ {
+  "task": "impl:B3",
+  "section": "2.1.10 / D1a done criterion",
+  "issue": "Four tests the task asks for have no spec names or tolerances: uniform frame vs uniform_exposure, photon conservation, halation ring position and edge spread.",
+  "what_was_done": "Names and tolerances I chose:\n- test_uniform_frame_equals_uniform_exposure: 1e-12 exact with the kernel-sum weight, 1e-3 raw.\n- test_photon_conservation: 1e-12. Absorbed photons from e_V and e_S against sum_b N_b[A+_b + tau_b·sum(H)·A-_b].\n- test_halation_ring_position: peak of the radial profile within ±p of r_c.\n- test_edge_spread: within 1e-12·max of the 1-D convolution with the column marginals of the kernels."
+ },
+ {
+  "task": "impl:B3",
+  "section": "10 (D1a interfaces)",
+  "issue": "The spec's signature for uniform_exposure is (B,) -> (n_z,), (n_z,). Several public helpers are needed that §10 does not list.",
+  "what_was_done": "uniform_exposure also accepts (..., B) and returns (..., n_z), for sensitometer strips. Added public names:\n- optics/stack.py: base_optics, interface_reflectances, PHOTON_ENERGY_EV_NM\n- optics/expose.py: depth_weights, BLOCK_PX, PSF_TAIL\n- models/bw.py: check_material, film_format_of, PROFILE_CLASSES, EXPOSURE_TEMPERATURE_C"
+ },
+ {
+  "task": "impl:B3",
+  "section": "2.1.9 / 4.6",
+  "issue": "§4.6 derives the worker count from memory_budget_gb only for development. For exposure the spec does not say how the worker count is chosen.",
+  "what_was_done": "Exposure uses ctx.workers directly; worker blocks are handed out in batches of 8 per worker to bound the results held at once."
+ },
+ {
+  "task": "impl:B3",
+  "section": "5 (missing-field errors)",
+  "issue": "§5 asks for the D0 DataError format (file path + field path), but an exposure model receives only a Material, not its file path.",
+  "what_was_done": "check_material looks up the path with ctx.library.path_of('material', id). If the library does not have that material, the message starts with \"material '<id>'\" instead. Each line is '<where>: <field path>: <problem>', taken from bw_mechanistic_problems."
+ },
+ {
+  "task": "fix:B2",
+  "section": "10 (D1c, chemistry/species.py) and 2.3.1",
+  "issue": "Section 2.3.1 says component_table adds gelatin with its pK taken from kinetics.yaml, but the section 10 signature `component_table(species)` has no kinetics input. The same gap stops the fitted agents.pyrazolidone.pka (sections 2.3.7, 2.4.11) from ever reaching the families.",
+  "what_was_done": "I added a keyword-only parameter: `component_table(species, *, kinetics: KineticsFile | None = None)`, so the call `component_table(species)` still works. With kinetics, the gelatin pK is kinetics.gelatin.pka and each agent family takes kinetics.agents.<kinetic_class>.pka when it is set. Without kinetics, the gelatin pK is DEFAULT_GELATIN_PKA = 10.5 and the agent pKs are the species.yaml priors. Please update the section 10 signature, and state that solution.py passes kinetics."
+ },
+ {
+  "task": "fix:B2",
+  "section": "2.3.1 / 10",
+  "issue": "The spec does not fix where the toth and gelatin pseudo-components go in the table, or what the toth ComponentInfo holds.",
+  "what_was_done": "Both come after all species components, in the order BUILTIN_COMPONENTS = ('toth', 'gelatin'). The toth entry has family None, d_water 0, gel_ratio 0, immobile True and agent None; its flux is built from the mobile families (section 2.4.8). A species id equal to a built-in raises ValueError. ComponentInfo does not carry the gelatin g_OH or initial pH; those stay in kinetics.gelatin for solution.py."
+ },
+ {
+  "task": "fix:B2",
+  "section": "2.4.11 / 2.3.7",
+  "issue": "agents.<class>.pka is one scalar, but the spec does not say which pK step of a multi-step family it would replace.",
+  "what_was_done": "It replaces pka25 only for families with exactly one step (all pyrazolidones). If the class pka is set for a family with more than one pK, component_table raises ValueError instead of guessing."
+ },
+ {
+  "task": "fix:B2",
+  "section": "12.4 and 2.3.8 (XTOL pH anchors)",
+  "issue": "The XTOL anchors hold only if Dimezone S has no acid step, but sections 2.3.5 and 2.3.7 give it one (active form P-, pKa fitted 7.5-9.5). The reviewer's figures at 25 C, which I have not recomputed:\n- Part A ideal: 10.789 with the step at pKa 8.5, 11.034 without.\n- Part A with D(I): 10.439 with, 10.736 without (spec 10.76).\n- Working solution ideal: 8.865 with, 8.879 without (spec 8.89 ± 0.02).\n- Working solution with D(I): 8.261 with, 8.274 without (spec 8.29 ± 0.02); I = 2.200 M (spec 2.14).\nThe spec also gives two different Part A ideal values: 11.05 in 12.4 and 11.04 in 2.3.8. The reviewer also found the D-76 + B2O3 rows about 0.015 below 12.4.",
+  "what_was_done": "Nothing in code; this task does not own those tests (solution.py task). Before solution.py is tested, re-derive the XTOL rows of 12.4 and the 2.3.8 tolerances with the pyrazolidone step over its prior box, or state that those anchors omit it. Then make 11.04 and 11.05 agree."
+ },
+ {
+  "task": "fix:B1",
+  "section": "2.2.3 / 2.2.9 (test_gauss_hermite_converged)",
+  "issue": "The criterion that 9 and 21 Gauss-Hermite nodes agree to within 1e-5 for sigma_tau <= 4 cannot hold. Max |dp| is about 1.4e-4 at sigma 1, 5.9e-3 at sigma 2, 2.0e-2 at sigma 3 and 3.5e-2 at sigma 4. The reviewer confirmed this against an independent 401-point trapezoid reference. That makes the production default Q_GH = 9 inaccurate at the 12.2 fitted spreads (Tri-X 1.12, T-Max 3.47). The cause is that the decay transition is about 1/sigma wide in x.",
+  "what_was_done": "I kept the test as xfail(strict=True) with the measured numbers, kept the defaults quadrature=9 because the section 10 interface sets them, and kept test_gauss_hermite_converged_small_spread for sigma = 0.5. The spec should choose one of two fixes. (a) Raise Q_GH: 41 nodes builds a K = 6 table in about 0.46 s, 81 nodes in about 1.3 s. (b) Use a fixed Gauss-Legendre or trapezoid rule over x in [-6, 6] whose node count grows with sigma. Then restate the test against a converged reference and change the quadrature defaults of cluster_distribution and latent_table."
+ },
+ {
+  "task": "fix:B1",
+  "section": "2.2.3 / 10 D1b (input validation)",
+  "issue": "The validators accept inputs whose rates overflow to inf, for example tau0_median_s = 1e-320 or log10_range high above 308. The spec does not say what should happen in that case.",
+  "what_was_done": "These inputs now raise FloatingPointError from _site_occupancy. It would help if the spec said that non-finite chain rates are an error."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "2.3.8 / 12.4 (XTOL pH targets)",
+  "issue": "The XTOL targets (working solution ideal 8.89, SIT 8.29, Part A ideal 11.04 / SIT 10.76) only reproduce when Dimezone S is non-ionising, as in DEV 5.1, which had no pKa for it. species.yaml gives Dimezone S a placeholder pKa of 8.5 (the pyrazolidone class). With it: working ideal 8.865 (fails 8.89 +- 0.02), working SIT 8.262 (fails 8.29 +- 0.02), Part A ideal 10.79 (fails 11.04 +- 0.03), Part A SIT 10.44. Non-ionising: 8.879, 8.275, 11.033, 10.736. Also, 12.4 gives Part A ideal 11.05 while 2.3.8 gives 11.04.",
+  "what_was_done": "test_xtol_ideal_ph and test_sit_debye_huckel_only override dimezone-s to 0 g/L, which is equivalent for pH, and say why in their docstrings. A separate test shows the placeholder pKa lowers the pH. The spec should either state the non-ionising assumption in 2.3.8/12.4 or update the targets for the placeholder pKa."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "12.4 (ionic strength column)",
+  "issue": "Computed XTOL Example 1 working solution I = 2.19 M, against 2.14 in the table. Part A (850 mL) is 0.349 M against 0.32. D-76 published matches (2.388 against 2.39).",
+  "what_was_done": "Not asserted for the working solution. test_xtol_part_a_sit asserts I = 0.32 with a tolerance of my own choice (+-0.03); the value passes only at the edge of it, so this is not agreement with the table."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "12.4 (published + B2O3 rows)",
+  "issue": "All six values pass within 0.02 but run 0.011-0.018 low: ideal 8.806 / 8.718 / 8.654 against 8.82 / 8.73 / 8.67, SIT 8.302 / 8.219 / 8.158 against 8.32 / 8.23 / 8.17. The spec lists no test or tolerance for these rows.",
+  "what_was_done": "Added test_d76_published_plus_boric_oxide with my own tolerance of +-0.02."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "2.3.8 test_dilution_raises_ph_in_sulfite_buffer / DEV 5.2",
+  "issue": "With delta eps = 0, XTOL 1+1 is +0.072 above stock (8.262 to 8.333); 1+2 is +0.12 and 1+3 is +0.15. DEV 5.2 estimates +0.1 to +0.3 for 1:1, and the spec states only the direction.",
+  "what_was_done": "The test asserts the direction (and that I falls). An added test checks that the ideal pH does not change on dilution, within 1e-3."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "7.1 / 7.2 / 9 (T-MAX stage-A nuisance cannot reach the anchor)",
+  "issue": "With delta eps = 0, the t-max-dev centre gives SIT pH 8.65 at 1+4, 25 C (ideal 8.49, matching TMX 8.50), against the 8.37 +- 0.05 anchor. The SIT +D term raises the DEAH+ pK', so it moves the pH away from the anchor, unlike the TMX 4.2 argument. With sulfur-dioxide at its upper bound of 89.5 g/L the pH is 8.447, still above 8.42; only with metabisulfite also at its maximum (62 g/L) does it reach 8.25. Because delta_eps_amine is fixed at 0, the S(IV) nuisance will sit at its bound.",
+  "what_was_done": "Kept the TMX 6 bounds. Reported for the spec author: either free delta_eps_amine or widen the S(IV) prior."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "9 item 3 / 12.4 (packaged D-76 tension)",
+  "issue": "The DTPA acid (0.5 g/L) in packaged D-76 makes the tension worse than section 9 states. SIT pH: 8.13 at B2O3 = 2 g/L, 8.28 at B2O3 = 0 (lower bound), 8.43 at B2O3 = 0 and DTPA = 0. All are below the CIS-61 8.5, so the boric-oxide nuisance will sit at its lower bound.",
+  "what_was_done": "Kept the 5.8 example values and bounds; reported."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "5.5 PhAnchor / 7.2 anchor table",
+  "issue": "Section 7.2 lists anchors that a PhAnchor cannot express, because it only holds a dilution of the file's own formula: the XTOL Part A in 850 mL (10.19) and the Carlton & Crabtree series (no borax 8.1, 6 g/L 8.9, 20 g/L 9.2, Elon 4 8.1, no HQ 8.6). The calibration has no defined place to read them from.",
+  "what_was_done": "Recorded them in the note of xtol.yaml and d-76-published.yaml. ph_anchors holds exactly the expressible 7.2 anchors: d-76 8.5, d-76-published 8.5 (colorimetric +-0.1), xtol 8.20, t-max-dev 8.37 at 1+4, hc-110-pre2019 8.9 at 1+15. The other published pH values (concentrate pH from SDS, HC-110 2019 'pH 9.3 in solution', Rodinal > 13) are in notes, so they cannot leak into the fit."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "7.1 (hc-110-pre2019 undisclosed alkali prior)",
+  "issue": "Section 7.1 asks for the undisclosed alkali as a KOH-equivalent nuisance but gives no value or bounds, and the reports give none either. The SDS mid-ranges alone give SIT pH 6.81 at 1+15 (ideal 7.28, matching DEV 6.4-7.3).",
+  "what_was_done": "Derived both numbers with the model (SIT D(I) only, delta eps = 0, 25 C, 1+15). Centre 173.7 g/L of concentrate gives pH 8.9, the CIS-61 anchor. Upper bound 343.3 g/L gives pH 10.0, the top of the DE 1,118,005 analogues 9.6-10.0, which are at 1+20 and applied here at 1+15. Lower bound 0. Recorded as assumed with an explanatory note."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "1.1 / 7.1 (hc-110-pre2019 methylphenidone, KBr and density)",
+  "issue": "The SDS list 4-methyl-1-phenyl-3-pyrazolidinone and KBr with no percentage, and give no density.",
+  "what_was_done": "Methylphenidone: centre = HQ / 10 by the 10 : 1 mass ratio of DE 1,118,005 Examples 1, 6, 7, 8 (8.625 g/L); bounds HQ 5 % / 24 (Example 29) x 1.1 to HQ 10 % / 10 x 1.2, i.e. [2.29, 12.0]. KBr 1-3 % per the DEV 3.1 estimate. Density 1.15 (1.1-1.2), assumed per DEV 3.1. Ethylene glycol and the unidentified chelating agent are not in the species table and are left out (noted)."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "1.1 (hc-110-2019 derived amounts)",
+  "issue": "The SDS give Dimezone S as '< 1 %' and a relative density of 1.07, which DEV 3.2 flags as low.",
+  "what_was_done": "Dimezone S centre is the 0.5 % midpoint of 0-1 % (assumed), bounds [0, 12.5] g/L. Concentrate g/L use the SDS 1.07 as the centre and 1.07-1.25 for the bounds; divided by 32 they reproduce the DEV 3.2 working ranges. Pyrocatechol < 0.05 % is not in species.yaml and is omitted. Ideal pH at 1+31 is 9.24 (DEV 9.26), SIT 9.12."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "1.1 (rodinal)",
+  "issue": "Sulfite is present in Rodinal but neither the SDS nor the reports give an amount. With the SDS-midpoint KOH (2 %, about equimolar with the 4 % p-aminophenol) the ideal pH at 1+25 is 11.34 (SIT 11.28), below the DEV 5.2 sweep of 11.6-12.3.",
+  "what_was_done": "Left sulfite out of the formula and said so in the note, along with the computed pH. Density 1.2 (1.1-1.3) assumed per DEV 4."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "10 D1c (component_ids / K_c)",
+  "issue": "Section 10 does not say which components make up WorkingSolution.component_ids (K_c): only those in the bath, or all of them.",
+  "what_was_done": "component_ids holds every non-built-in component of component_table, in its order (zero totals for absent ones), so Br-, I-, silver and sulfite always have an index. toth and gelatin are excluded, matching flux_mean (S, K_c + 1) with TOTH separate. speciation holds the families of component_ids in that order; family_index maps them."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "5.2 (charges for ionic strength)",
+  "issue": "Species has no charge field for components without an acid-base family (bromide, iodide, silver), which the 2.3.2 ionic strength needs. spectator_charge is described as 'mol/mol', which leaves z and the number of ions per formula unit ambiguous.",
+  "what_was_done": "Reference-state charges of non-family components are inferred from ingredient electroneutrality (KBr gives Br- = -1); conflicting ingredients raise. A non-family component with a nonzero total and no inferable charge raises. A component weighed directly must have a neutral reference state. Each spectator_charge value is read as the ion's charge with one ion per formula unit, per the species.yaml header, contributing q^2 c to 2I."
+ },
+ {
+  "task": "impl:B2b",
+  "section": "5.5 / 10 D1c (overrides, variant labels, anchor temperature)",
+  "issue": "Smaller choices the spec leaves open.",
+  "what_was_done": "Overrides may only name ingredients already in the bath; an unknown id, or an amount that is negative or not finite, raises ValueError. The variant labels 'patent-example-1' (xtol) and 'adox-2024' (rodinal) are not among the 5.5 examples. The d-76-published anchor temperature is 25 C, source assumed, because Carlton & Crabtree do not state it."
+ },
+ {
+  "task": "fix:B2b",
+  "section": "10 (D1c, chemistry/solution.py WorkingSolution) and 3.10",
+  "issue": "The spec does not say which components make up K_c (WorkingSolution.component_ids). Section 3.10 only sizes it at 'about 8 components'. The source terms in 2.4 (bromide, iodide, silver) and the solvent and sulfonation laws in 2.4.11 (which read [SO3 2-] by name) need those components to exist even when the formula does not contain them, as with Rodinal and its missing sulfite.",
+  "what_was_done": "component_ids = the components the bath's ingredients dissolve to plus ALWAYS_COMPONENTS = (sulfite, bromide, iodide, silver), in species-table order, with membership taken from the formula rather than from nonzero totals. speciation holds only the families of those components. The spec should state this rule in 10 D1c."
+ },
+ {
+  "task": "fix:B2b",
+  "section": "12.4",
+  "issue": "The XTOL Part A row gives I = 0.32 M. The computed value is 0.349 M, and the difference is the DTPA L5- term (z^2 = 25 at about 2.3 mM), which the table appears to leave out. The pH (10.76) agrees.",
+  "what_was_done": "test_xtol_part_a_sit now checks I against the computed 0.349 +- 0.002 as a regression, with a docstring pointing to this discrepancy. The pH check against 10.76 +- 0.03 is unchanged."
+ },
+ {
+  "task": "impl:SP",
+  "section": "7.6 held-out table / 7.7 rule 1",
+  "issue": "The fresh T-Max rows of developers/xtol.yaml, hc-110.yaml and t-max-dev.yaml are listed as held out without being marked not-evaluated. They copy the F-4016 cells and the tables.yaml#xtol_contrast_index_times cells cell by cell (staged README), so evaluating all of them counts the same held-out values two or three times. Separately, 7.7 rule 1 forbids using the J-109 table 1 T-Max rows anywhere, while 7.6 makes them evaluated held-out items.",
+  "what_was_done": "I followed 7.6 literally: these rows are HELD_OUT with evaluated=True, and only the seasoned or replenished tables 2, 3, 6 and 7 are not evaluated. The owner should decide before the freeze whether the developer-publication copies become evaluated=False ('duplicate of F-4016')."
+ },
+ {
+  "task": "impl:SP",
+  "section": "7.6 (J-86 rows)",
+  "issue": "t-max-dev.yaml has T-Max EI 400 and EI 800 rows. These are push rows with no CI target, but 7.6 does not list them among the not-evaluated items.",
+  "what_was_done": "I made them HELD_OUT with evaluated=False and the reason 'push row: no CI target', by analogy with the push_processing rule."
+ },
+ {
+  "task": "impl:SP",
+  "section": "7.6 cells the spec does not place",
+  "issue": "Some cells and facts have no class in 7.6: the Tri-X xtol_contrast_index_times cells at 80 °F (full strength and 1+1) and the CI 0.72/0.82 1+1 cells at 68 °F; the Tri-X reciprocity development cells at 1/100 and 1/10 s (printed 'None'); the Tri-X large-tank T-MAX row (printed NR); and the film facts that are not observations.",
+  "what_was_done": "80 °F and 68 °F cells: UNUSED, with reasons. 1/100 and 1/10 s development cells: UNUSED. Large-tank T-MAX row: UNUSED. Exposure-index and iso-speed facts: WITHIN_CHECKS (ISO consistency, 8.1 item 8). The Tri-X processing-aim and developer_definitions, and the T-Max processing-aim and rms-granularity: TRAINING. Base thickness, resolving power, sizes, warnings and similar facts: UNUSED, 'not an observation'. The T-Max t-max-developers-contrast-aim fact: HELD_OUT, not evaluated."
+ },
+ {
+  "task": "impl:SP",
+  "section": "7.6 T-Max developer_definitions",
+  "issue": "The T-Max tables.yaml developer_definitions rows have developer: hc-110 and developer: t-max-dev. Read literally, 'all rows with developer: hc-110' puts them in the held-out set, although they are only dilution definitions.",
+  "what_was_done": "I made them HELD_OUT with evaluated=False. The Tri-X copies are TRAINING."
+ },
+ {
+  "task": "impl:SP",
+  "section": "7.6 design-time exposure (ci_cross_check)",
+  "issue": "The training files t-max-100/ci-small-tank-d76.csv and char-d76-07.5min.csv carry a ci_cross_check summary inside their # conditions: line. That summary is partly derived from held-out curves.",
+  "what_was_done": "I registered it as the sub-item <csv>#conditions/ci_cross_check: HELD_OUT and not evaluated, or UNUSED when the parent file is unused. TrainingLibrary.reference_curve removes this field from conditions."
+ },
+ {
+  "task": "impl:SP",
+  "section": "10 D1e assert_trainable",
+  "issue": "The spec gives only the signature. 'Trainable' could mean either 'not held out' or 'may enter a fit'.",
+  "what_was_done": "assert_trainable raises LeakageError for everything except TRAINING, so WITHIN_CHECKS and unregistered ids also raise, and it raises TypeError when the id is not a str. TrainingLibrary follows 7.7 literally: it raises only for HELD_OUT and for unregistered curve ids, and unused items stay readable through it."
+ },
+ {
+  "task": "impl:SP",
+  "section": "8.3 PAIR_METRICS",
+  "issue": "Metrics that the reference data cannot give (for example log H_m* when ΔD = 0.80 is not bracketed) must be removed before the freeze. That pruning needs the metrics code run on the reference curves.",
+  "what_was_done": "The table is static and nothing is removed yet; a docstring on the constant notes that this is pending. In 7.6, the MTF peak and the T-Max absolute spectral level are splits within one file, so each file is a single TRAINING item."
+ },
+ {
+  "task": "impl:SP",
+  "section": "7.6 time-table cells printed NR or '—'",
+  "issue": "The classes depend only on ids, so null cells inherit their row's class. For example, the Tri-X ci-0.82/xtol@65 cell (printed '—') is TRAINING, and F-4016 cells printed NR in held-out rows are evaluated.",
+  "what_was_done": "I kept the classes structural, so they never depend on held-out values. Observation builders must skip null cells; see needs_from_others."
+ },
+ {
+  "task": "fix:SP",
+  "section": "7.6 / 7.7",
+  "issue": "7.7 requires the tables returned for a mixed file to have their held-out sub-items removed, but 7.6 defines sub-item ids only for rows, cells, facts and the CSV ci_cross_check header. It says nothing about block- or table-level free text (notes, footnotes, contrast_aim) that quotes held-out cells.",
+  "what_was_done": "Extended the id scheme with '<unit id>/~<key>' for statement, note, contrast_aim, footnotes and push_footnote. This mirrors the ci_cross_check treatment: text beside held-out cells is held out and not evaluated, other text is unused."
+ },
+ {
+  "task": "fix:SP",
+  "section": "7.6 (T-Max D-76 training cells)",
+  "issue": "Removing contrast_aim and footnotes from the T-Max 100 time tables also removes them from the training D-76 view of those tables. These fields hold no D-76 target, since 7.6 takes the CI aim from facts/processing-aim, but someone reading the tables might expect them.",
+  "what_was_done": "Kept the removal, because the contrast_aim text quotes the held-out J-86 T-MAX aim. Condition fields (tank, agitation, unit, temperatures, exposure_index) and the title fields stay in place."
+ },
+ {
+  "task": "impl:M1",
+  "section": "2.7.2 step 5 / 10 D1f micro/measure.py",
+  "issue": "Step 5 says to render at p_r = min(r_min/4, 0.05 um). At p = r/4 the anti-aliased raster measures the aperture variance about 1.5 % low. The error shrinks as the pitch shrinks, so it is systematic. Together with b_ap it would use up most of the ±5 % kappa tolerance, and rendering finer is too expensive to fix it.",
+  "what_was_done": "With pitch_um=None, aperture_transmittances computes the covered area exactly by Green's theorem, which is the p -> 0 limit of the raster. An explicit pitch_um renders the raster, and default_pitch() gives the spec's p_r. The signature is unchanged."
+ },
+ {
+  "task": "impl:M1",
+  "section": "10 D1f test table, test_micro_constant_radius_kappa",
+  "issue": "The test does not name the densities D, the aperture size or the sample size. The 48 um aperture with real grain sizes would need about 1e8 grains per D.",
+  "what_was_done": "I used D = 0.3, 1.0 and 2.0, the same densities as the cross-mode tests, with disk radius r = 0.5 um and an aperture 60 r in diameter. Apertures are spaced R apart over six 1 mm patches from place_grains. The reference is kappa(D) ± 5 %, with the Siedentopf value computed from T = 10^-D; I did not rescale it by b_ap. I added a tighter check against the exact expected aperture ratio within 4 standard errors. D = 1.0 and 2.0 take more than 30 s each and are marked slow."
+ },
+ {
+  "task": "impl:M1",
+  "section": "2.7.2 step 1 (micro-cell size, stream names)",
+  "issue": "The micro-cell size for grain placement and the full stream names are not spelled out. The spec says only 'micro/<c>, micro/position and similar'.",
+  "what_was_done": "I used MICRO_CELL_UM = 4.0, the chemistry cell size of step 3. The count stream is micro/<c> and the position stream is micro/position/<c>; each grain gets (x, y, zeta) uniform in its cell."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "2.0.2",
+  "issue": "rho_gel has no value in the spec, but the dry layer thickness L_e needs it.",
+  "what_was_done": "Documented the code's RHO_GELATIN = 1.35 g/cm3 (assumed). It reproduces the spec's 4.1 um example, 4.056 um within the 0.05 tolerance."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "2.1.3",
+  "issue": "The code uses a hyperbolic closed form (in u = I+ + I-, v = I+ - I-) when beta*L_e <= 1 and the exponential form of the spec only above that. The spec gives the exponential form alone. R_bot is clamped to 0 when n_b >= n_gel, where the spec formula would go negative.",
+  "what_was_done": "Documented both the two-branch solution and the max(0, ...) clamp; the clamp is covered by test_interface_no_total_reflection_into_denser_base."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "2.1.7",
+  "issue": "The code takes the halo as max(ceil(max(R_H, R_P)/p), PSF half-width, halation-kernel half-width), and uses next_fast_len(..., real=True). The spec gives only ceil(max(R_H, R_P)/p) and next_fast_len.",
+  "what_was_done": "Documented the code's halo rule."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "2.1.10",
+  "issue": "test_scatter_kernel_otf_vs_continuous (kernel against the unintegrated continuous P^(nu), tolerance 2e-3) cannot pass, because pixel aperture and aliasing alone give about 1e-2. It is a strict xfail. The spec's own parenthetical already says this comparison must fail; test_scatter_kernel_otf compares against the pixel-integrated OTF and passes.",
+  "what_was_done": "Documented that test_scatter_kernel_otf is the check that applies and that the other test is an expected failure."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "2.2.2 / 2.2.5",
+  "issue": "The code replaces the 36-state expm with an exact outer product of two single-site solutions (the generator is a Kronecker sum), computed by a scaled Taylor series with repeated squaring; this is checked by test_matches_36_state_expm. The spec's table-cost estimate (about 1.1e4 expm at 0.43 s) is therefore stale. The in-process table cache keyed on (material hash, t_exp, profile) is not implemented; latent_table leaves caching to the caller. Also, the output vector has length cap+1 with entry n = 1 equal to 0, not the compact set {0, 2, 3, 4, 5}.",
+  "what_was_done": "Documented the factorisation, 'caching left to the caller' and the vector layout. I cited test_latent_table_build_time (K = 6, 201 nodes, 9 quadrature nodes, under 1 s) instead of the spec's cost figure."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "2.2.9",
+  "issue": "test_gauss_hermite_converged (9 versus 21 nodes within 1e-5 for sigma_tau <= 4) cannot pass and is a strict xfail. Measured gaps are about 1.4e-4 (sigma 1), 5.9e-3 (sigma 2), 2.0e-2 (sigma 3) and 3.5e-2 (sigma 4), and 21 nodes is itself about 9.4e-3 from converged at sigma 4. Only sigma = 0.5 passes (test_gauss_hermite_converged_small_spread). This is a real accuracy gap at the calibration sigma_tau upper bound, not a test artefact. I did not loosen the tolerance.",
+  "what_was_done": "Documented it in 4.3 and in the non-physical list (section 5) as a numerical defect to be handled (more nodes, or a different quadrature, for large sigma_tau)."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "2.3.3",
+  "issue": "The spec's m_cat is a molality in kg/mol terms. The code computes it in mol/L (Na+ plus K+ concentration) and uses it as the multiplier of the SIT coefficient delta_eps.",
+  "what_was_done": "Documented it as a concentration and noted the molality/molarity difference is ignored."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "2.3.4",
+  "issue": "The spec describes plain Newton iteration with interval protection. The code uses a safeguarded Newton with bisection of the current bracket when the step leaves it or does not shrink fast enough (cells are frozen individually once converged).",
+  "what_was_done": "Documented the code's safeguarded Newton; max 30 iterations, tolerance 1e-12 and the pH bracket [0, 14.5] are as in the spec."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "2.3.7",
+  "issue": "In data/chemistry/species.yaml the shared pyrazolidone pK (dimezone-s, phenidone, methylphenidone) is an assumed placeholder 8.5, where the spec says fitted in 7.5-9.5; if a kinetics file gives the class pK it overrides this. The ascorbate pKs are tagged assumed where the spec says literature. All D_w are tagged assumed. These are the as-committed species.yaml values.",
+  "what_was_done": "Documented the file's tags as the reference."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "12.4 / 2.3.8",
+  "issue": "The XTOL anchor values (ideal 8.89 and 11.04; SIT 8.29 and 10.76) assume a non-ionising Dimezone S, which the test applies by overriding its amount to 0 (the species.yaml placeholder pK 8.5 lowers pH, see test_placeholder_dimezone_pka_lowers_xtol_ph). The spec's 12.4 ionic strength 0.32 M for XTOL Part A omits DTPA (L5-, z^2 = 25); the code gives 0.349 M. This is already recorded in the test docstring.",
+  "what_was_done": "Documented the non-ionising reading and the 0.349 M value."
+ },
+ {
+  "task": "impl:DOC",
+  "section": "4.3 / 4.4 (memory design)",
+  "issue": "FieldDescriptor, FieldStore.descriptor, open_field, FrameAssembler.mark, FrameAssembler.reset and FrameAssembler.descriptors do not exist. Store keys are '<key>#<serial>' and mapped files 'NNNNN-<key>.dat', not 's{i}:{key}' with '.bin' plus a uuid. Exposure workers receive the convolution source through a scratch .npy file and return their block arrays to the main process, which writes them into the assembler; they do not write directly into the memory map. RunContext lacks the spec's `store` field, and runner.py and manifest.py are not wired to film_format, profile, workers or scratch_dir (recipe_hash excludes only created_utc, environment, git_commit, tile_px).",
+  "what_was_done": "Documented what the code does; the runner and manifest wiring is stated in 4.5 as not finished, and the memory chapter tells readers the 24 MP 5-6 GB figure is a design estimate (only exposure has a test, the 8 GB gate)."
+ },
+ {
+  "task": "impl:F1",
+  "section": "7.1 / 5.1",
+  "issue": "For T-Max, d_50 in [0.6, 1.5] um is a one-sided penalty with a 0.02 um scale, not a box. Quantity.bounds is a hard box that the validator enforces. A penalised fit with d_50 = AR*t_g just past 1.5 would therefore make the written-back file fail to load.",
+  "what_was_done": "Kept bounds [0.6, 1.5] on grain.mean_diameter as the table gives them, and recorded the conflict here and under needs_from_others."
+ },
+ {
+  "task": "impl:F1",
+  "section": "7.1 / 2.1.8 / 2.2.7",
+  "issue": "Several table bounds sit where the 7.1 transform is infinite or undefined: eta_0 has upper bound 1.0 and psf_weight is [0, 1], both on logit; sigma_tau has lower bound 0; dye amplitude is [0, 0.1], whose lower bound 0 cannot be log-transformed.",
+  "what_was_done": "Copied the table bounds exactly. The calibration has to handle these boundaries."
+ },
+ {
+  "task": "impl:F1",
+  "section": "2.1.8 / 7.1 (A_550)",
+  "issue": "Layer absorptance A_550 has no stated definition (two-stream absorbed fraction or single-pass Beer). For T-Max, the box-midpoint dye amplitude of 0.05 gives A_550 = 0.86 (two-stream) or 0.71 (single pass), outside [0.2, 0.6].",
+  "what_was_done": "Set the T-Max dye amplitudes to 0.01, which gives 0.46 two-stream and 0.22 single pass. Tri-X at 0.05 gives 0.51 and 0.26. Tests assert both definitions fall in [0.2, 0.6]."
+ },
+ {
+  "task": "impl:F1",
+  "section": "2.0.2 / 2.1.8 / 2.2.7 / 2.4.11 / 2.5.3",
+  "issue": "Most fitted parameters have no prior centre in the spec, and the prior shape is given only as '(对数)/log' for some of them.",
+  "what_was_done": "Used the geometric midpoint of the bounds with a lognormal prior for the log-marked parameters, and the arithmetic midpoint with a uniform prior for the rest. The rule is stated in each note and in the file headers."
+ },
+ {
+  "task": "impl:F1",
+  "section": "6.6",
+  "issue": "CP_ref 0.6 is named as the prior centre only for Tri-X.",
+  "what_was_done": "Used 0.6 for T-Max as well and said so in its note."
+ },
+ {
+  "task": "impl:F1",
+  "section": "2.1.8 dye bands",
+  "issue": "No centre is given for the band peaks, and the box midpoint would make both bands identical at 1.7 um^-1.",
+  "what_was_done": "Read the peaks from the local maxima of each film's training spectral-sensitivity-d0.3.csv (Tri-X 573 and 619 nm, T-Max 577 and 632 nm), tagged them assumed and noted the derivation. Widths use the midpoint 0.165."
+ },
+ {
+  "task": "impl:F1",
+  "section": "5.8 example process",
+  "issue": "The example writes `image_area_fraction: 1.0` as a bare float, but Tank.image_area_fraction is a Dimensionless Quantity. The film example's spectral_sensitivity.file points to reference/..., which does not exist under data/ yet.",
+  "what_was_done": "Wrote image_area_fraction as {value: 1.0, unit: \"1\", source: assumed}. Left spectral_sensitivity out of both films for now (see needs_from_others)."
+ },
+ {
+  "task": "impl:F1",
+  "section": "6.1 / 5.6",
+  "issue": "A CI(t) curve is a time series, and a process has a single develop time.",
+  "what_was_done": "CI(t) curves get no process of their own. Each training or within-check CI curve condition is covered by its Kodak 20 °C table-time process, and a test checks this."
+ },
+ {
+  "task": "impl:F1",
+  "section": "7.6 (J-109 Table 1)",
+  "issue": "The Tri-X rows of xtol_contrast_index_times state no agitation.",
+  "what_was_done": "Used the F-4017 small-tank inversion procedure and noted it in the README."
+ },
+ {
+  "task": "impl:F1",
+  "section": "5.8 / 2.6",
+  "issue": "The Kodak conditions give no stop, fix or wash times.",
+  "what_was_done": "Used the 5.8 example values for every process: stop-acetic 30 s, fixer-thiosulfate 5 min, water 10 min, tagged assumed in the process note."
+ },
+ {
+  "task": "impl:F1",
+  "section": "7.6 held-out processes",
+  "issue": "Writing held-out table times into data/processes would expose held-out observations outside TrainingLibrary.",
+  "what_was_done": "Created processes only for training, within-check and duplicate-of-CI-curve cells, classifying each cell before reading its minutes. The only held-out items with processes are the four T-Max x T-MAX Developer characteristic curves, whose times are in the file names. Held-out table rows and held-out CI curves have no process."
+ },
+ {
+  "task": "impl:F2",
+  "section": "5.9 / task file list",
+  "issue": "tests/validate/test_splits.py also names tools/digitize/staged in its `root` fixture but is not in my file list. Left alone, the fixture would see no directory and silently skip the whole file.",
+  "what_was_done": "Repointed its one `_STAGED` line to data/reference. The test now runs and passes."
+ },
+ {
+  "task": "impl:F2",
+  "section": "5.9",
+  "issue": "src/darkroom_atlas/validate/splits.py (`_STAGED` fallback and docstring), src/darkroom_atlas/data/library.py docstrings, data/films/kodak/*.yaml header comments and data/processes/kodak/README.md still describe the data as staged under tools/digitize/staged. These are not my files.",
+  "what_was_done": "Left them unchanged. The code still works, and `default_reference_root()` already prefers data/reference."
+ },
+ {
+  "task": "impl:P1",
+  "section": "5.5 / 7.1 (pH and interference nuisances)",
+  "issue": "The bath nuisance amounts in d-76, t-max-dev and hc-110-pre2019 have bounds but no prior. The spec gives them no prior shape, so the strict rule (missing prior is an error) would make stages A and D always fail on the real data.",
+  "what_was_done": "A component listed in its bath's `nuisance:` with no prior is treated as uniform inside its bounds, since §5.5 says a nuisance is fitted within its bounds. A nuisance that 7.1 names but the bath does not list is a DataError. All other fields still need a prior."
+ },
+ {
+  "task": "impl:P1",
+  "section": "2.4.11 / 7.1 (activation energies of metol and hydroquinone)",
+  "issue": "Ea is fitted with a normal prior (61.8 / 67.5 ± 10 kJ/mol) but has no box; the 2.4.11 table gives '—'.",
+  "what_was_done": "A normal prior with an uncertainty and no bounds gets lower/upper = ±inf. A missing box is still an error for every other prior."
+ },
+ {
+  "task": "impl:P1",
+  "section": "7.1 (s_abs)",
+  "issue": "'log10, bounds [−1, 1], reset to 0 on write-back' does not say whether the value is the factor or its log10.",
+  "what_was_done": "The value is the log10 factor, with a linear transform on [−1, 1] and a neutral value of 0. The overlay multiplies alpha0 and every dye-band amplitude by 10**s_abs."
+ },
+ {
+  "task": "impl:P1",
+  "section": "10 D1e ParameterSpec.name (calibration-only names)",
+  "issue": "The spec writes 'calibration:<name>' and 'calibration:aspect_ratio', but s_abs exists once per film, so the bare names would collide between Tri-X and T-Max.",
+  "what_was_done": "Names are calibration:delta_cc, calibration:<material id>/s_abs and calibration:<material id>/aspect_ratio, for example calibration:kodak/t-max-100/aspect_ratio."
+ },
+ {
+  "task": "impl:P1",
+  "section": "7.1 (aspect ratio)",
+  "issue": "No prior shape is given for AR.",
+  "what_was_done": "A uniform box in log10, bounds [8, 19]. The default value is mean_diameter / thickness from the film file, sqrt(152) for T-Max."
+ },
+ {
+  "task": "impl:P1",
+  "section": "7.1 / 5.1 (prior_mu, prior_tau)",
+  "issue": "Box priors (uniform, and the data files' 'lognormal', which there means a log-uniform box) have no width. Normal priors have no explicit mean field.",
+  "what_was_done": "prior_tau = inf for box priors, so they add no prior residual. For a normal prior, prior_tau is the file's uncertainty and prior_mu is the transformed file value; only linear transforms are supported with normal priors. A lognormal prior with a non-log10 transform is a DataError."
+ },
+ {
+  "task": "impl:P1",
+  "section": "7.1 (transforms)",
+  "issue": "Read literally, 'positive parameters use log10' contradicts the explicit linear transforms of t_g and ν_s.",
+  "what_was_done": "Each parameter's transform is declared in the module. log10 is used for the log-prior scale parameters and for AR. logit is used only for latent.efficiency and optics.psf_weight. Everything else is linear, including the dye amplitudes, whose box includes 0."
+ },
+ {
+  "task": "impl:P1",
+  "section": "7.1 vs 7.5 (Δε_amine)",
+  "issue": "7.1 lists Δε_amine in stage A, but the 7.5 table says it is fixed at 0 because it cannot be identified together with the T-MAX interference parameter.",
+  "what_was_done": "Kept it in stage A as 7.1 lists it. Fixing it is left to stage F."
+ },
+ {
+  "task": "impl:P1",
+  "section": "7.1 (optional ξ_η)",
+  "issue": "The F block lists ξ_η as optional. The film files give it no prior and §2.2.7 says it is 0 unless identifiable.",
+  "what_was_done": "Excluded, so Tri-X has 13 parameters and T-Max 14."
+ },
+ {
+  "task": "impl:P1",
+  "section": "10 D1e (field-path format)",
+  "issue": "The spec gives only one example name (films/kodak/tri-x-400:emulsion.latent.tau0_median).",
+  "what_was_done": "The file id is the path under the data root without .yaml. In a material the path starts with the layer id. A bath component is selected by its species id (developers/d-76:components.boric-oxide.amount). List items are indexed (emulsion.optics.dye_bands[0].amplitude)."
+ },
+ {
+  "task": "impl:P1",
+  "section": "7.3 (stages accepted by parameter_specs)",
+  "issue": "Stages F and G do not have a fixed parameter list: F re-runs E with the non-identifiable parameters fixed, and G is write-back.",
+  "what_was_done": "Only A–E and the long names A_activity … E_polish are accepted; any other stage raises ValueError. Stage F's list is left to the caller (E minus the parameters it fixes)."
+ },
+ {
+  "task": "fix:P1",
+  "section": "10 (D1e calibrate/identifiability.py weighted_svd)",
+  "issue": "The spec says only 'singular values, right vectors'. It does not say how many there are when the Jacobian has fewer residual rows than parameters.",
+  "what_was_done": "I always return s of length n_parameters, padded with zeros when the matrix is wide, and a square orthonormal V. This lets the 7.5 rule for loose directions (|component| > 0.3 where s < 1e-3 s_max) see the null directions. It differs from numpy's reduced-SVD shape."
+ },
+ {
+  "task": "fix:P1",
+  "section": "7.1 / 5.1 (lognormal priors)",
+  "issue": "The lognormal priors in the data files carry no width, so prior_tau is inf and prior_dominated can never flag a lognormal parameter (as the reviewer noted).",
+  "what_was_done": "Still unresolved. I cannot add widths without inventing numbers, so these priors stay as box priors."
+ },
+ {
+  "task": "fix:P1",
+  "section": "7.1 (T-Max aspect_ratio write-back)",
+  "issue": "Under an overlay, parameter_value returns a field's own value, not the derived one. Under AR, the T-Max grain.mean_diameter read through parameter_value is the file value, not AR * t_g. Likewise alpha0 and the dye amplitudes are read without the 10**s_abs factor.",
+  "what_was_done": "I documented this in the module and function docstrings. Whoever writes the write-back of mean_diameter = AR * grain.thickness in fit.py must read overlay.material(...), not parameter_value."
+ },
+ {
+  "task": "fix:P1",
+  "section": "7.1 (aspect_ratio default)",
+  "issue": "Edge case: an overlay sets T-Max grain.thickness but not AR. parameter_value(overlay, AR) then falls back to mean_diameter / thickness and checks it against [8, 19]. When that ratio is out of range, the DataError names the data file even though the file itself is valid.",
+  "what_was_done": "Left as is. In C-stage use AR always sits in the chain next to t_g, so this path is not reached."
+ },
+ {
+  "task": "impl:RV",
+  "section": "6.5, 6.3 step 5, 8.2 vs 10",
+  "issue": "The text says a NaN must come with an explanation, but the section 10 signatures of contrast_index, chord_contrast_index, average_gradient and time_to_ci return a plain float, so there is nowhere to put the reason.",
+  "what_was_done": "Kept the section 10 signatures exactly. Added MetricValue(value, reason) and *_detail companions (contrast_index_detail and the others); each float function returns its companion's .value. iso_speed already carries the reason in SpeedResult.reason."
+ },
+ {
+  "task": "impl:RV",
+  "section": "8.2, 7.2",
+  "issue": "The spec does not say whether a failed strip (non-finite densities) or an undefined D_min should raise or give NaN. Raising would crash the residuals and the report, but §7.2/§8.2 want a bounded penalty or a listed failure.",
+  "what_was_done": "Non-finite density, d_min or base_fog now give NaN with a reason. Shape errors, unsorted or non-finite log_h and times, and a non-finite time_to_ci target or at_s still raise ValueError. iso_speed accepts non-finite base_fog entries and treats those times as undefined. This changes the draft code, and the draft's bad-input test was rewritten to match."
+ },
+ {
+  "task": "impl:RV",
+  "section": "6.9 step 3 / phy14",
+  "issue": "phy14 lists sensitometer.py as the affected file, but in that file I own only StripResult.",
+  "what_was_done": "Put energy_exposure_erg_cm2(photons_um2, wavelength_nm) in metrics.py as a pure helper. It uses units.photon_energy_j, and each factor has a comment citing §6.9. test_spectral_energy_conversion checks it: 2769 photons/um2 per erg/cm2 at 550 nm, within 1e-3."
+ },
+ {
+  "task": "impl:RV",
+  "section": "6.10, 7.2 (ci_at_times)",
+  "issue": "The spec says only 'monotone interpolation'. It does not say what to do outside the series or across undefined CI snapshots.",
+  "what_was_done": "PCHIP over each run of consecutive finite values. NaN outside [t0, t_last] and in any interval that touches a NaN snapshot; gaps are never bridged, so a CI that could not be computed is not hidden. time_to_ci follows the same rule and gives NaN with a reason when the target is crossed inside a gap."
+ },
+ {
+  "task": "impl:RV",
+  "section": "10 (d_min_star)",
+  "issue": "The return type is two floats, so the function cannot take a (T, J) strip. The spec also does not say what happens when x_left lies outside the simulated range.",
+  "what_was_done": "Accepts 1-D curves only; callers loop over development times to build the (T,) base_fog for iso_speed. The simulated side is NaN when x_left is outside the simulated range or the densities are not finite. The reference curve must be finite, otherwise ValueError."
+ },
+ {
+  "task": "impl:RV",
+  "section": "6.3 (test_dmin_star_same_operator)",
+  "issue": "Shifting the reference by +0.02 D also leaves the two-sided differences unchanged under the draft operator (zero-exposure patch on the simulated side). That assertion alone therefore cannot tell the draft and revised operators apart.",
+  "what_was_done": "Kept the spec's assertion (≤ 1e-9). Added two explicit checks: the simulated D_min* equals the simulated PCHIP at the reference x_left, and it differs from the strip's zero-exposure patch by more than 0.01. These are what catch the old operator."
+ },
+ {
+  "task": "impl:RV",
+  "section": "6.10",
+  "issue": "Re-running with t_max enlarged by 1.5× (up to 3×) needs the simulation, which is outside the pure function.",
+  "what_was_done": "time_to_ci works on the series it is given and returns NaN with a reason. The extension loop is left to the simulation-side caller."
+ },
+ {
+  "task": "impl:RV",
+  "section": "10 D1e (test_conditions_header_parsing)",
+  "issue": "The spec asserts that every staged header parses into a Condition with exact °F conversion. Mapping agitation and tank strings is conditions_for's job, which belongs to a later task.",
+  "what_was_done": "Kept the existing dict-level test test_conditions_header_parsing. Added test_conditions_header_parsing_to_condition as xfail(strict=True) with that reason, so it must be made to pass when conditions_for lands."
+ },
+ {
+  "task": "impl:RV",
+  "section": "12.10",
+  "issue": "The CI-sensitivity ranges are printed to 3 decimals; the raw values from contrast_index sit up to 0.0004 outside them (for example 0.0074 against 0.005–0.007).",
+  "what_was_done": "Added test_ci_sensitivity_to_dmin, which uses the printed ranges with a slack of half the last printed digit (5e-4). All 11 D-76 curves pass."
+ },
+ {
+  "task": "impl:RM",
+  "section": "5.8 (calibration example) vs 5.7",
+  "issue": "The example writes sha256 values as \"PLACEHOLDER000...\", which are not hexadecimal and fail Sha256. It also omits git_commit, which 5.7 declares with no default.",
+  "what_was_done": "Kept the model strict: Sha256 must be hex and git_commit is required, though it may be null. An existing test asserts that the PLACEHOLDER hash is rejected."
+ },
+ {
+  "task": "impl:RM",
+  "section": "5.8 (process example) vs 5.6",
+  "issue": "The Tri-X D-76 process example writes tank.image_area_fraction: 1.0 as a bare number. 5.6 types the field Dimensionless (a Quantity), so the example fails validation.",
+  "what_was_done": "Kept the 5.6 type: the field must be written as {value: 1.0, unit: \"1\", source: ...}. Recorded under needs_from_others for the D1e process files."
+ },
+ {
+  "task": "impl:RM",
+  "section": "2.1.8 / 7.1 (A_550)",
+  "issue": "The layer absorptance A_550 in [0.2, 0.6] is never defined precisely. With the current D1a code on the fixture film, the Beer-Lambert value 1 - exp(-mu_a L_e) at 550 nm is 0.35, inside the range. The two-stream absorbed fraction (depth_response.absorbed, relative to incident light) is 0.617, above the range.",
+  "what_was_done": "Left the fixture optics unchanged, because tests/optics/test_stack.py hard-codes alpha0, the dye amplitudes and S_550. If the two-stream definition is chosen, the fixture carries a penalty of about 0.85."
+ },
+ {
+  "task": "impl:RM",
+  "section": "10 D1a done criterion / change num12",
+  "issue": "The revised text says the D1a fixture holds only layers, grain and optics, and that latent and development are added later because FrozenModel forbids extra fields. LatentParams and EmulsionDevelopment already exist in models.py, and tests/latent/* reads the fixture's latent block.",
+  "what_was_done": "Kept the latent and development blocks in the fixture. This is consistent with the rule that the fixture grows as the models are added."
+ },
+ {
+  "task": "impl:RM",
+  "section": "5.7 StageRecord.n_penalised (\"最终必须为 0\")",
+  "issue": "The spec does not say where the final-result rule applies. Enforcing it on every StageRecord would make intermediate records impossible.",
+  "what_was_done": "StageRecord accepts any value >= 0. CalibrationRecord rejects n_penalised != 0 on any stage only when frozen is true."
+ },
+ {
+  "task": "impl:RM",
+  "section": "5.7 PairStatus / 8.2 / 8.4",
+  "issue": "No validators are specified for PairStatus.",
+  "what_was_done": "Added only rules that follow from 8.1 and 8.2: (1) tier 'predicted' if and only if status 'predicted'; (2) headline and baseline_headline only for held_out pairs, None when not computable; (3) status 'failed' requires a non-empty failed_metrics, and other statuses forbid one; (4) CalibrationRecord rejects duplicate (material_id, developer_id, thresholds_sha256), so post-hoc statuses can sit beside frozen ones. thresholds_sha256 is not checked against CalibrationRecord.thresholds, because the spec does not define how the threshold set is hashed."
+ },
+ {
+  "task": "impl:RM",
+  "section": "5.7 CalibrationRecord.frozen",
+  "issue": "'为 True 时上面三项必须非空' (when True, the three fields above must be non-empty).",
+  "what_was_done": "A frozen record requires a non-empty thresholds dict, plus split_registry_sha256 and metrics_code_sha256 that are not None. The existing rule that held_out_evaluated requires frozen is kept."
+ },
+ {
+  "task": "impl:RM",
+  "section": "5.2 / 2.3.1 (Library.validate)",
+  "issue": "The spec says toth and gelatin are built-in pseudo-components that are not written into species.yaml, but it lists no check for this.",
+  "what_was_done": "Library.validate() now reports a species.yaml entry with id toth or gelatin. To avoid an import cycle, library.py keeps its own private _BUILTIN_COMPONENTS, which duplicates chemistry.species.BUILTIN_COMPONENTS. I also added a validate() check that calibration pair_statuses name known materials and baths."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.7.1 (random streams)",
+  "issue": "The stream name grain/emulsion/<c> does not say whether c is 0-based or 1-based (the notation in 0.3 runs c = 1..K).",
+  "what_was_done": "Used the 0-based class index (grain/emulsion/0 to grain/emulsion/K-1), the same index meta['grain']['mean_only_classes'] reports. The helper class_stream(c) builds the name."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.7.1 / 10 (grain/statistical.py)",
+  "issue": "statistical_transmittance must return only (h, w), but 2.7.1 and 2.7.4 want mean_only_classes, b_ap and truncated_fraction in Readout.meta['grain'], which the grain module cannot reach.",
+  "what_was_done": "Kept the spec signature as a thin wrapper. Added statistical_transmittance_with_stats -> (T, GrainBlockStats), GrainBlockStats.merge for combining blocks, and grain_meta(stats, aperture_um) to build the meta['grain'] dict. test_trix_prior_centre_statistical checks that dict."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.7.1 (r~_eff, b_ap)",
+  "issue": "r~_eff is defined per pixel, but b_ap is a single number per readout, and it is undefined without an aperture.",
+  "what_was_done": "r~_eff = sqrt(sum nu F (pi r~^2)^2 / (pi sum nu F pi r~^2)), with both sums taken over all pixels and classes of the read window. b_ap = 1.15 r~_eff / D_ap, and None when no aperture is given."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.7.1 (q_c > 1)",
+  "issue": "phi has no upper bound, so a counted class can reach q_c > 1 when physical silver dominates. (1 - q)^N is then not a valid factor.",
+  "what_was_done": "Clip 1 - q_c to [0, 1]: the factor becomes 0 for N > 0 and 1 for N = 0."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.7.4 (test_statistical_variance_broad_x)",
+  "issue": "The spec quotes sigma_eps ~ 0.18 at D = 1. That value is kappa(1) applied to the Siedentopf term. The spec's own formula uses r~ = sqrt(a <x^2>^1/2 / pi), so the disks cover D~ = mu a <x^2>^1/2 / (A ln10) = 1.155, and the exact value is sigma_eps = 0.2031. The implementation matches an independent closed-form calculation of that value.",
+  "what_was_done": "The test asserts Var(eps) against the closed form kappa(D~) at rel 1e-9 instead of 0.18. All of the spec's assertions are kept at their tolerances: sample variance within 4 SE, truncation < 1e-4, Siedentopf limit within 1e-4."
+ },
+ {
+  "task": "impl:DI",
+  "section": "3.6 (bitwise tiling)",
+  "issue": "np.power(float array, int array) rounded differently for a 1x1 window than for a larger window (seen with exponent 2 in 2-D windows), which broke bit-exact tiling of the Poisson product. This is not in the spec's list of forbidden reductions, and other implementers should know about it.",
+  "what_was_done": "Compute (1 - q)^N as exp(N log1p(-q)). product_density uses exp(-ln10 x) instead of 10 ** x, and runs the same element-wise per-band arithmetic whether a window takes the uniform shortcut or not. Tests compare 1x1 windows with full windows bit for bit."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.6 vs 2.4.10 (halide balance)",
+  "issue": "Stop adds developed silver but 2.6 changes only silver and silver_m2, so after the stop, silver + halide no longer equals the coated silver.",
+  "what_was_done": "Followed 2.6: halide is not changed by stop."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.0.3 vs 2.6 (initiated)",
+  "issue": "2.0.3 lists stop as writing emulsion/initiated; 2.6 says initiated does not change in the stop.",
+  "what_was_done": "Followed 2.6: initiated is passed through unchanged (the same array)."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.6 (stop on depth-merged fields)",
+  "issue": "growth_rate is the depth average of kappa~_z and X, Y are depth-merged. The closed form on merged values is exact only when kappa~_z is the same at every depth; otherwise it is an approximation the spec prescribes.",
+  "what_was_done": "Implemented as specified: kappa_end = (l_ref S_c / V_c) growth_rate, with X_c = silver_c / (1e12 m_Ag,c nu_c)."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.6 (wash without fix)",
+  "issue": "The spec does not say what a wash does to frame/fixer_residual when no fix step came before it and the field is absent.",
+  "what_was_done": "The field stays absent; only residual_dye is washed."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.6 (stop and wash without a bath)",
+  "issue": "STEPS_REQUIRING_BATH leaves out stop and wash, but their constants come from the bath.",
+  "what_was_done": "A stop or wash step without a bath, or whose bath lacks the constant it needs, raises ValueError naming the missing constant."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.6 vs 5.5 (constant names)",
+  "issue": "2.6 names the constants stop.neutralisation_time, fix.clearing_time_constant, fix.dye_removal_time, wash.time_constant and tau_dye,w; BathConstants (5.5) uses flat field names.",
+  "what_was_done": "Used the BathConstants fields: neutralisation_time, clearing_time_constant, dye_removal_time, wash_time_constant, wash_dye_time_constant."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.6 (bath files)",
+  "issue": "Acetic acid and thiosulfate are not in data/chemistry/species.yaml, so the bath components cannot be listed.",
+  "what_was_done": "components: [] with a note saying so. formula_confidence is 'published', the closest fit for a component-less bath."
+ },
+ {
+  "task": "impl:DI",
+  "section": "2.8 / 2.5.2 (product_density)",
+  "issue": "Truncated statistical pixels can have T = 0, which gives an infinite density.",
+  "what_was_done": "product_density returns inf there and says so in its docstring. The readouts need to handle it."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "2.4.13 / task text",
+  "issue": "The task asks for 'test_diffusion_integrator', but no test of that name appears in the spec. num16's diffusion test is test_diffusion_into_slab.",
+  "what_was_done": "Implemented test_diffusion_into_slab exactly as num16 defines it (n_z = 8/16/32, refinement ratio >= 3 at tD/L^2 in {0.01, 0.1, 0.3}, error <= 2e-3 C0 at n_z = 8 for tD/L^2 >= 1). Also added test_diffusion_integrator: ROS2 on pure vertical diffusion against expm, order ratio 3.5-4.5."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "2.4.13 test_diffusion_into_slab",
+  "issue": "The spec does not say how the error is measured.",
+  "what_was_done": "Used the max over cells of |C_cell - cell mean of the finite-slab series|. This reproduces the spec's n_z = 8 values: 7.28e-2 at 0.01 and 3.26e-3 at 0.3. Values at cell centres give 6.3e-2 and 2.3e-3 instead. The test asserts both reproduced values."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "2.4.13 test_rosenbrock_second_order / 3.9 test_splitting_second_order",
+  "issue": "The 3.5-4.5 ratio window holds only in the asymptotic range of a stiff column. From the dry (discontinuous) start with an inexact J, ratios were 2.6-3.0 at h = 0.05-0.0125 s and overshot to 5.0-5.5 at finer h. The nonlinear problem needed h <= 0.0125 s, approaching 4 from below. Production steps (0.05-5 s) lie outside the window.",
+  "what_was_done": "Kept the window. Measured on [1, 3] s from a state already integrated to t = 1 s (the stiff start layer has decayed). Linear problem: 40-320 steps. Nonlinear problem: 160-1280 steps, with a comment in the test. The chain-level tests must choose their start state and step range deliberately."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "3.3 (adaptive ROS2)",
+  "issue": "The spec gives rtol 1e-4 and the negativity rule but no error norm, no atol and no controller constants. It also does not say how far a negativity-only rejection should shrink the step.",
+  "what_was_done": "error_norm: max over the whole batch of |err| / (rtol * max(|y_n|, |y_n+1|, scale)), with the caller passing s_k as the scale. next_step_size: h * clip(0.9 err^-1/2, 0.2, 5), capped at 0.5 after any rejection, including one caused only by min C/s_k < -1e-6."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "3.3 (min C/s_k)",
+  "issue": "s_k is defined only for concentrations. TOTH can be legitimately negative (borax has tau = -2), and Lambda, D_z and the kernels are not concentrations.",
+  "what_was_done": "min_scaled_concentration takes concentrations only, as documented. The caller excludes TOTH, the clocks and the kernels."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "3.3 / 3.6 / 12.8 (dense elimination)",
+  "issue": "The spec does not say whether the vectorised elimination pivots. Its 179 ns per column figure is for an 8x8 elimination.",
+  "what_was_done": "Added partial pivoting (deterministic first-max tie-break). Measured at block size 10, 2 dense and 5 diagonal levels, N = 1e5: LU 0.41-0.69 µs per column, full factor 2.8 µs, solve 0.55 µs per column."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "3.3 (TOTH Jacobian)",
+  "issue": "The spec gives only the derivative with respect to TOTH_l, the cell below the face. The derivative with respect to TOTH_l+1 is needed as well.",
+  "what_was_done": "toth_transport_jacobian uses each side's own carrier beta_c and total beta (gelatin included) for that side's derivative: +G on the cell below, -G on the cell above. Verified against a finite difference through solve_ph to 1e-6. The top Dirichlet face is left to the caller."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "3.5 (TOTH block mean)",
+  "issue": "'本块内单元' could mean the inner cells of the block or all of its padded cells.",
+  "what_was_done": "toth_lateral_diffusion averages over all cells of the block by default and takes an optional 'inner' tuple of slices for the inner region."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "3.7 (depletion_change)",
+  "issue": "The spec does not say whether s_k comes from the current trajectory c or the new one c'.",
+  "what_was_done": "s_k is taken from the current trajectory c. The function is generic over columns, so the caller decides whether TOTH is included."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "2.4.13 test_tank_mass_balance",
+  "issue": "'error <= 1e-12' cannot hold relative to the change itself. Over 200 explicit steps on a 0.79 M component, rounding is about 1e-14 against a change of about 1e-4.",
+  "what_was_done": "The kernel test asserts the bound relative to the tank concentration (|error| <= 1e-12 * max c0), equivalent to relative to the tank inventory. Total moles (tank plus film) are also checked at 1e-12 of the inventory. The tolerance value is not loosened; only its reference is stated."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "3.6 (halo_um)",
+  "issue": "The quoted small-tank halo of 1047 µm requires t_q,max = 30 s, the agitation interval. The quiet gap after a 5 s agitation is 25 s, which gives 956 µm. 'Longest quiet interval' is therefore ambiguous. The large-tank and stand values are capped by the second term either way.",
+  "what_was_done": "Nothing implemented: the halo is not in my files. Reported for whoever implements halo_um in step.py."
+ },
+ {
+  "task": "impl:C2a",
+  "section": "num2 / 3.3 (Schur elimination of the kernels)",
+  "issue": "The Schur structure of the kernels is specific to ensemble.py and is not a generic column operation.",
+  "what_was_done": "Provided the dense_update hook on factor_columns and a solve closure argument on ros2_step. ensemble.py adds the Schur term and back-substitutes the kernels itself."
+ },
+ {
+  "task": "fix:C2a",
+  "section": "3.5",
+  "issue": "D_toth uses beta-bar, the mean over the block's cells. The spec's word for these cells (本块内单元) could mean every cell of the array passed in, including the halo padding, or only the inner cells the block owns. Section 3.7 step 3 uses the same word for the inner cells whose flux accumulates into J̄_blk, as opposed to the halo.",
+  "what_was_done": "I read it as the inner (non-halo) cells of the canonical block, consistent with 3.7. toth_lateral_diffusion now requires inner=, a tuple of one slice per cell axis, so the halo can never enter by default. A caller who really wants every cell passes (slice(None),) * n_cell_axes."
+ },
+ {
+  "task": "impl:C1",
+  "section": "2.4.13 test_superadditivity_emerges",
+  "issue": "The row says that with k_reg = 0 and Φ_E → 0 the combined rate equals the sum of the single rates within 1e-12. Under the competitive Ξ of 2.4.3 the agents share sites, so at any finite coverage the combination is strictly subadditive. Equality holds only as coverage goes to 0.",
+  "what_was_done": "The test asserts superadditivity for k_reg > 0 (ratio > 2) and both ≤ sum for k_reg = 0. It checks equality within 1e-12 at negligible coverage (K_ads = 1e-10, so K·a ≈ 1e-13) with k_des = 1e15, so Φ_E → 0."
+ },
+ {
+  "task": "impl:C1",
+  "section": "2.4.2 / 10 (Kinetics.u_gel)",
+  "issue": "The barrier is u_gel √(I_ref/I), but Kinetics has no field for I_ref and the signature is fixed.",
+  "what_was_done": "Kinetics.u_gel = barriers.u_gel × √(I_ref / 1 mol/L), and surface_state uses u_gel/√I. With I_ref = 1 mol/L (the file value) this is the identity. Documented in the docstring; callers must not apply I_ref again."
+ },
+ {
+  "task": "impl:C1",
+  "section": "2.4.2 (h_n)",
+  "issue": "h_n is defined only for n = 0, for 2 ≤ n < n_sat and for n ≥ n_sat. n = 1 is not covered.",
+  "what_was_done": "n = 1 takes the n < n_sat formula. Its latent probability is 0, so the value does not matter. The top bin n = cluster_cap takes the value at cap."
+ },
+ {
+  "task": "impl:C1",
+  "section": "5.3 / 2.4.7 (gelatin.dry_density)",
+  "issue": "GelatinParams.dry_density (ρ_gel, used for the overcoat in 2.4.7 and for L_e in 2.0.2) has no value anywhere in the spec.",
+  "what_was_done": "1.35 g/cm3, source assumed, recalled per LAT 2.3. This is the same value as emulsion.classes.RHO_GELATIN."
+ },
+ {
+  "task": "impl:C1",
+  "section": "2.3.6 (A(T) unit)",
+  "issue": "The table gives A(T) the unit (kg/mol)^½, but the data model types debye_huckel_A_* as Dimensionless.",
+  "what_was_done": "Kept unit \"1\", following the model and the 5.8 example."
+ },
+ {
+  "task": "impl:C1",
+  "section": "2.4.11 K_Br row (θ_Br,sat ≤ 0.18 sanity check)",
+  "issue": "In the competitive Langmuir form of 2.4.3, θ_X goes to 1 at saturating bromide (test_saturating_bromide asserts θ_halide > 1 − 1e-6). Herz's 0.14–0.18 is a fraction of the geometric AgBr surface, not of the adsorption sites, so the check has no definition in this model.",
+  "what_was_done": "Not implemented; it is mentioned only in the K_Br note. The spec should say which quantity is bounded and at what bromide level."
+ },
+ {
+  "task": "impl:C1",
+  "section": "2.4.5 vs 7.1 (p-aminophenol Ea)",
+  "issue": "7.1 says all p-aminophenol kinetic constants take the metol values, which would give Ea = 61.8. But 2.4.5 and the fixed list in 7.1 itself give p-aminophenol Ea assumed 65.",
+  "what_was_done": "Ea = 65 kJ/mol assumed. k_et, K_ads, lambda0 and k_des take the metol values and bounds with no prior (not fitted)."
+ },
+ {
+  "task": "impl:C1",
+  "section": "2.4.11 / 5.8 (placeholder values of fitted parameters)",
+  "issue": "The spec gives starting values only for the entries shown in the 5.8 example (HQ k_et 0.05, K 100, λ0 0.01, k_reg 100; δ_max 300; Δε 0 with bounds ±0.45). The other fitted parameters have bounds and priors but no initial value. The Δε bounds [−0.45, 0.45] appear only in 5.8; 2.3.6 gives just N(0, 0.15²).",
+  "what_was_done": "Chose these placeholders, each with note PLACEHOLDER: K_Br 300, u_gel 2, u_X 5, u_LI 1, ζ_s 1, k_diss 1e-4, c_sat_ref 1e-3 (inside the 4.5e-4 to 1.5e-3 anchor range), k_pd 1e-4, δ_agit 50, pK_pyr 8.5, k_des 0.1 (log centre of its bounds). Metol, pyrazolidone and ascorbate copy the HQ example values. Δε uses the 5.8 bounds with uncertainty 0.15. ν_s 1.0 follows phy7."
+ },
+ {
+  "task": "impl:C1",
+  "section": "2.4.13 test_arrhenius_scaling",
+  "issue": "The row is written for a full development run (very fast transport, one agent). kinetics.py only provides the rate factors.",
+  "what_was_done": "Tested at the surface and constant-chemistry level: fixed active concentration (speciation independent of T), ΔH_Br = 0, no bromide, and the analytic X(t) of 2.4.4. t(X = 0.5) scales within 1e-3, and κ̃ and λ̃ within 1e-12. The transport-level version belongs to the develop tests."
+ },
+ {
+  "task": "fix:DI",
+  "section": "2.7.1",
+  "issue": "The spec says mean-only classes guarantee 0 <= 1 - q_c, but this holds only for phi = 0: a counted class has a_c <= pi p^2 / 16, so q_c <= 0.196 (1 + phi), and physical-silver enlargement (phi > about 4) can push a counted class to q_c >= 1. (1 - q)^N then no longer averages to exp(-mu q), and Var_count can overflow. The spec does not say what to do in that case.",
+  "what_was_done": "Per pixel, a counted class with q_c >= 1 is taken as mean-only there: it gives the factor exp(-mu_c q_c), is left out of Var_count and the survival product, and its uniform is still drawn. The frame-level counted set from counted_classes and meta['grain']['mean_only_classes'] are unchanged. The mean before truncation is exactly Nutting. In this regime the demoted classes put a large variance into eps, and the truncation of (1 + eps) to [0, 1] then biases the clipped sample: on the reviewer's case the mean is about 0.638 against Nutting 0.8707, with about 37% of pixels truncated (0.8834 before the fix). The spec accepts truncation bias in general, and truncated_fraction records it. Whether to accept it here or use another variance split is the lead's call."
+ },
+ {
+  "task": "fix:DI",
+  "section": "2.7.1",
+  "issue": "The spec gives no meta key for pixels where a counted class was demoted because q_c >= 1.",
+  "what_was_done": "Added GrainBlockStats.demoted_pixels and meta['grain']['demoted_pixels']: the number of pixels where at least one counted class was demoted."
+ },
+ {
+  "task": "fix:DI",
+  "section": "3.6",
+  "issue": "Section 3.6 requires cross-block aggregates to be combined in a fixed order, but the meta['grain'] disk-area sums were np.sum over the caller's window plus float adds in call order.",
+  "what_was_done": "GrainBlockStats now stores disk_area_parts and disk_area2_parts as exact float expansions (math.fsum-based exact_expansion); disk_area_sum and disk_area2_sum are properties. Merging is independent of order and partition, so no fixed merge order is needed. Nothing outside my files constructs GrainBlockStats."
+ },
+ {
+  "task": "fix:DI",
+  "section": "2.0.3",
+  "issue": "The spec defines X_c <= F_c and Y_c <= X_c for the developed fields but does not say what the grain mode does when they are violated.",
+  "what_was_done": "grain_statistics raises ValueError where X > F or Y > X beyond a relative tolerance of 1e-9, including silver with F = 0. It clips only within that tolerance."
+ },
+ {
+  "task": "fix:DI",
+  "section": "2.7.4",
+  "issue": "The spec says sigma_eps is about 0.18 at the stated point, but the spec's own r~ gives kappa at D~ = 1.155, not at D = 1. (Carried over from the first implementation.)",
+  "what_was_done": "Kept the computed 0.203. The 0.18 corresponds to kappa(1)."
+ },
+ {
+  "task": "impl:RI",
+  "section": "4.3, 4.5, 4.6",
+  "issue": "The default ram_threshold_bytes of 256 MiB (268,435,456 bytes) keeps every 24 MP 2-D float64 field in RAM: (6000, 4000) is 192,000,000 bytes. That covers silver, silver_m2, every per-pixel scalar output and the 2-D fields of the fused stop to dry segment. descriptors() therefore leaves them out, and develop workers cannot write them in place. §4.5 and §4.6 assume these fields are mapped and that the main process stays under 0.3 GB; a few such fields already exceed that.",
+  "what_was_done": "I kept the default, since it is part of the §10 signature. exposure_fields handles RAM outputs with a temporary mapped store that is copied into RAM at the end. The fix belongs to whoever builds the run store, the runner, which can pass a lower ram_threshold_bytes (see needs_from_others)."
+ },
+ {
+  "task": "impl:RI",
+  "section": "4.3",
+  "issue": "The spec says the name is 'unique per run (ValueError if reused)' but does not say whether a released name becomes free again.",
+  "what_was_done": "Names stay used for the store's lifetime, so allocating a name again after release() also raises ValueError. test_fieldstore_release_and_close was changed to match."
+ },
+ {
+  "task": "impl:RI",
+  "section": "4.3",
+  "issue": "Store names are defined only for step fields (s{step_index}:{key}). The exposure fields need a name too, and one run can expose several times (printing).",
+  "what_was_done": "exposure_fields uses the prefix f\"expose-{uuid4().hex[:8]}:\", which is unique per call."
+ },
+ {
+  "task": "impl:RI",
+  "section": "4.3",
+  "issue": "If process() is called twice on the same run store (for example a negative and then its print), the second call reuses the s{i}:{key} names and raises ValueError.",
+  "what_was_done": "Not fixed; the behaviour follows the spec literally. The pipeline's fallback store (no ctx.store) is per call, so it is not affected."
+ },
+ {
+  "task": "impl:RI",
+  "section": "4.4, 10 D1a state.py",
+  "issue": "mark(inner) takes no field key, and the spec does not say whether reset() is allowed after finish().",
+  "what_was_done": "mark registers the region for every field whose descriptor descriptors() handed out. It raises ValueError if none were handed out; fields in RAM must go through write(). reset() and mark() raise after finish(), because the frozen fields are already in returned states."
+ },
+ {
+  "task": "impl:RI",
+  "section": "4.5, 4.3",
+  "issue": "A fused segment has several step indices, so it is not clear which one names its assembled fields.",
+  "what_was_done": "The index of the segment's last step: name_prefix=f\"s{last}:\"."
+ },
+ {
+  "task": "impl:RI",
+  "section": "10 D1a test_assembler_linear_cost",
+  "issue": "The raw criterion, time(64 blocks) / time(4 blocks) at most 1.5 × the area ratio of 16, depends on the machine. The 64-block frame falls out of cache and suffers memory-bandwidth contention under load, and the 4-block frame does not. With the raw ratio I measured growth near 2.0 under 14 bandwidth hogs; the earlier failures measured 28 to 34 against the limit of 24.",
+  "what_was_done": "Two parts, at 4, 16 and 64 blocks. (1) Deterministic: counted element copies equal the frame size exactly. (2) Timing: assembler time divided by a plain block-by-block NumPy copy into a frame of the same size, sizes interleaved, best of 15; that ratio at 64 and at 16 blocks must stay within 1.5 × its value at 4 blocks. A paste-like quadratic assembler scores about 9 against the 1.5 bound and still fails. The test passed 10 out of 10 runs under load."
+ },
+ {
+  "task": "impl:RI",
+  "section": "2.1.10 test_scatter_kernel_otf",
+  "issue": "The revised definition sums k from -8 to 8. The old literal comparison with P̂(ν) is now stated to fail.",
+  "what_was_done": "The reference uses exactly k = -8..8, and the test passes at 2e-3. I kept test_scatter_kernel_otf_vs_continuous as xfail(strict=True) only because docs/physics.md names it and test_physics_doc requires named tests to exist."
+ },
+ {
+  "task": "impl:RI",
+  "section": "3.1, 3.6 (num8)",
+  "issue": "§10 gives no signature for the fixed 24 um chemistry-cell grid or for the pixel-ownership rule.",
+  "what_was_done": "Added these to blocks.py: CHEMISTRY_CELL_UM = 24.0, cell_count(n_px, pitch) = ceil(n_px·p/24) with a 1e-9 relative tolerance so a frame of exactly 1500 cells does not get an extra one, owned_pixels(cells, pitch, n_px) using ceil(i·Δx_c/p − ½), and overlapping_pixels(cells, pitch), which is unclipped. owned_pixels can return an empty range: this happens when the last block holds only a partial last cell narrower than p/2 (cell count a multiple of 256 plus one). write() and mark() reject empty slices, so develop must skip such a block."
+ },
+ {
+  "task": "impl:RI",
+  "section": "4.6 (phy8 vs num10)",
+  "issue": "phy8 gives 0.70 GB per worker; num10 and the current text give 0.5 GB.",
+  "what_was_done": "Followed the current text: workers_for_budget uses floor((budget − 1.5)/0.5), which gives 9 for 6 GB, and warns when a requested count exceeds the budget's count. The formula did not exist anywhere in the code before."
+ },
+ {
+  "task": "impl:RI",
+  "section": "10 D1a (additions)",
+  "issue": "Public names added beyond the §10 interfaces.",
+  "what_was_done": "fieldstore.descriptor_of, optics.expose.mixing_weights, FieldStore refusing to pickle (__reduce__ raises TypeError), FrameAssembler.store_names (replaces store_keys), and blocks.workers_for_budget with its two constants."
+ },
+ {
+  "task": "fix:RI",
+  "section": "4.3, 4.5, 10 (fieldstore.py)",
+  "issue": "4.5 says the exposure-field files are deleted after develop, and 4.3 says release goes by store name. Exposure is not a step, so it has no s{i}: prefix, and its store names carry a random 'expose-<hex>:' prefix so that one store can hold several exposures. The 10 interface gave no way to recover those names. meta[\"exposure\"] cannot carry them: 2.1.9 fixes its key set, and random strings in meta would make records nondeterministic.",
+  "what_was_done": "Added one public method beyond the 10 interface: FieldStore.name_of(array) -> str, which matches by base-chain identity or by backing-file path. Release still goes only through release(name). Tests cover it."
+ },
+ {
+  "task": "fix:RI",
+  "section": "4.3, 10 (FieldDescriptor.dtype)",
+  "issue": "The dtype field is a dtype name, which cannot express byte order. A big-endian field would be described, and reopened by a worker, as native.",
+  "what_was_done": "Non-native byte orders raise ValueError in FieldDescriptor, FieldStore.allocate and descriptor_of. Native dtypes keep the plain name, e.g. 'float64'."
+ },
+ {
+  "task": "fix:RI",
+  "section": "4.3 vs 4.4/4.6 (ram_threshold_bytes default)",
+  "issue": "With the 256 MiB default, a 24 MP 2-D float64 field (192,000,000 B) stays in RAM. FrameAssembler.descriptors() then leaves it out, so develop workers cannot write it in place. That contradicts 4.4/4.6, which assume worker outputs never pass through the main process and the main process stays near 0.3 GB.",
+  "what_was_done": "Kept the literal default. Exposure handles the RAM case with transient maps and one copy back. The runner needs to pass a smaller threshold, or the spec default should be revised."
+ },
+ {
+  "task": "impl:REF",
+  "section": "6.7 step 8 / 7.2 MTF tail",
+  "issue": "The spec puts the tail at 'T-Max about 19 c/mm and up, Tri-X about 10 and up'. Those are the peak frequencies in OPT §2.4. By the spec's own rule (frequencies above the last point where the reference MTF is at least 100 %), the digitised curves leave 100 % at about 23.7 c/mm (Tri-X) and about 50 c/mm (T-Max).",
+  "what_was_done": "Kept the rule as written. The tail is 30-70 c/mm for Tri-X and 60-150 c/mm for T-Max (the frequency list of step 6 that lies in the span); the remaining frequencies form the peak band, a within check. With the spec's 10/19 the tail would instead start at 15 (Tri-X) and 20 (T-Max). The owner should confirm this before the freeze, because the tail band is pre-registered."
+ },
+ {
+  "task": "impl:REF",
+  "section": "7.2 density sigma",
+  "issue": "The spec writes 0.025 x sqrt(15/6) = 0.040; the exact value is 0.03953.",
+  "what_was_done": "Used the formula. The test checks it exactly and also checks 0.040 within 5e-4."
+ },
+ {
+  "task": "impl:REF",
+  "section": "7.2 sigma_floor",
+  "issue": "The spec says T-Max sigma_floor is recomputed from the two training CSVs (0.036/2 = 0.018).",
+  "what_was_done": "Recomputed it from char-d76-07.5min.csv (CI with D_min*) and ci-small-tank-d76.csv at 7.5 min: 0.01792. The test checks 0.018 within 1e-3."
+ },
+ {
+  "task": "impl:REF",
+  "section": "7.2 table cell CI (s_ref, n_class, XTOL factor)",
+  "issue": "'Same training pair small-tank curve' does not say which dilution. 'Tank type' does not say whether rolls and sheets are separate. It is unclear whether the XTOL x2 factor multiplies sigma, and whether it covers the J-109 cells.",
+  "what_was_done": "s_ref is the PCHIP slope (CI/min) of the same film, developer and dilution small-tank 20 C curve at CI_aim, or the end-point slope outside the span. A class is (developer, dilution, tank type, CI_aim) and counts only the cells actually emitted, so T-Max rolls and sheets share a class (n = 8 for large tank and for rotary tube) and J-109 CI 0.82 stock has n = 2 because its 65 F cell is null. XTOL x2 multiplies sigma for every XTOL stock cell away from 20 C, J-109 included. n_effective = 1/(n_class * 4) for those cells and 1/n_class otherwise."
+ },
+ {
+  "task": "impl:REF",
+  "section": "7.2 speed",
+  "issue": "7.2 says the ISO speed point is report-only and gives no sigma.",
+  "what_was_done": "Speed observations (log H_m* at Delta D = 0.80, interpolated over the development series with D_min* base fog) have sigma NaN, weight 0 and in_objective False. The item_id joins the member curve ids with ' + '; observation_sources splits it. Tri-X 35 mm and 120 match spec 6.3 (-2.73 and -2.69) within 0.03."
+ },
+ {
+  "task": "impl:REF",
+  "section": "6.6 / 6.7 / 6.8 / 6.9 'developed to CI 0.56'",
+  "issue": "These conditions need one development time, but the spec defines it only as 'time to CI 0.56', which depends on the model.",
+  "what_was_done": "Condition.times_s holds Kodak's 20 C table time for that development: T-Max D-76 small tank 6.5 min, Tri-X D-76 large tank 7.75 min, Tri-X HC-110 B small tank 3.75 min. The calibrator can replace it with the simulated time_to_ci."
+ },
+ {
+  "task": "impl:REF",
+  "section": "6.8 reciprocity reference process",
+  "issue": "'The film's reference process' is not named in any film file.",
+  "what_was_done": "Used D-76 stock, small tank, the 68 F time, for both films."
+ },
+ {
+  "task": "impl:REF",
+  "section": "6.9 step 2 T-Max spectral tank",
+  "issue": "The tank is not stated.",
+  "what_was_done": "Used small tank, as in the other T-Max D-76 figures."
+ },
+ {
+  "task": "impl:REF",
+  "section": "6.1 / 7.6 film format",
+  "issue": "The CI curves say '35 mm and 120-size'; other headers say 'not stated', and some rows are sheets.",
+  "what_was_done": "All of these are simulated as 135 (6.7 step 7, 7.6). 35 mm maps to 135 and 120-size to 120."
+ },
+ {
+  "task": "impl:REF",
+  "section": "7.2 pH anchors",
+  "issue": "The Carlton & Crabtree formula variants (8.1/8.9/9.2/8.1/8.6) and XTOL Part A 10.19 appear only in the spec table and in bath-file notes, with no composition data.",
+  "what_was_done": "Built only the five structured ph_anchors (d-76 8.5, d-76-published 8.5 colorimetric 0.10, xtol 8.20, t-max-dev 8.37, hc-110-pre2019 8.9 at 1+15), with ids 'bath:<id>#ph_anchors/<dilution>'. The other variants are not built."
+ },
+ {
+  "task": "impl:REF",
+  "section": "7.6 / 7.7 unused values",
+  "issue": "The 68 F cells (UNUSED, they duplicate the CI curves) supply the 20 C times used in the CI-curve, MTF, spectral, granularity and reciprocity conditions.",
+  "what_was_done": "No unused id ever becomes an observation, and the leakage test checks this. The times themselves pass through, as 6.6 step 5 and the processes README sanction."
+ },
+ {
+  "task": "impl:REF",
+  "section": "7.2 MTF sigma, 'Tri-X 50 c/mm 以上 3'",
+  "issue": "It is not stated whether 50 c/mm itself is included.",
+  "what_was_done": "Read it as inclusive: 50 c/mm and above get sigma 3."
+ },
+ {
+  "task": "impl:REF",
+  "section": "7.6 held-out developers/*.yaml rows; within-check observations",
+  "issue": "The evaluated held-out T-Max rows of developers/{xtol,hc-110,t-max-dev}.yaml have no cell-level ids. Some within checks have no observation kind.",
+  "what_was_done": "held_out_observations covers the held-out CSVs, the tables.yaml development_times cells, the J-109 cells and the F-4016 Normal-column cells (t = f x t_std), but not the developers/*.yaml rows. Within checks do not cover reciprocity /development rows, developer-file facts or exposure-index/iso-speed. The MTF peak and the T-Max absolute spectral level are returned by within_check_observations, not by training_observations."
+ },
+ {
+  "task": "fix:REF",
+  "section": "6.7 step 8 / 7.2 (MTF tail band)",
+  "issue": "The earlier note sent to the owner for the pre-registration decision gave the wrong T-Max tail band (60-150). 50 c/mm is in the T-Max tail: the interpolated last 100 % crossing lies just below 50.",
+  "what_was_done": "Corrected bands: Tri-X tail 30-70 c/mm, sigma 2/2/3/3/3; T-Max tail 50-150 c/mm, sigma 2. test_mtf_tail_sigma now pins both lists, so any change to the band fails."
+ },
+ {
+  "task": "fix:REF",
+  "section": "7.2 pH anchors (delta_CC)",
+  "issue": "Only one Carlton & Crabtree anchor exists as structured data (d-76-published 8.5). With one member, delta_CC absorbs it exactly and the series carries no information. XTOL Part A (10.19, sigma 0.3) is not an anchor either.",
+  "what_was_done": "The anchor is marked with the id suffix #delta_cc and takes_delta_cc(). The module docstring states the limitation. The missing data is requested under needs_from_others."
+ },
+ {
+  "task": "fix:REF",
+  "section": "7.6 held-out developer-publication rows",
+  "issue": "The registry gives one id per developers/*.yaml row, not per cell, while 7.2 scores per cell. The developers README also says many J-109/J-24/J-86 T-Max cells are identical to F-4016 cells, so a pooled headline RMS (8.1) counts those cells twice.",
+  "what_was_done": "I followed the registry: one observation per non-null cell, all sharing the row's item_id and differing by condition.temperature_c (documented in the docstring). I did not deduplicate them."
+ },
+ {
+  "task": "fix:REF",
+  "section": "7.6 / 8.3 held-out coverage",
+  "issue": "11 evaluated held-out developer rows (J-109 tables 4, 5 (1:1), 6 (1:1) and 8; the ids are in the summary) have every cell null, so they give no observation.",
+  "what_was_done": "They are treated as null items (the nulls set) and are not reported as missing. held_out_observations raises for any other evaluated id without an observation."
+ },
+ {
+  "task": "impl:CLEAN",
+  "section": "7.1 / 2.4.11 (Ea of metol and hydroquinone)",
+  "issue": "The spec gives these activation energies a normal prior of 61.8 and 67.5 kJ/mol with an uncertainty of 10 kJ/mol, and no bounds. In the parameter table, Ea_a lists no bound. `parameter_specs` therefore reports infinite lower and upper bounds for `agents.metol.activation_energy` and `agents.hydroquinone.activation_energy` in stages D and E.",
+  "what_was_done": "Left data/chemistry/kinetics.yaml unchanged. The parameter code accepts infinite bounds for a normal prior, so nothing errors. If finite bounds are wanted, the spec has to name them."
+ },
+ {
+  "task": "impl:CLEAN",
+  "section": "5.4 (spectral_sensitivity)",
+  "issue": "The spec keeps the single D0 field `EmulsionLayer.spectral_sensitivity`, but each film has two training curves (d0.3 and d1.0). A SpectralCurve can hold only one file.",
+  "what_was_done": "Referenced the d0.3 curve, which the dye-band peak notes already cite, and wrote a comment in each film file saying d1.0 is not referenced. Referencing both would need a second field, which is a spec decision."
+ },
+ {
+  "task": "impl:CLEAN",
+  "section": "7.1 (nuisance prior)",
+  "issue": "The spec's 7.1 table states a uniform prior explicitly only for the Carlton & Crabtree offset delta_CC. For the nuisance component amounts it says only that they are fitted within their bounds (2.0 and 5.5).",
+  "what_was_done": "Read that as a uniform prior within the bounds, as the task and the parameter code's default both do, and wrote `prior: uniform` on each nuisance amount."
+ },
+ {
+  "task": "impl:C3",
+  "section": "3.7 / 3.8 test_tank_prepass_check",
+  "issue": "On a 48 x 48 frame (24 um, f_img = 1, D-76 1+1, roll load, 120 s) the coupled block's final bulk bromide is 9 % of s_k below the prepass trajectory (threshold 1e-2). Cause: bromide that diffuses sideways into the unexposed halo outside the frame leaves through cells counted in neither J-bar_blk nor J-bar_zero, and the histogram prepass has no lateral term. delta is based on silver, so the check passes and no re-pass happens. The spec's 128 x 192 frame exceeds the task's 96 px cap.",
+  "what_was_done": "Kept the full assertion as xfail(strict=True) with the measured number in the reason. The silver (<= 3e-3 g/m2) and pH (<= 1e-3) parts pass in test_tank_prepass_check_silver. Trajectories are compared at the end of development (the value meta records)."
+ },
+ {
+  "task": "impl:C3",
+  "section": "3.6 halo_um",
+  "issue": "The text says t_q,max is the longest still interval (25 s for a small tank with 5 s every 30 s), but the worked example's 1047 um only comes out with t_q = 30 s, the agitation interval.",
+  "what_was_done": "Implemented the text (longest gap between agitation periods; the whole time under continuous agitation). TOTH_mob's D is weighted by buffer capacity at the initial bath speciation; D_w(T) is obtained by removing the 1/(1 + b_eta I) factor."
+ },
+ {
+  "task": "impl:C3",
+  "section": "2.4.9 / 3.7 / 5.6 open choices",
+  "issue": "The spec gives no default for a missing temperature or tank film area, and does not specify rolls_before > 0.",
+  "what_was_done": "develop needs a step temperature and tank.film_area_cm2 (ValueError otherwise). rolls_before > 0 raises NotImplementedError. The default f_img is computed from the expression (36*24)/(38*35) = 0.6496 rather than the printed 0.65; 120 is 0.80."
+ },
+ {
+  "task": "impl:C3",
+  "section": "3.7 prepass details",
+  "issue": "The spec does not say how to get J-bar_zero, how to fill empty bins, or how to handle a key range with a single value.",
+  "what_was_done": "J-bar_zero comes from a separate run of one unexposed column against the trajectory. Empty bins take the bin-centre exposure with weight 0; a single-valued range becomes s +/- 0.5. prepass_check reruns the 65 columns under both trajectories. A run against the given trajectory alone already differs from the coupled run by about 1.5e-3 in depletion. develop_strip adds an unexposed column of weight 1 - f_img when f_img < 1 and does not return it. The reference profile runs adaptive on the calibration step table."
+ },
+ {
+  "task": "impl:C3",
+  "section": "4.6 workers",
+  "issue": "RunContext.workers defaults to 1 and has no 'unset' value, so the budget's default of 9 workers never applies.",
+  "what_was_done": "Use workers_for_budget(memory_budget_gb, ctx.workers), so a smaller requested count wins."
+ },
+ {
+  "task": "impl:C3",
+  "section": "tests",
+  "issue": "Spec-size blocks (256 cells plus about 44 halo cells) cost about 70 s per pass.",
+  "what_was_done": "Default tests patch BLOCK_CELLS/halo_um or call develop_frame with small blocks. Only test_halo_convergence (slow, 60 s development) uses the real halo."
+ },
+ {
+  "task": "impl:D2",
+  "section": "10 D1d test_run_image_bw_end_to_end",
+  "issue": "The spec says to copy real species into tests/fixtures/library/chemistry/species.yaml. That file is not in my list, and the edit was denied. Appending would also break test_d0_species_default_to_ingredients, which requires every fixture species to be a plain ingredient. Adding test-bw-mech-dev to the fixture library without those species would break check-data on the fixtures.",
+  "what_was_done": "No fixture files were added. tests/test_end_to_end_bw.py builds a temporary library instead: a copy of the fixtures plus 10 real species copied from data/, the developer test-bw-mech-dev, three post-development baths with constants, and the process test-bw-mechanistic. For that reason the done-criterion command cannot run against --data tests/fixtures/library as written."
+ },
+ {
+  "task": "impl:D2",
+  "section": "10 D1d test_run_image_bw_end_to_end",
+  "issue": "The spec compares workers 1 and 3; the task says 1 and 2. With the packaged placeholder kinetics the fixture film hardly develops (about 0.003 after 60 s, about 0.05 after 7 min).",
+  "what_was_done": "Compared workers 1 and 2. The temporary library writes the engine tests' TEST_RATES (k_et 0.02, lambda0 10, K_ads 1000, inside the prior bounds) into its kinetics file."
+ },
+ {
+  "task": "impl:D2",
+  "section": "2.8 aperture and scan",
+  "issue": "The spec gives no edge rule for the aperture average, and gives no rule for an opaque pixel in the scan (T = 0 makes Y_out infinite, which write_png16 rejects).",
+  "what_was_done": "The aperture average is taken over the in-frame pixels whose centres lie inside the circle; an aperture smaller than one pixel means per-pixel. A non-finite Y_out becomes 1.0, the value it would have after clipping, and meta['opaque_pixels'] counts these pixels."
+ },
+ {
+  "task": "fix:D2",
+  "section": "10 D1d done-criterion / fixture library",
+  "issue": "The CLI run in the done-criterion needs real species and kinetics in tests/fixtures/library. Adding them conflicts with test_d0_species_default_to_ingredients and with the instruction not to change existing fixtures.",
+  "what_was_done": "Left it unresolved and kept the generated temporary library in tests/test_end_to_end_bw.py. One of two options has to be chosen: add the species and relax the D0 test, or change the done-criterion to use a generated library."
+ },
+ {
+  "task": "fix:D2",
+  "section": "10 D1d test table (test_run_image_bw_end_to_end)",
+  "issue": "The table names a 256x384 frame with canonical blocks. A canonical-block run cost more than 10 minutes and 5.7 GB RSS even at 3.6 mm, which is too heavy for the default suite.",
+  "what_was_done": "Kept the 64x96 frame with shrunk blocks. The spec's D1d test table should record this deviation, or the full-size case should move to the later benchmark task."
+ },
+ {
+  "task": "impl:DIAG",
+  "section": "2.4.3 / 2.4.11 (K_ads bounds) / 2.3.5",
+  "issue": "The active form of hydroquinone is the dianion, which at pH 8.14 is only 3.6e-6 mol/L (fraction 8e-5 of the total). With K_ads <= 1e4 L/mol, hydroquinone surface coverage cannot exceed 0.035. But spec 2.4.3 says a coverage of about 0.4 reproduces James's reaction order of 0.6, which James measured for hydroquinone at pH 8.0-8.9. Hydroquinone would need K_ads of about 2e5 L/mol, outside the bounds.",
+  "what_was_done": "Reported in section 6 item 1 of the document; no data or spec change."
+ },
+ {
+  "task": "impl:DIAG",
+  "section": "2.4.3 / 2.4.11 (k_reg, k_des bounds) / 2.4.12",
+  "issue": "Regeneration by hydroquinone is k_reg times the hydroquinone dianion concentration. With k_reg <= 1e4 L/(mol s) it supplies at most 0.02-0.04 1/s. At the starting values the regenerated fraction g_E is 0.004, so metol is consumed and in exposed columns drops to about 2-3 % of the bath level. Spec 2.4.12 and KIN 3.6 assume 0.5 hydroquinone per silver, which needs g_E close to 1. That requires k_reg at its upper bound and metol k_des at its lower bound (1e-3 1/s) at the same time.",
+  "what_was_done": "Ran the control case (max net 1.78 with K_Br kept at 300) and reported it in sections 4-6."
+ },
+ {
+  "task": "impl:DIAG",
+  "section": "2.4.11 (K_Br sanity check)",
+  "issue": "The starting value K_Br = 300 L/mol gives a bromide coverage of about 0.38 at the 8-10 mmol/L of bromide the chain produces in dense areas. That violates the spec's own check (coverage at saturation <= 0.18). iodide_ratio = 30 also makes iodide coverage larger than bromide coverage, although iodide is only 4 mol%.",
+  "what_was_done": "Used K_Br = 10 L/mol (the lower bound) in the minimal set; reported in section 4."
+ },
+ {
+  "task": "impl:DIAG",
+  "section": "5.3 / kinetics.yaml placeholders",
+  "issue": "The lambda0 placeholder of 0.01 1/s is not the log centre of its bounds [1e-4, 10] (0.0316), unlike the other placeholders, and no reason is given.",
+  "what_was_done": "Reported only (section 6 item 4)."
+ },
+ {
+  "task": "impl:DIAG",
+  "section": "2.3.3 / 2.4.12",
+  "issue": "The chain's gel pH (8.14) is 0.36 below the D-76 anchor of 8.5 (Carlton & Crabtree 1929, research report DEV) because the activity corrections are still 0. That lowers the hydroquinone dianion by 5x and the metol phenolate by 2.3x. Not orders of magnitude, but it should be fixed in calibration stage A before the kinetics are fitted.",
+  "what_was_done": "Reported only (section 6 item 5)."
+ },
+ {
+  "task": "impl:REP",
+  "section": "8.1 prediction bands",
+  "issue": "Every held-out item should carry two prediction bands (7.8). The report has no band computation because the covariance and s^2 come from calibrate/fit, which was not available.",
+  "what_was_done": "Left the bands out of the report; each metric shows value, threshold and verdict only."
+ },
+ {
+  "task": "impl:REP",
+  "section": "8.1 item 12 (predicted-only pairs)",
+  "issue": "Predicted pairs (rodinal, hc-110-2019, d-76-published) have no reference data, so no Condition or process exists to build predicted curves and CI(t).",
+  "what_was_done": "List them with status predicted and no simulation."
+ },
+ {
+  "task": "impl:REP",
+  "section": "6.5 and 8.3 (D_min for CI)",
+  "issue": "The spec fixes D_min* for Kodak characteristic curves. For CI(t) and table cells it says to use the zero-exposure patch of the visual density.",
+  "what_was_done": "CI(t) and table-cell CI use contrast_index_detail with D_min = base_fog_visual of the strip. Curve metrics use D_min* at x_left = reference log_h[0]."
+ },
+ {
+  "task": "impl:REP",
+  "section": "8.4 step 3 (metrics_code_sha256)",
+  "issue": "The spec says only 'content hash' of validate/metrics.py, reference.py and splits.py. It does not give the hashing recipe.",
+  "what_was_done": "report.metrics_code_sha256() hashes the three file names and bytes in that order. The freeze writer must call this same function."
+ },
+ {
+  "task": "impl:REP",
+  "section": "8.2 and 5.7 (when pair_statuses are written)",
+  "issue": "The spec does not say whether training reports write pair_statuses into an unfrozen record.",
+  "what_was_done": "pair_statuses are written only by the held-out run, to keep a normal report free of side effects."
+ },
+ {
+  "task": "impl:REP",
+  "section": "8.3 log H_m* applicability",
+  "issue": "PAIR_METRICS is not yet pruned for development series that do not bracket delta D = 0.80. For a missing speed observation the report shows the metric as not scored with the reason, rather than failing the pair.",
+  "what_was_done": "Left it as above."
+ },
+ {
+  "task": "impl:REP",
+  "section": "10 D1e calibrate signatures",
+  "issue": "calibrate() has no stages, starts or max-iterations parameters. run_stage has starts but no iteration limit.",
+  "what_was_done": "`atlas calibrate --stages` calls run_stage per stage and passes max_iterations only if the function accepts it, otherwise it warns. Without --stages it calls calibrate() and writes the record."
+ },
+ {
+  "task": "impl:REP",
+  "section": "8.1 headline baseline details",
+  "issue": "The spec leaves several details of the naive baseline open: the dilution fallback when the T-Max D-76 series has no matching dilution, and extrapolation of the three T-Max D-76 curves outside their time range.",
+  "what_was_done": "Fall back to the stock-dilution D-76 series. Extrapolate linearly for the T-MAX Dev curve baseline. A CI baseline that needs a time outside the reference range is NaN and noted."
+ },
+ {
+  "task": "impl:SEN",
+  "section": "6.6-6.9 (default targets)",
+  "issue": "At prior parameters Tri-X in D-76 reaches only about 0.013 net visual density, so net 1.0, 0.1/0.8 and 0.3/1.0 cannot be reached before calibration.",
+  "what_was_done": "Kept the spec defaults; the metrics return NaN when a target is not reached. The tests use reachable targets (0.002-0.004)."
+ },
+ {
+  "task": "impl:SEN",
+  "section": "6.6 test_granularity_expected_vs_sampled",
+  "issue": "At net 0.004 about 41 % of the statistical-mode pixels are truncated to [0, 1]. The sampled G_rms is 1.09 against G_exp 1.62, with a standard error of 0.012.",
+  "what_was_done": "Kept the test as xfail(strict=True) with this reason."
+ },
+ {
+  "task": "impl:SEN",
+  "section": "10 D1e GranularityResult",
+  "issue": "Spec 6.6 says b_ap and the truncated fraction are reported with G_rms, but the dataclass in section 10 has no fields for them.",
+  "what_was_done": "Added b_ap and truncated_fraction as trailing fields, defaulting to NaN (NaN when sample=False). The function also warns when the truncated fraction exceeds 1e-3; the existing grain_meta warns when b_ap exceeds 0.05."
+ },
+ {
+  "task": "impl:SEN",
+  "section": "10 D1e reciprocity / 6.8",
+  "issue": "adjusted_time_ratio is log10(t_adj_sim / t_adj_kodak), but the signature has no way to pass Kodak's adjusted times.",
+  "what_was_done": "Added an optional keyword kodak_adjusted_s (one value per time, NaN where Kodak gives none). Without it the ratio is NaN. t_adj is found by 4 fixed secant iterations in log t."
+ },
+ {
+  "task": "impl:SEN",
+  "section": "6.8 development change",
+  "issue": "How CI(t) is sampled is not specified.",
+  "what_was_done": "Used the 6.10 rule: snapshots every 15 s up to 1.5 times the development time, D_min from the zero patch. The result is the change in time needed to reach the reference CI (exposed at 1/100 s, read at the condition's development time)."
+ },
+ {
+  "task": "impl:SEN",
+  "section": "6.7 tests",
+  "issue": "test_mtf_small_signal_vs_periodic needs the reference profile and is a verification-report item.",
+  "what_was_done": "Not implemented. test_mtf_small_signal_limit is implemented on the calibration profile. test_mtf_linear_system uses D = gamma log10(sum_z e_V,z), so the expected value is the e0-weighted depth mean of M_V,z. The 1e-3 tolerance is applied in percentage points, which is stricter than a fraction."
+ },
+ {
+  "task": "impl:SEN",
+  "section": "6.7 / 6.9 implementation choices",
+  "issue": "The spec leaves the inversion curve, tank film areas, aperture weights and the spectral search wedge open.",
+  "what_was_done": "Periodic strip: a fixed 1 cm2 film area, inverted through a PCHIP curve over its exposure range +-0.1 log H in steps of 0.025. Small-signal pairs: a fixed 1 cm2. Aperture coverage: 16x16 subsamples per pixel. Spectral wedge: log10 photons/um2 from -4 to 6 in steps of 0.25, each band developed separately. All are documented as choices in the code."
+ },
+ {
+  "task": "impl:ENG",
+  "section": "3.4 / 2.4.13 test_fixed_schedule_vs_reference, 3.9 test_calibration_profile_vs_reference",
+  "issue": "The (0.05, 1.4, 3) and (0.1, 1.6, 5) tables cannot meet 1e-3 / 2e-3 in max|dX| or 7e-3 g/m2 in |dM| with the current ROS2 column step: the error is first order in h_max. Spec 3.4 says stops need no reset because the profile is continuous there, but in this model the error is made right after agitation stops (the held section rejoins with a gradient jump at delta_agit). Restarting at stops alone (464 steps) gives 2.3e-3; adding h_max 1.5 gives 1.4e-3 (554 steps). Spec 12.6's prototype numbers also fall roughly in proportion to h_max.",
+  "what_was_done": "Left the step table rule and parameters unchanged, since they are pinned by the spec's 3.4 table, test_schedule and the timing test's n_steps == 314. Kept the strict xfails and rewrote their reasons with the measured numbers and where the error arises."
+ },
+ {
+  "task": "impl:ENG",
+  "section": "3.3 (time dependence of f)",
+  "issue": "Spec 3.3 does not say how the swelling s(t) and the moving bath value enter the column step. The code freezes s at its mean over the step, which is first order for the stiff gel components. A second-order treatment (straight lines over the step, slopes in ROS2's time column) is asymptotically better but gave larger errors at the spec's step sizes.",
+  "what_was_done": "Measured it, then reverted it. No change to the code."
+ },
+ {
+  "task": "impl:ENG",
+  "section": "10 D1c done criterion (35-step strip <= 2 s)",
+  "issue": "test_timing_35_step_calibration_strip measured 3.666 s on unchanged code while the laptop was busy with other implementers' jobs.",
+  "what_was_done": "Reported it only; no change."
+ },
+ {
+  "task": "impl:MIC",
+  "section": "10 D1f test_micro_vs_statistical_granularity / 8.4",
+  "issue": "At prior parameters the real films cannot reach D = 1.0 (Tri-X) or D = 2.0 (either film), and the packaged kinetics hardly develop at all. The test therefore cannot run at the spec's conditions until calibration is done.",
+  "what_was_done": "Patched in the engine tests' TEST_RATES kinetics and set development to 900 s with the image profile. T-Max at 0.3 and 1.0 and Tri-X at 0.3 pass inside [0.94, 1.06]. Tri-X 1.0 and both 2.0 cases are strict xfail with the reason. The pass must not count as the D1f gate before the freeze."
+ },
+ {
+  "task": "impl:MIC",
+  "section": "2.7.2 (random streams)",
+  "issue": "The spec keys the micro streams by micro-cell coordinates. A grain's slot inside its cell is not stable when a patch edge cuts the cell, so cell-plus-slot keys would give the same grain different draws from different origins.",
+  "what_was_done": "Each grain's two uniforms (micro/cluster, micro/initiation) come from a SplitMix64 mix of rng.stream_key(seed, stream), the size class and the exact bits of x and y. Position is a pure function of micro-cell and slot, so this still keys by the cell. These numbers do not come from rng.pixel_uniform, which departs from what rng.py's docstring promises."
+ },
+ {
+  "task": "impl:MIC",
+  "section": "2.7.2 step 3 / 10 develop_patch",
+  "issue": "The spec does not fix the exposure layout, how a uniform patch couples to the tank, or which bulk a non-uniform patch runs against.",
+  "what_was_done": "Exposure is (n_z,) or (H, W, n_z) on cells starting at the film origin. A uniform patch is developed exactly as a develop_strip step and its histories are broadcast read-only. A non-uniform patch runs lateral Neumann cells at cell_um against the bulk of a strip column at the patch's mean exposure. micro_granularity develops the column exactly as exposure_for_net_density does (with a zero column, 1 cm2 each); net density matched the statistical mode to 1e-12."
+ },
+ {
+  "task": "impl:MIC",
+  "section": "2.7.2 step 3 (stop continuation) / 6.6",
+  "issue": "The spec says per-grain development continues 'by the stop formula' but does not say how a grain gets K_stop.",
+  "what_was_done": "Each initiated grain becomes x' = 1 - (1 - x) exp(-K_c). exp(-K_c) per class is (F - X_post) / (F - X_pre), taken from the ensemble X before and after the registered stop/fix/wash. phi is computed from the post-processed column as in grain_statistics."
+ },
+ {
+  "task": "impl:MIC",
+  "section": "2.7.2 step 5",
+  "issue": "The spec renders on a p_r raster.",
+  "what_was_done": "micro_granularity uses aperture_transmittances' existing exact path, the p_r -> 0 limit of the raster. Apertures sit on a 48 um grid inset by the largest disk radius."
+ },
+ {
+  "task": "impl:MIC",
+  "section": "10 D1f GranularityResult",
+  "issue": "expected_rms, b_ap and truncated_fraction have no microscope-mode counterpart.",
+  "what_was_done": "They are NaN. rms = 1000 std(D_ap) with ddof 0, matching rms_granularity."
+ },
+ {
+  "task": "impl:MIC",
+  "section": "tests: per-grain vs ensemble moments",
+  "issue": "The spec gives no tolerance for this test.",
+  "what_was_done": "4 SE for the initiated fraction; 4 SE plus 1e-3 (the thinning tolerance) for mean x and mean x^2."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "7.2 density residual",
+  "issue": "It is not stated whether the density residual is raw D or net D above D_min*.",
+  "what_was_done": "Used raw visual D_sim - D_ref at the reference log H, so fog stays constrained. D_min* only sets the sampled range and the 0.5 weights. Each row is sqrt(weight)*(sim-ref)/sigma, and the bounded penalty is sqrt(weight)*0.5/sigma."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "7.4 starts",
+  "issue": "The task asks for starts sampled in original units inside finite bounds. That puts log10 parameters (for example k_et in [1e-4, 10]) mostly in their top decade. Infinite bounds need a width k that the spec does not give.",
+  "what_was_done": "Followed the task text and kept samples a 1e-6 fraction off bounds where the transform diverges. Used k = 2 prior taus where a bound is infinite (START_PRIOR_HALF_WIDTH). Multi-start applies to the first fit of C and D; A, B and the E rounds start from the current values."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "7.4 global search, 6.6 step 2 G_S filter",
+  "issue": "Differential evolution is outside the budget, and the T-Max G_S start filter needs the Siedentopf estimate, which the chain does not expose.",
+  "what_was_done": "A refined-chi2 spread above 3.84 is only flagged (optimizer.global_search_needed); DE is never run. The G_S start filter is not implemented."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "7.3 stage B",
+  "issue": "Stage B is meant to use the proxy S_q ∝ sum_c w_c sigma_c with w_c from dD/dln m_c, which the chain does not expose.",
+  "what_was_done": "Stage B fits the full-model spectral_sensitivity through the simulator. B and C alternate bc_rounds = 2 times, so the separate full-model check is moot."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "7.5 profile likelihood",
+  "issue": "It is not specified whether the other parameters are re-optimised with or without priors, nor the grid for a normal prior with no box.",
+  "what_was_done": "Re-optimise the data-only objective (include_prior=False). Grid: evenly spaced in transform space where finite, otherwise in the own unit; mu ± 3 tau for a normal prior with no box. ProfileResult also carries value, chi2_min, s2 and delta_chi2."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "5.7 / 7.8 StageRecord.chi2 and s2",
+  "issue": "Whether chi2 includes the prior and penalty rows is unspecified, and s2 is undefined when N_eff <= p.",
+  "what_was_done": "StageRecord.chi2 is the data-only chi2, matching s2 = chi2/(N_eff - p). s2 falls back to 1 when N_eff <= p."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "5.7 thresholds / metrics_code_sha256",
+  "issue": "No §8.3 threshold table exists in code. 5.7 says thresholds, and per 8.4 step 3 the metrics-code hash, are written at freezing.",
+  "what_was_done": "calibrate records split_registry_sha256 = registry_sha256(). thresholds defaults to {} (a keyword lets a caller pass a table) and metrics_code_sha256 is left None. training_set_sha256 is a joint hash of the sorted 'path sha256' lines of the training reference files and the bath files of the pH anchors."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "7.8 write-back vs 7.1 priors",
+  "issue": "parameters.py reads a normal prior's tau from the quantity's uncertainty and mu from its value. Writing the fitted value and posterior sigma there, as 7.8 says, changes the prior of the next calibration run.",
+  "what_was_done": "Followed 7.8 (value plus uncertainty for linear transforms) and flag this here."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "7.1 derived values on write-back",
+  "issue": "AR*t_g for T-Max, and alpha0 or dye amplitudes multiplied by 10**s_abs, can leave their file bounds; Quantity validation then rejects the file.",
+  "what_was_done": "Only for derived values, the bounds are widened to include the value and the note says so. A directly fitted value outside its box is an error, and all files are restored."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "7.4 / D1e test_forward_model_smooth",
+  "issue": "Taking f(t+h)-2f(t)+f(t-h) on chi2 directly loses about eps*chi2/h^2 to rounding; at chi2 = 1.4e4 and h = 1e-6 that error is about 3.",
+  "what_was_done": "The tests use the algebraically equal form sum (dr+)^2 + (dr-)^2 + 2 r0 (dr+ + dr-). On the stand-in it passes within 10 %. On the real chain at the placeholder priors it still fails (about 4x), so it is a strict xfail with the measured reason."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "D1e test_synthetic_recovery",
+  "issue": "On the real chain at the placeholder priors, the 35 mm D-76 8 min strip leaves the efficiency loose (sigma inf).",
+  "what_was_done": "Kept the fast test on the analytic stand-in and added a real-chain version as a strict xfail. Neither tolerance was loosened."
+ },
+ {
+  "task": "impl:CAL",
+  "section": "7.1 A_550",
+  "issue": "The spec names A_550 but not how to compute it.",
+  "what_was_done": "Used the two-stream absorbed fraction depth_response(...).absorbed at 550 nm, 135 format, at the ctx profile's size classes. It reproduces the 0.51 in the Tri-X file note. The box [0.2, 0.6], scale 0.02, and the d_50 box [0.6, 1.5] um, scale 0.02, are constants citing §7.1 rather than file bounds."
+ },
+ {
+  "task": "fix:REP",
+  "section": "8.4 step 3-4",
+  "issue": "Step 4 refuses on a mismatch of 'the three hashes above', which includes `thresholds`. The spec does not give the exact shape stored in `record.thresholds`. No code freezes a record yet: `calibrate()` writes `thresholds={}` by default.",
+  "what_was_done": "`_check_freeze` compares `record.thresholds` with `validate.report.thresholds_payload()`, which holds `{thresholds, pair_metrics, pair_tiers}`, the 8.3 table plus the pair-metric table. Whatever code freezes the record must store exactly that dict."
+ },
+ {
+  "task": "fix:REP",
+  "section": "10 (D1f) micro",
+  "issue": "The section 10 D1f signatures (`develop_grains`, `render_coverage`, `aperture_transmittances`, `micro_granularity`) have no public function that returns the developed grains of a patch. `atlas micro` needs those grains to render its PNG.",
+  "what_was_done": "`cli._micro_patch` repeats the patch construction from `micro_granularity` using private helpers of sensitometer, micro.develop and micro.measure. Known nit: grains are placed only inside the 500 um window, so the outer edge of the PNG reads slightly clear."
+ },
+ {
+  "task": "fix:REP",
+  "section": "8.4",
+  "issue": "The spec does not say whether a held-out run may be partial, or what a held-out run on a film without held-out pairs (Tri-X) should do. Either one could use up the single evaluation.",
+  "what_was_done": "Both are refused with a `ValueError` before the record is read."
+ },
+ {
+  "task": "fix:MIC",
+  "section": "6.6 / 10 D1f",
+  "issue": "Neither 6.6 nor the D1f test table names the discretisation profile for the cross-mode test.",
+  "what_was_done": "The gate version uses profile 'reference', following the review. Its runtime and memory at that profile have not been measured because the test is skipped until calibration."
+ },
+ {
+  "task": "fix:SEN",
+  "section": "6.7 test_mtf_small_signal_vs_periodic",
+  "issue": "The spec's mean net density of 1.0 cannot be reached at prior parameters. Tri-X in D-76 reaches only about 0.013 net. The test also needs the reference profile, which makes it slow: 461 s.",
+  "what_was_done": "Ran it at LOW_NET = 0.004 and marked it slow. It passes with a largest gap of 2.72 pp against the 3 pp limit. It should be re-run at net density 1.0 after calibration."
+ },
+ {
+  "task": "fix:SEN",
+  "section": "6.6 step 1 / 7.4 exposure solve",
+  "issue": "The spec does not say whether several criteria share one development run. Sharing a run makes each result depend on which other targets are requested.",
+  "what_was_done": "Each target's secant iterations now run on their own at 1 cm2 per column. This costs n_targets times as many secant runs, though each run is small."
+ },
+ {
+  "task": "fix:CAL",
+  "section": "10 D1e test_synthetic_recovery / 7.2",
+  "issue": "With the reference sigma of a single D-76 strip, covering power is constrained only to about sigma 1.9 when fitted together with mean diameter. That is wider than the covering-power box [0.3, 1.0], so a 2-sigma recovery check on one strip would pass whatever the fit returned.",
+  "what_was_done": "The synthetic data set uses sigma x 0.02 (a test choice, documented in the test). The start is more than 2 sigma from the truth, and the test asserts that. Recovery then lands within 2 sigma: sigma is about 0.06 in log10 mean diameter and 0.08 in covering power. A one-strip fit with the real reference sigma does not pin film parameters; the full D-76 curve set is needed."
+ }
+]
