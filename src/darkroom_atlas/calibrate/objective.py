@@ -1,0 +1,838 @@
+"""Calibration objective: weighted residuals and their sparse Jacobian (spec D1 7.2, 7.4, 7.5).
+
+:func:`residuals` maps a transformed parameter vector to the residual vector of spec D1 7.2:
+
+* one row per reference value of every observation with ``in_objective``:
+  ``sqrt(weight) * (sim - ref) / sigma``. A non-finite simulated value takes the bounded
+  penalty ``0.5 / sigma`` (times ``sqrt(weight)``) and is counted (``n_penalised``);
+* with ``include_prior``: one prior row ``(theta - prior_mu) / prior_tau`` per parameter with a
+  finite ``prior_tau``, then the one-sided penalty rows of spec D1 7.1 (layer absorptance
+  A_550 of every film with parameters in ``specs``, and d_50 = AR * t_g of a tabular film).
+
+Simulated values come from a :data:`Simulator`, ``simulator(observations, ctx) -> [array]``,
+with ``ctx.library`` the parameter overlay. The default :class:`SensitometerSimulator` runs one
+sensitometric strip per condition (development times merged, one wedge spanning every
+reference curve of the condition, spec 6.1), one reciprocity call per film and condition, one
+spectral call per condition, and reads the values each observation needs:
+
+* density: the visual density of the strip at the reference log H (PCHIP), ``D_sim - D_ref``.
+  D_min* (6.3 step 2) only sets the sampled range and the low weights (7.2), so the fog level
+  stays in the residual;
+* ci, table_ci: CI by the 0.2/2.2 construction with the zero patch as D_min (6.5);
+* spectral: log S minus its maximum over 450-600 nm inside the reference span (6.9 step 4);
+* mtf: small-signal MTF (6.7); granularity: the expectation G_exp (6.6); reciprocity: the
+  mean of the stops at net densities 0.10 and 0.80 (6.8); ph: the working-solution pH, plus
+  delta_CC for a Carlton & Crabtree anchor (7.2).
+
+The Jacobian (:meth:`Objective.jacobian`) is the two-point difference with step 1e-3 in
+transform units (7.4). Each column re-simulates only the observations that read the parameter
+(film files: that film; a bath: its conditions and pH anchors; the kinetics file: all;
+``delta_cc``: the colorimetric anchors) and reuses the base point for the rest, which gives the
+dense result bit for bit when the simulator is a pure function of its inputs. Near the upper
+bound the step is taken downwards.
+
+The objective reads reference data only through a
+:class:`~darkroom_atlas.validate.splits.TrainingLibrary` (7.7): any other library under the
+overlay chain, or an observation with a non-training source, raises ``LeakageError``.
+"""
+
+import dataclasses
+import math
+import multiprocessing
+import os
+import re
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+from scipy.interpolate import PchipInterpolator
+
+from darkroom_atlas.calibrate.parameters import (
+    CALIBRATION_FILMS,
+    CALIBRATION_PREFIX,
+    KINETICS_FILE_ID,
+    LibraryOverlay,
+    ParameterSpec,
+    from_theta,
+    parameter_value,
+    theta_bounds,
+)
+from darkroom_atlas.data.library import Library
+from darkroom_atlas.pipeline import RunContext
+from darkroom_atlas.validate.conditions import Condition
+from darkroom_atlas.validate.reference import (
+    PH_PREFIX,
+    SPECTRAL_SHAPE_WINDOW_NM,
+    Observation,
+    observation_sources,
+    takes_delta_cc,
+)
+from darkroom_atlas.validate.splits import LeakageError, TrainingLibrary, assert_trainable
+
+__all__ = [
+    "A550_BOUNDS",
+    "D50_BOUNDS_UM",
+    "DIFF_STEP",
+    "PENALTY_DEVIATION",
+    "Objective",
+    "ResidualDetail",
+    "SensitometerSimulator",
+    "Simulator",
+    "layer_absorptance_550",
+    "residuals",
+    "residuals_detail",
+    "stage_observations",
+    "training_root",
+]
+
+Simulator = Callable[[Sequence[Observation], RunContext], list[np.ndarray]]
+"""``simulator(observations, ctx) -> simulated values`` (one array per observation, shaped
+like ``observation.y``), with the parameters read through ``ctx.library``."""
+
+DIFF_STEP = 1e-3
+"""Finite-difference step in transform units (spec D1 7.4)."""
+PENALTY_DEVIATION = 0.5
+"""Bounded deviation for a non-finite residual: 0.5 CI or 0.5 D, ``assumed`` (spec D1 7.2)."""
+A550_BOUNDS = (0.2, 0.6)
+"""Layer absorptance box at 550 nm (spec D1 2.1.8, 7.1)."""
+A550_SCALE = 0.02
+"""Scale of the one-sided A_550 penalty (spec D1 7.1, 7.2)."""
+D50_BOUNDS_UM = (0.6, 1.5)
+"""Box of the tabular d_50 = AR * t_g, um (spec D1 7.1)."""
+D50_SCALE_UM = 0.02
+"""Scale of the one-sided d_50 penalty, um (spec D1 7.1)."""
+A550_WAVELENGTH_NM = 550.0
+A550_FORMAT = "135"  # the film format of the A_550 note in the film files (spec D1 2.1.8)
+
+_RECIPROCITY_CRITERIA = (0.10, 0.80)  # net visual densities of spec D1 6.8
+_SPECTRAL_STEP_NM = 5.0  # spec D1 6.9 step 4: the shape maximum is taken every 5 nm
+_SPECTRAL_CRITERION = re.compile(r"-d(\d+(?:\.\d+)?)\.csv$")
+_STRIP_KINDS = frozenset({"density", "ci", "table_ci"})
+
+
+# --------------------------------------------------------------------------------------
+# Library checks and stage selection
+# --------------------------------------------------------------------------------------
+
+
+def training_root(library: Library) -> TrainingLibrary:
+    """The :class:`TrainingLibrary` under the overlay chain of ``library`` (spec D1 7.7).
+
+    Raises ``LeakageError`` when the chain does not end in one.
+    """
+    root = library
+    while isinstance(root, LibraryOverlay):
+        root = root.base
+    if not isinstance(root, TrainingLibrary):
+        raise LeakageError(
+            "the calibration reads reference data only through a TrainingLibrary (spec D1 7.7), "
+            f"got {type(root).__name__}"
+        )
+    return root
+
+
+def _stage_key(stage: str) -> str:
+    aliases = {"A_activity": "A", "B_spectral": "B", "C_film": "C", "D_chemistry": "D"}
+    aliases["E_polish"] = "E"
+    key = aliases.get(stage, stage)
+    if key not in ("A", "B", "C", "D", "E"):
+        raise ValueError(f"unknown stage {stage!r}; expected A, B, C, D or E")
+    return key
+
+
+def stage_observations(
+    observations: Sequence[Observation], stage: str, *, films: Sequence[str] = CALIBRATION_FILMS
+) -> list[Observation]:
+    """The objective observations a stage fits (spec D1 7.3).
+
+    A: pH anchors. B: spectral shapes of ``films``. C: each of ``films``' D-76 characteristic
+    curves, MTF tail, reciprocity rows and RMS granularity. D: every density, CI and table
+    cell, and every pH anchor. E: C and D together.
+    """
+    key = _stage_key(stage)
+    films = tuple(films)
+    out = []
+    for obs in observations:
+        if not obs.in_objective:
+            continue
+        material = obs.condition.material_id if obs.condition is not None else None
+        film = material in films
+        if key == "A":
+            keep = obs.kind == "ph"
+        elif key == "B":
+            keep = obs.kind == "spectral" and film
+        else:
+            in_c = film and (
+                (obs.kind == "density" and obs.condition.developer == "d-76")
+                or obs.kind in ("mtf", "reciprocity", "granularity")
+            )
+            in_d = obs.kind in ("density", "ci", "table_ci", "ph")
+            keep = in_c if key == "C" else in_d if key == "D" else in_c or in_d
+        if keep:
+            out.append(obs)
+    return out
+
+
+# --------------------------------------------------------------------------------------
+# Dependencies of an observation (sparse Jacobian, spec D1 7.4)
+# --------------------------------------------------------------------------------------
+
+
+def _ph_bath(obs: Observation) -> str:
+    rest = obs.item_id[len(PH_PREFIX) :]
+    return rest.partition("#")[0]
+
+
+def _ph_dilution(obs: Observation) -> str:
+    rest = obs.item_id[len(PH_PREFIX) :]
+    return rest.split("#")[1].partition("/")[2]
+
+
+def _parameter_scope(name: str) -> tuple[str, str | None]:
+    """``("all" | "film" | "bath" | "delta_cc", id)`` of the observations ``name`` reaches."""
+    if name.startswith(CALIBRATION_PREFIX):
+        rest = name[len(CALIBRATION_PREFIX) :]
+        film, _, _ = rest.rpartition("/")
+        return ("film", film) if film else ("delta_cc", None)
+    file_id = name.partition(":")[0]
+    if file_id == KINETICS_FILE_ID:
+        return "all", None
+    head, _, rest = file_id.partition("/")
+    if head in ("films", "papers"):
+        return "film", rest
+    if head in ("developers", "baths"):
+        return "bath", rest
+    return "all", None
+
+
+def _reads(obs: Observation, scope: tuple[str, str | None]) -> bool:
+    kind, ident = scope
+    if kind == "all":
+        return True
+    if obs.kind == "ph":
+        if kind == "bath":
+            return _ph_bath(obs) == ident
+        return kind == "delta_cc" and takes_delta_cc(obs)
+    cond = obs.condition
+    if cond is None or kind == "delta_cc":
+        return False
+    if kind == "film":
+        return cond.material_id == ident
+    return cond.developer == ident
+
+
+# --------------------------------------------------------------------------------------
+# Default simulator
+# --------------------------------------------------------------------------------------
+
+
+def _strip_key(cond: Condition) -> Condition:
+    return dataclasses.replace(cond, times_s=(1.0,), source="")
+
+
+def _reciprocity_key(cond: Condition) -> Condition:
+    return dataclasses.replace(cond, times_s=(1.0,), source="", exposure_time_s=1.0)
+
+
+def _sort_key(cond: Condition) -> str:
+    return repr(cond)
+
+
+def _spectral_criterion(item_id: str) -> float:
+    m = _SPECTRAL_CRITERION.search(item_id)
+    if m is None:
+        raise ValueError(f"{item_id}: no criterion density (-d<D>.csv) in the item id")
+    return float(m.group(1))
+
+
+def _lazy(module: str, name: str) -> Callable[..., Any]:
+    import importlib
+
+    mod = importlib.import_module(module)
+    fn = getattr(mod, name, None)
+    if fn is None:
+        raise NotImplementedError(f"{module}.{name} is not available yet (spec D1 10, D1e)")
+    return fn
+
+
+@dataclass(frozen=True)
+class SensitometerSimulator:
+    """The default :data:`Simulator` (spec D1 6.1-6.9, 7.2).
+
+    Each callable defaults (``None``) to the matching function of
+    :mod:`darkroom_atlas.validate.sensitometer` or :mod:`darkroom_atlas.validate.metrics`,
+    imported when first used. Pass replacements with the same signatures to test the
+    objective without the full chain.
+    """
+
+    strip: Callable[..., Any] | None = None
+    spectral_sensitivity: Callable[..., Any] | None = None
+    mtf: Callable[..., Any] | None = None
+    granularity: Callable[..., Any] | None = None
+    reciprocity: Callable[..., Any] | None = None
+    ph: Callable[[Library, str, str, float], float] | None = None
+
+    def _fn(self, attr: str, module: str, name: str) -> Callable[..., Any]:
+        fn = getattr(self, attr)
+        return fn if fn is not None else _lazy(module, name)
+
+    def __call__(self, observations: Sequence[Observation], ctx: RunContext) -> list[np.ndarray]:
+        out: list[np.ndarray | None] = [None] * len(observations)
+        strips: dict[Condition, list[int]] = {}
+        spectral: dict[Condition, list[int]] = {}
+        recip: dict[Condition, list[int]] = {}
+        for i, obs in enumerate(observations):
+            if obs.kind in _STRIP_KINDS:
+                strips.setdefault(_strip_key(obs.condition), []).append(i)
+            elif obs.kind == "spectral":
+                spectral.setdefault(_strip_key(obs.condition), []).append(i)
+            elif obs.kind == "reciprocity":
+                recip.setdefault(_reciprocity_key(obs.condition), []).append(i)
+            elif obs.kind == "mtf":
+                fn = self._fn("mtf", "darkroom_atlas.validate.metrics", "mtf_effective_exposure")
+                values = fn(obs.condition, obs.x, ctx, method="small_signal")
+                out[i] = np.asarray(values, dtype=np.float64).reshape(obs.y.shape)
+            elif obs.kind == "granularity":
+                fn = self._fn("granularity", "darkroom_atlas.validate.metrics", "rms_granularity")
+                result = fn(obs.condition, ctx, net_density=float(obs.x[0]), sample=False)
+                out[i] = np.full(obs.y.shape, float(result.expected_rms))
+            elif obs.kind == "ph":
+                out[i] = np.full(obs.y.shape, self._ph(obs, ctx))
+            else:
+                raise ValueError(f"{obs.item_id}: kind {obs.kind!r} is not simulated")
+        for key in sorted(strips, key=_sort_key):
+            self._strip_group(observations, strips[key], key, ctx, out)
+        for key in sorted(spectral, key=_sort_key):
+            self._spectral_group(observations, spectral[key], ctx, out)
+        for key in sorted(recip, key=_sort_key):
+            self._reciprocity_group(observations, recip[key], ctx, out)
+        return [np.asarray(v, dtype=np.float64) for v in out]
+
+    def _ph(self, obs: Observation, ctx: RunContext) -> float:
+        bath_id, dilution, temperature = _ph_bath(obs), _ph_dilution(obs), float(obs.x[0])
+        if self.ph is not None:
+            ph = float(self.ph(ctx.library, bath_id, dilution, temperature))
+        else:
+            from darkroom_atlas.chemistry.solution import working_solution
+
+            lib = ctx.library
+            ws = working_solution(
+                lib.bath(bath_id),
+                lib.species(),
+                lib.kinetics(),
+                dilution=dilution,
+                temperature_c=temperature,
+            )
+            ph = float(ws.ph)
+        if takes_delta_cc(obs):
+            ph += parameter_value(ctx.library, CALIBRATION_PREFIX + "delta_cc")
+        return ph
+
+    def _strip_group(self, observations, members, key, ctx, out) -> None:
+        times = sorted({t for i in members for t in observations[i].condition.times_s})
+        cond = dataclasses.replace(observations[members[0]].condition, times_s=tuple(times))
+        x_ref = [observations[i].x for i in members if observations[i].kind == "density"]
+        strip_fn = self._fn("strip", "darkroom_atlas.validate.sensitometer", "sensitometric_strip")
+        if x_ref:
+            wedge = _lazy("darkroom_atlas.validate.sensitometer", "wedge_log_h")
+            strip = strip_fn(cond, ctx, log_h=wedge(np.concatenate(x_ref)))
+        else:
+            strip = strip_fn(cond, ctx)
+        row = {float(t): k for k, t in enumerate(strip.times_s)}
+        contrast_index = _lazy("darkroom_atlas.validate.metrics", "contrast_index")
+        for i in members:
+            obs = observations[i]
+            if obs.kind == "density":
+                d = strip.visual[row[float(obs.condition.times_s[0])]]
+                out[i] = _pchip_at(strip.log_h, d, obs.x)
+            else:
+                at = obs.x if obs.kind == "ci" else obs.condition.times_s
+                out[i] = np.array(
+                    [
+                        contrast_index(
+                            strip.log_h,
+                            strip.visual[row[float(t)]],
+                            float(strip.base_fog_visual[row[float(t)]]),
+                        )
+                        for t in at
+                    ]
+                )
+
+    def _spectral_group(self, observations, members, ctx, out) -> None:
+        cond = observations[members[0]].condition
+        lo_w, hi_w = SPECTRAL_SHAPE_WINDOW_NM
+        criteria = sorted({_spectral_criterion(observations[i].item_id) for i in members})
+        windows = {}
+        bands: set[float] = set()
+        for i in members:
+            obs = observations[i]
+            curve = ctx.library.reference_curve(obs.item_id)
+            lo, hi = float(curve.x[0]), float(curve.x[-1])
+            window = np.arange(max(lo_w, lo), min(hi_w, hi) + 1e-9, _SPECTRAL_STEP_NM)
+            windows[i] = window
+            bands.update(float(b) for b in obs.x)
+            bands.update(float(b) for b in window)
+        grid = np.array(sorted(bands))
+        fn = self._fn(
+            "spectral_sensitivity", "darkroom_atlas.validate.metrics", "spectral_sensitivity"
+        )
+        log_s = np.asarray(
+            fn(
+                cond,
+                ctx,
+                exposure_time_s=cond.exposure_time_s,
+                criteria=tuple(criteria),
+                bands_nm=tuple(grid),
+            ),
+            dtype=np.float64,
+        )
+        index = {float(b): k for k, b in enumerate(grid)}
+        for i in members:
+            obs = observations[i]
+            col = log_s[:, criteria.index(_spectral_criterion(obs.item_id))]
+            at = col[[index[float(b)] for b in obs.x]]
+            top = col[[index[float(b)] for b in windows[i]]]
+            out[i] = at - (np.max(top) if top.size else math.nan)
+
+    def _reciprocity_group(self, observations, members, ctx, out) -> None:
+        cond = dataclasses.replace(observations[members[0]].condition, source="")
+        times = sorted({float(observations[i].x[0]) for i in members})
+        fn = self._fn("reciprocity", "darkroom_atlas.validate.metrics", "reciprocity")
+        result = fn(cond, times, ctx, criteria=_RECIPROCITY_CRITERIA)
+        stops = np.asarray(result.stops, dtype=np.float64)
+        mean = np.mean(stops, axis=1)  # spec 6.8: the mean of the two criteria
+        for i in members:
+            out[i] = np.array([mean[times.index(float(observations[i].x[0]))]])
+
+
+def _pchip_at(x: np.ndarray, y: np.ndarray, at: np.ndarray) -> np.ndarray:
+    if not (np.all(np.isfinite(y))):
+        return np.full(np.shape(at), math.nan)
+    return PchipInterpolator(x, y, extrapolate=False)(at)
+
+
+# --------------------------------------------------------------------------------------
+# Derived-constraint penalties (spec D1 7.1)
+# --------------------------------------------------------------------------------------
+
+
+def layer_absorptance_550(library: Library, material_id: str, ctx: RunContext) -> float:
+    """Two-stream absorptance of the emulsion layer at 550 nm, 135 format (spec D1 2.1.8)."""
+    from darkroom_atlas.emulsion.classes import size_classes
+    from darkroom_atlas.models.bw import PROFILE_CLASSES
+    from darkroom_atlas.optics.kubelka import depth_response
+    from darkroom_atlas.optics.stack import optical_stack
+
+    material = library.material(material_id)
+    (layer,) = material.emulsion_layers
+    classes = size_classes(layer, PROFILE_CLASSES[ctx.profile])
+    stack = optical_stack(material, A550_FORMAT, classes, ctx.grid)
+    absorbed = depth_response(stack, 1).absorbed
+    return float(np.interp(A550_WAVELENGTH_NM, ctx.grid.wavelengths, absorbed))
+
+
+def _one_sided(value: float, bounds: tuple[float, float], scale: float) -> float:
+    lo, hi = bounds
+    return max(0.0, value - hi, lo - value) / scale
+
+
+def _penalty_films(specs: Sequence[ParameterSpec]) -> list[str]:
+    films = set()
+    for spec in specs:
+        if spec.block not in ("B", "F"):
+            continue
+        kind, ident = _parameter_scope(spec.name)
+        if kind == "film" and ident is not None:
+            films.add(ident)
+    return sorted(films)
+
+
+# --------------------------------------------------------------------------------------
+# Objective
+# --------------------------------------------------------------------------------------
+
+
+class _MemoLibrary(LibraryOverlay):
+    """``library`` with no overrides and every model read once (frozen models are shared).
+
+    The data library parses its YAML on every read; one evaluation reads the same files many
+    times. The chain still ends in the caller's :class:`TrainingLibrary` (spec D1 7.7).
+    """
+
+    def __init__(self, base: Library) -> None:
+        super().__init__(base, {})
+        self._models: dict[tuple[str, str | None], Any] = {}
+        self._species: Any = None
+        self._curves: dict[str, Any] = {}
+
+    def __getstate__(self) -> dict[str, Any]:
+        state = dict(self.__dict__)
+        state["_models"], state["_species"], state["_curves"] = {}, None, {}
+        return state
+
+    def _raw_model(self, kind: str, id_: str | None) -> Any:
+        key = (kind, id_)
+        if key not in self._models:
+            self._models[key] = super()._raw_model(kind, id_)
+        return self._models[key]
+
+    def species(self) -> Any:
+        if self._species is None:
+            self._species = self.base.species()
+        return self._species
+
+    def reference_curve(self, relpath: Any) -> Any:
+        key = str(relpath)
+        if key not in self._curves:
+            self._curves[key] = self.base.reference_curve(relpath)
+        return self._curves[key]
+
+
+@dataclass(frozen=True, eq=False)
+class ResidualDetail:
+    """One evaluation of the objective.
+
+    ``values``: the residual vector. ``row_kind``: ``"data"``, ``"prior"`` or ``"penalty"``
+    per row. ``row_observation``: the observation index of a data row (-1 otherwise).
+    ``labels``: a name per row. ``simulated``: per objective observation.
+    """
+
+    values: np.ndarray
+    row_kind: np.ndarray
+    row_observation: np.ndarray
+    labels: tuple[str, ...]
+    n_penalised: int
+    simulated: tuple[np.ndarray, ...]
+
+    @property
+    def data(self) -> np.ndarray:
+        """The data rows."""
+        return self.values[self.row_kind == "data"]
+
+    @property
+    def chi2_data(self) -> float:
+        """Sum of squared data rows."""
+        return float(np.sum(self.data * self.data))
+
+
+class Objective:
+    """Residuals of ``observations`` over ``specs`` (spec D1 7.2, 7.4).
+
+    ``library`` is the fixed point the overlay of each evaluation sits on (its chain must end
+    in a :class:`TrainingLibrary`). ``workers > 1`` computes Jacobian columns in that many
+    spawned processes (the simulator must then be picklable).
+    """
+
+    def __init__(
+        self,
+        specs: Sequence[ParameterSpec],
+        observations: Sequence[Observation],
+        library: Library,
+        ctx: RunContext,
+        *,
+        include_prior: bool = True,
+        simulator: Simulator | None = None,
+        workers: int = 1,
+    ) -> None:
+        if not isinstance(ctx, RunContext):
+            raise TypeError(f"ctx must be a RunContext, got {type(ctx).__name__}")
+        if not isinstance(library, Library):
+            raise TypeError(f"library must be a Library, got {type(library).__name__}")
+        training_root(library)
+        self.specs = tuple(specs)
+        if not self.specs:
+            raise ValueError("specs must not be empty")
+        names = [s.name for s in self.specs]
+        if len(set(names)) != len(names):
+            raise ValueError("specs contain duplicate names")
+        obs = []
+        for o in observations:
+            if not isinstance(o, Observation):
+                raise TypeError(f"observations must be Observation, got {type(o).__name__}")
+            for source in observation_sources(o):
+                assert_trainable(source)
+            if o.in_objective:
+                obs.append(o)
+        self.observations = tuple(obs)
+        self.library = library
+        self._memo = _MemoLibrary(library)
+        self.ctx = ctx
+        self.include_prior = bool(include_prior)
+        self.simulator: Simulator = simulator if simulator is not None else SensitometerSimulator()
+        if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+            raise ValueError(f"workers must be an integer >= 1, got {workers!r}")
+        self.workers = workers
+        self.lower, self.upper = theta_bounds(self.specs)
+        self._prior = [
+            i for i, s in enumerate(self.specs) if include_prior and math.isfinite(s.prior_tau)
+        ]
+        self._films = _penalty_films(self.specs) if include_prior else []
+        self._tabular = [f for f in self._films if self._is_tabular(f)]
+        scopes = [_parameter_scope(s.name) for s in self.specs]
+        self._depends = [
+            np.array([_reads(o, scope) for o in self.observations], dtype=bool) for scope in scopes
+        ]
+        self._cache: tuple[bytes, ResidualDetail] | None = None
+        self._layout()
+
+    # ---- layout ---------------------------------------------------------------------------
+
+    def _is_tabular(self, film: str) -> bool:
+        (layer,) = self.library.material(film).emulsion_layers
+        return layer.grain.morphology == "tabular"
+
+    def _layout(self) -> None:
+        kinds, rows, labels = [], [], []
+        sigma, sqrt_w = [], []
+        for k, o in enumerate(self.observations):
+            n = o.y.size
+            kinds += ["data"] * n
+            rows += [k] * n
+            labels += [f"{o.kind}:{o.item_id}[{j}]" for j in range(n)]
+            sigma.append(o.sigma)
+            sqrt_w.append(np.sqrt(o.weight))
+        for i in self._prior:
+            kinds.append("prior")
+            rows.append(-1)
+            labels.append(f"prior:{self.specs[i].name}")
+        for film in self._films:
+            kinds.append("penalty")
+            rows.append(-1)
+            labels.append(f"penalty:A_550:{film}")
+        for film in self._tabular:
+            kinds.append("penalty")
+            rows.append(-1)
+            labels.append(f"penalty:d_50:{film}")
+        self.row_kind = np.array(kinds, dtype=object).astype(str)
+        self.row_observation = np.array(rows, dtype=np.int64)
+        self.labels = tuple(labels)
+        self.sigma = np.concatenate(sigma) if sigma else np.zeros(0)
+        self.sqrt_weight = np.concatenate(sqrt_w) if sqrt_w else np.zeros(0)
+        self.n_data = int(self.sigma.size)
+
+    @property
+    def n_effective(self) -> float:
+        """Independent observations of spec D1 7.2 (sum over the objective observations)."""
+        return float(sum(o.n_effective for o in self.observations))
+
+    # ---- evaluation -----------------------------------------------------------------------
+
+    def overlay(self, theta: np.ndarray) -> LibraryOverlay:
+        """The library with the parameter values of ``theta``."""
+        return LibraryOverlay(self._memo, from_theta(self.specs, np.asarray(theta, float)))
+
+    def _simulate(self, theta: np.ndarray, which: Sequence[int]) -> list[np.ndarray]:
+        if not which:
+            return []
+        lib = self.overlay(theta)
+        ctx = dataclasses.replace(self.ctx, library=lib)
+        subset = [self.observations[k] for k in which]
+        sims = self.simulator(subset, ctx)
+        if len(sims) != len(subset):
+            raise ValueError(f"the simulator returned {len(sims)} arrays for {len(subset)}")
+        out = []
+        for o, s in zip(subset, sims, strict=True):
+            arr = np.asarray(s, dtype=np.float64)
+            if arr.shape != o.y.shape:
+                raise ValueError(f"{o.item_id}: simulated shape {arr.shape} != {o.y.shape}")
+            out.append(arr)
+        return out
+
+    def _assemble(self, theta: np.ndarray, sims: Sequence[np.ndarray]) -> ResidualDetail:
+        theta = np.asarray(theta, dtype=np.float64)
+        parts = []
+        n_penalised = 0
+        for o, s in zip(self.observations, sims, strict=True):
+            r = np.sqrt(o.weight) * (s - o.y) / o.sigma
+            bad = ~np.isfinite(r)
+            if np.any(bad):
+                n_penalised += int(np.sum(bad))
+                r = np.where(bad, np.sqrt(o.weight) * PENALTY_DEVIATION / o.sigma, r)
+            parts.append(r)
+        for i in self._prior:
+            s = self.specs[i]
+            parts.append(np.array([(theta[i] - s.prior_mu) / s.prior_tau]))
+        if self._films:
+            lib = self.overlay(theta)
+            for film in self._films:
+                a550 = layer_absorptance_550(lib, film, self.ctx)
+                parts.append(np.array([_one_sided(a550, A550_BOUNDS, A550_SCALE)]))
+            for film in self._tabular:
+                (layer,) = lib.material(film).emulsion_layers
+                d50 = float(layer.grain.mean_diameter.value)
+                parts.append(np.array([_one_sided(d50, D50_BOUNDS_UM, D50_SCALE_UM)]))
+        values = np.concatenate(parts) if parts else np.zeros(0)
+        if not np.all(np.isfinite(values)):
+            bad = [self.labels[j] for j in np.flatnonzero(~np.isfinite(values))[:5]]
+            raise FloatingPointError(f"non-finite prior or penalty rows: {bad}")
+        return ResidualDetail(
+            values=values,
+            row_kind=self.row_kind,
+            row_observation=self.row_observation,
+            labels=self.labels,
+            n_penalised=n_penalised,
+            simulated=tuple(sims),
+        )
+
+    def evaluate(self, theta: np.ndarray) -> ResidualDetail:
+        """Residuals at ``theta`` with their bookkeeping (cached for the last ``theta``)."""
+        theta = np.ascontiguousarray(theta, dtype=np.float64)
+        if theta.shape != (len(self.specs),):
+            raise ValueError(f"theta must have shape ({len(self.specs)},), got {theta.shape}")
+        key = theta.tobytes()
+        if self._cache is not None and self._cache[0] == key:
+            return self._cache[1]
+        sims = self._simulate(theta, range(len(self.observations)))
+        detail = self._assemble(theta, sims)
+        self._cache = (key, detail)
+        return detail
+
+    def __call__(self, theta: np.ndarray) -> np.ndarray:
+        return self.evaluate(theta).values
+
+    # ---- Jacobian -------------------------------------------------------------------------
+
+    def _step(self, theta: np.ndarray, j: int) -> np.ndarray:
+        h = DIFF_STEP if theta[j] + DIFF_STEP <= self.upper[j] else -DIFF_STEP
+        moved = theta.copy()
+        moved[j] = theta[j] + h
+        return moved
+
+    def _column_sims(
+        self, base: ResidualDetail, moved: np.ndarray, j: int, *, sparse: bool
+    ) -> list[np.ndarray]:
+        which = (
+            [int(k) for k in np.flatnonzero(self._depends[j])]
+            if sparse
+            else list(range(len(self.observations)))
+        )
+        fresh = self._simulate(moved, which)
+        sims = list(base.simulated)
+        for k, s in zip(which, fresh, strict=True):
+            sims[k] = s
+        return sims
+
+    def jacobian(self, theta: np.ndarray, *, sparse: bool = True) -> np.ndarray:
+        """Two-point Jacobian of :meth:`__call__` (spec D1 7.4), shape (rows, parameters)."""
+        theta = np.ascontiguousarray(theta, dtype=np.float64)
+        base = self.evaluate(theta)
+        n = len(self.specs)
+        moved = [self._step(theta, j) for j in range(n)]
+        if self.workers > 1 and n > 1:
+            sims = _parallel_columns(self, base, moved, sparse, self.workers)
+        else:
+            sims = [self._column_sims(base, moved[j], j, sparse=sparse) for j in range(n)]
+        jac = np.empty((base.values.size, n))
+        for j in range(n):
+            r = self._assemble(moved[j], sims[j]).values
+            jac[:, j] = (r - base.values) / (moved[j][j] - theta[j])
+        return jac
+
+
+_WORKER: dict[str, Any] = {}
+
+
+def _init_worker(objective: Objective, base: ResidualDetail) -> None:
+    _WORKER["objective"] = objective
+    _WORKER["base"] = base
+
+
+def _worker_column(args: tuple[np.ndarray, int, bool]) -> list[np.ndarray]:
+    moved, j, sparse = args
+    objective: Objective = _WORKER["objective"]
+    return objective._column_sims(_WORKER["base"], moved, j, sparse=sparse)
+
+
+@contextmanager
+def _single_threaded_blas() -> Iterator[None]:
+    from darkroom_atlas.blocks import worker_environment
+
+    values = worker_environment()  # spec D1 3.6: workers start with single-threaded BLAS
+    saved = {k: os.environ.get(k) for k in values}
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _parallel_columns(
+    objective: Objective,
+    base: ResidualDetail,
+    moved: Sequence[np.ndarray],
+    sparse: bool,
+    workers: int,
+) -> list[list[np.ndarray]]:
+    state = Objective.__new__(Objective)
+    state.__dict__.update(objective.__dict__)
+    state.workers = 1
+    state._cache = None
+    context = multiprocessing.get_context("spawn")
+    tasks = [(m, j, sparse) for j, m in enumerate(moved)]
+    with (
+        _single_threaded_blas(),
+        ProcessPoolExecutor(
+            max_workers=min(workers, len(tasks)),
+            mp_context=context,
+            initializer=_init_worker,
+            initargs=(state, base),
+        ) as pool,
+    ):
+        return list(pool.map(_worker_column, tasks))
+
+
+# --------------------------------------------------------------------------------------
+# Spec D1 10 interface
+# --------------------------------------------------------------------------------------
+
+
+def residuals_detail(
+    theta: np.ndarray,
+    specs: Sequence[ParameterSpec],
+    observations: Sequence[Observation],
+    library: Library,
+    ctx: RunContext,
+    *,
+    include_prior: bool = True,
+    simulator: Simulator | None = None,
+) -> ResidualDetail:
+    """:func:`residuals` with row kinds, labels, the penalty count and the simulated values."""
+    objective = Objective(
+        specs, observations, library, ctx, include_prior=include_prior, simulator=simulator
+    )
+    return objective.evaluate(theta)
+
+
+def residuals(
+    theta: np.ndarray,
+    specs: Sequence[ParameterSpec],
+    observations: Sequence[Observation],
+    library: Library,
+    ctx: RunContext,
+    *,
+    include_prior: bool = True,
+    simulator: Simulator | None = None,
+) -> np.ndarray:
+    """Residual vector of spec D1 7.2 at the transformed parameters ``theta``.
+
+    ``include_prior=True``: data rows, prior rows and the A_550 / d_50 penalty rows (fitting);
+    ``False``: data rows only (spec D1 7.5). Always finite: a non-finite simulated value
+    becomes the bounded penalty ``0.5 / sigma``. ``library`` must sit on a
+    :class:`TrainingLibrary` (``LeakageError`` otherwise).
+    """
+    return residuals_detail(
+        theta,
+        specs,
+        observations,
+        library,
+        ctx,
+        include_prior=include_prior,
+        simulator=simulator,
+    ).values
