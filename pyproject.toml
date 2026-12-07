@@ -45,6 +45,9 @@ digitize = [
     "pdfplumber>=0.11.11",
     "pypdfium2>=5.15.2",
 ]
+report = [
+    "matplotlib>=3.11.2",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
