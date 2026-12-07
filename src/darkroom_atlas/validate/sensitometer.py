@@ -429,32 +429,30 @@ def _solve_log_scale(
     """log10 of the exposure scale giving each net visual density in ``targets``.
 
     ``unit_photons`` is one light ``(B,)`` (result ``(C,)``) or ``U`` lights ``(U, B)``
-    (result ``(U, C)``), all developed together. A strip over ``wedge`` per light (plus one
-    zero patch) gives the PCHIP crossing and its slope; then exactly
-    :data:`SECANT_ITERATIONS` secant updates on one column per light and target plus a zero
-    patch (spec 6.6 step 1, 7.4). NaN where the strip does not bracket a target.
+    (result ``(U, C)``), each solved in its own development runs so that a light's result
+    does not depend on the others. A strip over ``wedge`` (plus a zero patch) gives the
+    PCHIP crossing and its slope; then exactly :data:`SECANT_ITERATIONS` secant updates on
+    one column per target plus a zero patch (spec 6.6 step 1, 7.4). NaN where the strip
+    does not bracket a target.
     """
     tg = np.asarray(targets, dtype=np.float64)
     units = np.asarray(unit_photons, dtype=np.float64)
-    single = units.ndim == 1
-    units = np.atleast_2d(units)
-    n_u, n_j, n_c = units.shape[0], wedge.size, tg.size
-    photons = (10.0**wedge)[None, :, None] * units[:, None, :]
-    ev, es = _exposures(film, photons.reshape(n_u * n_j, -1))
+    if units.ndim == 2:
+        return np.array([_solve_log_scale(develop, film, u, wedge, tg) for u in units])
+    ev, es = _exposures(film, (10.0**wedge)[:, None] * units[None, :])
     d = develop(ev, es, None, STEP_AREA_CM2 * ev.shape[0])
-    net = (d[:-1] - d[-1]).reshape(n_u, n_j)
-    start = [[_crossing(wedge, net[u], float(t)) for t in tg] for u in range(n_u)]
-    x = np.array([[s[0] for s in row] for row in start]).reshape(n_u, n_c)
-    slope = np.array([[s[1] for s in row] for row in start]).reshape(n_u, n_c)
+    net = d[:-1] - d[-1]
+    start = [_crossing(wedge, net, float(t)) for t in tg]
+    x = np.array([s[0] for s in start])
+    slope = np.array([s[1] for s in start])
     ok = np.isfinite(x) & np.isfinite(slope) & (slope > 0.0)
     if np.any(ok):
         x_prev = f_prev = None
         for _ in range(SECANT_ITERATIONS):
             xe = np.where(ok, x, 0.0)
-            photons = (10.0**xe)[:, :, None] * units[:, None, :]
-            ev, es = _exposures(film, photons.reshape(n_u * n_c, -1))
+            ev, es = _exposures(film, (10.0**xe)[:, None] * units[None, :])
             d = develop(ev, es, None, STEP_AREA_CM2 * ev.shape[0])
-            f = (d[:-1] - d[-1]).reshape(n_u, n_c) - tg[None, :]
+            f = (d[:-1] - d[-1]) - tg
             if x_prev is None:
                 step = f / np.where(ok, slope, 1.0)
             else:
@@ -464,8 +462,7 @@ def _solve_log_scale(
             step = np.where(np.isfinite(step), step, 0.0)
             x_prev, f_prev = x, f
             x = x - step
-    out = np.where(ok, x, math.nan)
-    return out[0] if single else out
+    return np.where(ok, x, math.nan)
 
 
 def _exposures(film: _Film, photons: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

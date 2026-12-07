@@ -175,6 +175,17 @@ def test_mtf_public_deterministic(d76, ctx):
     assert np.all(np.isnan(vm.mtf_effective_exposure(d76, [5.0], ctx, mean_net_density=5.0)))
 
 
+def test_mtf_independent_of_other_frequencies(d76, ctx):
+    film = vs._film(d76, ctx)
+    develop = vs._default_develop(film, d76, ctx)
+    photons = 10.0**-2.5 * vs.photons_per_lux_s(d76.illuminant, ctx.grid)
+    one = vm._mtf(film, develop, photons, np.array([10.0]), method="small_signal", modulation=0.4)
+    two = vm._mtf(
+        film, develop, photons, np.array([10.0, 40.0]), method="small_signal", modulation=0.4
+    )
+    np.testing.assert_allclose(two[0], one[0], rtol=0, atol=1e-9)
+
+
 def test_mtf_rejects_bad_input(d76, ctx):
     for args, kw in (
         ([], {}),
@@ -244,6 +255,13 @@ def test_spectral_sensitivity_follows_dye_bands(d76, ctx):
     hits = np.sum(w * classes.volume_um3) * ev.sum(1) + np.sum(w * classes.surface_um2) * es.sum(1)
     predicted = np.log10(hits / photon_energy_j(wl[idx]))
     assert np.corrcoef(got[:, 0], predicted)[0, 1] > 0.9
+
+
+def test_spectral_band_independent_of_other_bands(d76, ctx):
+    kw = {"exposure_time_s": 0.5, "criteria": (0.5 * LOW_NET,)}
+    one = vm.spectral_sensitivity(d76, ctx, bands_nm=[550.0], **kw)
+    three = vm.spectral_sensitivity(d76, ctx, bands_nm=[500.0, 550.0, 600.0], **kw)
+    np.testing.assert_allclose(three[1], one[0], rtol=0, atol=1e-12)
 
 
 def test_spectral_sensitivity_rejects_bad_input(d76, ctx):

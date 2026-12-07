@@ -797,7 +797,9 @@ def _mtf(
         cols[1::2] = e0 * (1.0 - eps * mods)
         k = np.concatenate([[0.0], 2.0 * math.pi * nu])
         lateral = Lateral((cols.shape[0], 1), 1.0, "pair", k)
-        d = develop(cols[:, :n_z], cols[:, n_z:], lateral, _sen.STEP_AREA_CM2 * cols.shape[0])
+        # A fixed film area: the mean flux of the pairs (all at mean e0) does not depend on
+        # the number of frequencies requested.
+        d = develop(cols[:, :n_z], cols[:, n_z:], lateral, _sen.STEP_AREA_CM2)
         diff = d[0::2] - d[1::2]
         return 100.0 * diff[1:] / diff[0]
     m = modulation
@@ -924,7 +926,10 @@ def reciprocity(
         u = u_prev + g_prev  # first step: scale the time by the exposure factor
         for _ in range(_sen.SECANT_ITERATIONS):
             gu = g(u)
-            if not (math.isfinite(gu) and gu != g_prev):
+            if not math.isfinite(gu):
+                u = math.nan
+                break
+            if gu == g_prev:
                 break
             u, u_prev, g_prev = u - gu * (u - u_prev) / (gu - g_prev), u, gu
         adjusted[i, j] = u - math.log10(kodak[i]) if math.isfinite(u) else math.nan
