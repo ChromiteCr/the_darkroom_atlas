@@ -116,7 +116,7 @@ def test_run_image_bw_end_to_end(library, baseline, tmp_path):
     for name, kw in (
         ("rerun", {}),
         ("tiled", {"tile_px": 64}),
-        ("parallel", {"workers": 2}),
+        ("parallel", {"workers": 3}),  # spec D1 10 D1d: workers 1 and 3
     ):
         path, other = _run(library, tmp_path / name, **kw)
         assert path.read_bytes() == reference, name
