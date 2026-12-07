@@ -894,6 +894,7 @@ def reciprocity(
     *,
     criteria: Sequence[float] = (0.10, 0.80),
     kodak_adjusted_s: Sequence[float] | None = None,
+    development_change: bool = True,
 ) -> ReciprocityResult:
     """Reciprocity of ``condition`` at exposure times ``times_s`` (spec 6.8).
 
@@ -903,7 +904,9 @@ def reciprocity(
     ``H(t_ref) / t`` the time reaching the criterion, by 4 fixed secant iterations in log t,
     compared as ``log10(t_adj_sim / t_adj_kodak)``. Development change: the time at which
     CI(t) (zero-patch D_min, snapshots every 15 s to 1.5 times the development time)
-    reaches the reference CI, as a percent change of the development time.
+    reaches the reference CI, as a percent change of the development time. With
+    ``development_change=False`` that part is not simulated and the column is NaN (the
+    calibration objective reads the stops only, and the CI series is most of the cost).
     """
     times = _positive_vector("times_s", times_s)
     crit = _positive_vector("criteria", criteria)
@@ -936,10 +939,12 @@ def reciprocity(
             u, u_prev, g_prev = u - gu * (u - u_prev) / (gu - g_prev), u, gu
         adjusted[i, j] = u - math.log10(kodak[i]) if math.isfinite(u) else math.nan
 
+    change = np.full(times.shape, math.nan)
+    if not development_change:
+        return ReciprocityResult(times, stops, adjusted, change)
     t_dev = condition.times_s[-1]
     t_ref_series, ci_ref_series = _ci_series(condition, ctx, RECIPROCITY_REFERENCE_S)
     ci_ref = float(ci_at_times(t_ref_series, ci_ref_series, np.array([t_dev]))[0])
-    change = np.full(times.shape, math.nan)
     if math.isfinite(ci_ref):
         for i, t in enumerate(times):
             series, ci = _ci_series(condition, ctx, float(t))

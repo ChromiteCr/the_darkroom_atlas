@@ -240,6 +240,11 @@ def test_reciprocity_zero_stops_at_reference(d76, ctx):
     assert math.isnan(r.adjusted_time_ratio[0, 0])
     assert r.development_change_percent[0] == pytest.approx(0.0, abs=1e-9)
     assert not r.stops.flags.writeable
+    bare = vm.reciprocity(
+        d76, [vm.RECIPROCITY_REFERENCE_S], ctx, criteria=(0.5 * LOW_NET,), development_change=False
+    )
+    assert np.array_equal(bare.stops, r.stops)
+    assert math.isnan(bare.development_change_percent[0])
 
 
 @pytest.mark.slow

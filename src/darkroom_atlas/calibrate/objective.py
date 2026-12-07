@@ -499,7 +499,7 @@ class SensitometerSimulator:
         cond = dataclasses.replace(observations[members[0]].condition, source="")
         times = sorted({float(observations[i].x[0]) for i in members})
         fn = self._fn("reciprocity", "darkroom_atlas.validate.metrics", "reciprocity")
-        result = fn(cond, times, ctx, criteria=_RECIPROCITY_CRITERIA)
+        result = fn(cond, times, ctx, criteria=_RECIPROCITY_CRITERIA, development_change=False)
         stops = np.asarray(result.stops, dtype=np.float64)
         mean = np.mean(stops, axis=1)  # spec 6.8: the mean of the two criteria
         for i in members:

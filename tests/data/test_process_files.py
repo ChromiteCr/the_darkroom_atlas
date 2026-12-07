@@ -50,8 +50,8 @@ ID_RULE = re.compile(
 
 
 @pytest.fixture(scope="module")
-def lib():
-    return Library()
+def lib(packaged_root):
+    return Library(packaged_root)
 
 
 @pytest.fixture(scope="module")

@@ -114,7 +114,8 @@ class _Reciprocity:
     stops: np.ndarray
 
 
-def fake_reciprocity(condition, times, ctx, *, criteria):
+def fake_reciprocity(condition, times, ctx, *, criteria, development_change=True):
+    assert development_change is False  # the objective reads the stops only
     layer = _layer(ctx.library, condition.material_id)
     tau = float(layer.latent.tau0_median.value)
     t = np.asarray(times, dtype=np.float64)

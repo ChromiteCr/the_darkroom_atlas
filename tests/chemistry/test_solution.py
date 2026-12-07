@@ -224,7 +224,9 @@ def test_working_solution_conserves_mass(library, species):
     }
     for cid, ref in expected.items():
         assert xtol.total(cid) == pytest.approx(ref, rel=1e-13, abs=0.0)
-    d76 = ws(library, species, "d-76")
+    # Amounts that the calibration fits (nuisance, spec D1 5.5) are given here, so the totals
+    # do not depend on whether the data files hold the published or the fitted amounts.
+    d76 = ws(library, species, "d-76", **{"boric-oxide": 2.0})
     expected = {
         "sulfite": 100.0 / 126.04,
         "borate": 4 * 1.53 / 291.29 + 2 * 2.0 / 69.62,
@@ -234,7 +236,13 @@ def test_working_solution_conserves_mass(library, species):
     }
     for cid, ref in expected.items():
         assert d76.total(cid) == pytest.approx(ref, rel=1e-13, abs=0.0)
-    hc = ws(library, species, "hc-110-pre2019", dilution="1+31")
+    hc = ws(
+        library,
+        species,
+        "hc-110-pre2019",
+        dilution="1+31",
+        **{"potassium-bromide": 23.0, "hydroquinone": 86.25, "methylphenidone": 8.625},
+    )
     f = 1 / 32
     expected = {
         "bromide": f * 23.0 / 119.00,
@@ -376,7 +384,8 @@ def test_overrides_replace_amounts(library, species):
     more = ws(library, species, "d-76", **{"boric-oxide": 3.8})
     assert zero.total("borate") == pytest.approx(4 * 1.53 / 291.29, rel=1e-13)
     assert more.total("borate") == pytest.approx(4 * 1.53 / 291.29 + 2 * 3.8 / 69.62, rel=1e-13)
-    assert zero.ph > base.ph > more.ph  # boric acid lowers the pH
+    some = ws(library, species, "d-76", **{"boric-oxide": 2.0})
+    assert zero.ph > some.ph > more.ph  # boric acid lowers the pH
     # Other components are untouched.
     assert zero.total("sulfite") == base.total("sulfite")
 

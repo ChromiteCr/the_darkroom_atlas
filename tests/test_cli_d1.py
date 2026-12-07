@@ -4,12 +4,12 @@ import pytest
 from typer.testing import CliRunner
 
 from darkroom_atlas.cli import app
-from darkroom_atlas.data.library import ENV_DATA_ROOT
 
 
 @pytest.fixture
-def cli(monkeypatch):
-    monkeypatch.delenv(ENV_DATA_ROOT, raising=False)
+def cli():
+    # $DARKROOM_ATLAS_DATA is the session's data root (tests/conftest.py): the packaged data
+    # before any calibration, without calibration records.
     return CliRunner()
 
 

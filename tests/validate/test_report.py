@@ -134,7 +134,8 @@ def _frozen_record(run_id="t1", **over):
     base = {
         "schema_version": 1,
         "run_id": run_id,
-        "created_utc": datetime(2026, 12, 1, tzinfo=UTC),
+        # later than any packaged record: "the newest record" is this one
+        "created_utc": datetime(2100, 1, 1, tzinfo=UTC),
         "model_version": "D1e",
         "git_commit": "c" * 40,
         "profile": "calibration",
@@ -375,6 +376,9 @@ def test_freeze_record_refusals_leave_the_record_open(monkeypatch, data_copy, pi
 
 
 def test_freeze_record_needs_a_record(data_copy):
+    import shutil
+
+    shutil.rmtree(data_copy.root / "calibration", ignore_errors=True)  # packaged records
     with pytest.raises(report.FreezeError, match="no calibration record"):
         report.freeze_record(data_copy)
 

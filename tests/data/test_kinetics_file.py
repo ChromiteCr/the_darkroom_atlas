@@ -167,8 +167,8 @@ NORMAL_SIGMA = {
 
 
 @pytest.fixture(scope="module")
-def lib() -> Library:
-    return Library()
+def lib(packaged_root) -> Library:
+    return Library(packaged_root)
 
 
 @pytest.fixture(scope="module")

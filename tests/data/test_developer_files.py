@@ -93,8 +93,8 @@ SIT = KineticsFile.model_construct(
 
 
 @pytest.fixture(scope="module")
-def library():
-    return Library()
+def library(packaged_root):
+    return Library(packaged_root)
 
 
 @pytest.fixture(scope="module")

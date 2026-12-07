@@ -188,13 +188,14 @@ def _cross_mode_ratio(c, ctx, density):
 )
 @pytest.mark.parametrize("density", [0.3, 1.0, 2.0])
 @pytest.mark.parametrize("film", [T_MAX, TRI_X])
-def test_micro_vs_statistical_granularity(film, density):
+def test_micro_vs_statistical_granularity(film, density, packaged_root):
     """The D1f gate (spec 10 D1f, 8.4): sigma_D ratio in [0.94, 1.06] at the 6.6 conditions.
 
-    Packaged kinetics, the condition's own development time, the reference profile; four
-    pooled 1 mm patches (1600 apertures) so that the window, not the sampling error, decides.
+    The packaged, calibrated data (not the prior snapshot the rest of the suite runs on), the
+    condition's own development time, the reference profile; four pooled 1 mm patches (1600
+    apertures) so that the window, not the sampling error, decides.
     """
-    ctx = RunContext(Library(), profile="reference")
+    ctx = RunContext(Library(packaged_root), profile="reference")
     ratio, se = _cross_mode_ratio(spec_condition(film, ctx), ctx, density)
     assert 3.0 * se < RATIO_BOUNDS[1] - 1.0
     assert RATIO_BOUNDS[0] <= ratio <= RATIO_BOUNDS[1]
