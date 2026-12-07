@@ -29,7 +29,7 @@ import hashlib
 import math
 import subprocess
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -95,6 +95,8 @@ BC_ROUNDS = 2  # spec D1 7.3 stage B: B and C alternate twice
 PROFILE_LIMITS = (4, 6)  # spec D1 7.5: at most 4 chemistry and 6 per film block
 COVERAGE_95 = 1.959963984540054  # two-sided 95 % normal quantile (spec D1 7.8 intervals)
 _INTERIOR = 1e-6  # fraction of the box kept off a bound where the transform diverges
+_NULL_SINGULAR_RATIO = 1e-12  # numerical choice: s_k / s_max at or below this is a null direction
+_NULL_COMPONENT = 1e-6  # numerical choice: |V_jk| above this ties parameter j to that direction
 
 _RECORD_NAMES = {
     "A": "A_activity",
@@ -147,6 +149,42 @@ def sample_starts(specs: Sequence[ParameterSpec], n: int, seed: int = 0) -> np.n
 # --------------------------------------------------------------------------------------
 
 
+ObservationKey = tuple[str, str, str]
+"""``(kind, item_id, repr(condition))`` of one observation."""
+
+
+def _observation_chi2(
+    objective: Objective, detail: Any
+) -> dict[ObservationKey, tuple[float, float, int]]:
+    """``(chi2, N_eff, rows)`` per observation of one evaluation (data rows only)."""
+    data = detail.row_kind == "data"
+    index = detail.row_observation[data]
+    r = detail.values[data]
+    out = {}
+    for k, o in enumerate(objective.observations):
+        rk = r[index == k]
+        out[(o.kind, o.item_id, repr(o.condition))] = (
+            float(rk @ rk),
+            float(o.n_effective),
+            int(rk.size),
+        )
+    return out
+
+
+def _union_chi2(
+    parts: Sequence[dict[ObservationKey, tuple[float, float, int]]],
+) -> tuple[float, float, int]:
+    """``(chi2, N_eff, rows)`` with each observation counted once; a later part wins (it was
+    evaluated with the newer values of a block-coordinate round)."""
+    merged: dict[ObservationKey, tuple[float, float, int]] = {}
+    for part in parts:
+        merged.update(part)
+    chi2 = sum(v[0] for v in merged.values())
+    n_eff = sum(v[1] for v in merged.values())
+    rows = sum(v[2] for v in merged.values())
+    return float(chi2), float(n_eff), int(rows)
+
+
 @dataclass(frozen=True, eq=False)
 class StageFit:
     """A fitted stage: its record, values, data Jacobian and covariance (spec D1 7.8)."""
@@ -160,6 +198,7 @@ class StageFit:
     active_mask: np.ndarray
     chi2: float
     n_effective: float
+    observation_chi2: dict[ObservationKey, tuple[float, float, int]] = field(default_factory=dict)
 
     @property
     def s2(self) -> float:
@@ -172,14 +211,29 @@ class StageFit:
         return _sigma(self.jacobian, self.s2)
 
 
+def _data_sigma(s: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """``sqrt(diag((J^T J)^-1))`` from the SVD of the weighted Jacobian ``J`` (spec D1 7.8).
+
+    ``sigma_j^2 = sum_k V_jk^2 / s_k^2``. A parameter with a component on a numerically null
+    direction gets ``inf`` (a pseudo-inverse would drop that direction and report a finite,
+    too small sigma for a parameter that moves freely along it at constant chi2).
+    """
+    top = float(np.max(s)) if s.size else 0.0
+    null = s <= _NULL_SINGULAR_RATIO * top if top > 0.0 else np.ones(s.size, dtype=bool)
+    inv = np.where(null, 0.0, 1.0 / np.where(null, 1.0, s) ** 2)
+    out = np.sqrt(np.sum(v * v * inv[None, :], axis=1))
+    tied = np.any(np.abs(v[:, null]) > _NULL_COMPONENT, axis=1)
+    out[tied] = math.inf
+    return out
+
+
 def _sigma(jac: np.ndarray, s2: float) -> np.ndarray:
     p = jac.shape[1]
     if jac.shape[0] == 0:
         return np.full(p, math.inf)
     s, v = weighted_svd(jac, np.ones(jac.shape[0]))
     loose = loose_parameters(s, v)
-    cov = np.linalg.pinv(jac.T @ jac)
-    out = np.sqrt(np.maximum(s2 * np.diag(cov), 0.0))
+    out = math.sqrt(s2) * _data_sigma(s, v)
     out[loose] = math.inf
     return out
 
@@ -359,6 +413,7 @@ def fit_stage(
         active_mask=np.array(best.active_mask),
         chi2=detail.chi2_data,
         n_effective=objective.n_effective,
+        observation_chi2=_observation_chi2(objective, detail),
     )
 
 
@@ -421,7 +476,8 @@ def _polish(
         lib = fits["C"].library
         if rounds == 1:
             first = {n: v for f in fits.values() for n, v in f.values.items()}
-        chi2 = sum(f.chi2 for f in fits.values())
+        # Each observation counted once: the D-76 curves are in both film and chemistry blocks.
+        chi2 = _union_chi2([f.observation_chi2 for f in fits.values()])[0]
         small = True
         if previous:
             for key, fit in fits.items():
@@ -436,6 +492,7 @@ def _polish(
         if converged:
             break
     all_fits = list(previous.values())
+    chi2_total, n_eff_total, n_rows = _union_chi2([f.observation_chi2 for f in all_fits])
     files = {(r.path, r.sha256) for f in all_fits for r in f.record.data_files}
     record = StageRecord(
         name="E_polish",
@@ -449,10 +506,12 @@ def _polish(
             "max_rounds": max_rounds,
             "parameter_tolerance_sigma": E_PARAMETER_TOLERANCE,
             "chi2_tolerance": E_CHI2_TOLERANCE,
+            "block_chi2": {k: float(f.chi2) for k, f in previous.items()},
+            "block_n_effective": {k: float(f.n_effective) for k, f in previous.items()},
         },
-        chi2=sum(f.chi2 for f in all_fits),
-        n_observations=sum(f.record.n_observations for f in all_fits),
-        n_effective=sum(f.n_effective for f in all_fits),
+        chi2=chi2_total,
+        n_observations=n_rows,
+        n_effective=n_eff_total,
         n_parameters=sum(f.record.n_parameters for f in all_fits),
         n_penalised=sum(f.record.n_penalised for f in all_fits),
         converged=converged,
@@ -516,6 +575,7 @@ class _BlockResult:
     n_observations: int
     n_penalised: int
     weakest: np.ndarray  # |component| of each parameter on the weakest direction
+    observation_chi2: dict[ObservationKey, tuple[float, float, int]] = field(default_factory=dict)
 
 
 def _film_of(spec: ParameterSpec) -> str:
@@ -564,8 +624,7 @@ def _analyse(
     dof = objective.n_effective - len(specs)
     chi2 = detail.chi2_data
     s2 = chi2 / dof if dof > 0.0 and chi2 > 0.0 else 1.0
-    cov = np.linalg.pinv(jac.T @ jac)
-    sigma_data = np.sqrt(np.maximum(np.diag(cov), 0.0))
+    sigma_data = _data_sigma(s, v)
     sigma_data[loose] = math.inf
     return _BlockResult(
         key=key,
@@ -581,6 +640,7 @@ def _analyse(
         n_observations=int(np.sum(detail.row_kind == "data")),
         n_penalised=detail.n_penalised,
         weakest=np.abs(v[:, int(np.argmin(s))]),
+        observation_chi2=_observation_chi2(objective, detail),
     )
 
 
@@ -847,6 +907,7 @@ def calibrate(
         for block in blocks:
             values = [float(v) for v in block.singular_values]
             singular[block.key] = values
+        union = _union_chi2([b.observation_chi2 for b in blocks])  # each observation once
         records.append(
             StageRecord(
                 name="F_identifiability",
@@ -867,9 +928,9 @@ def calibrate(
                     "s2": {b.key: float(b.s2) for b in blocks},
                     "redo_E": redo,
                 },
-                chi2=sum(b.chi2 for b in blocks),
-                n_observations=sum(b.n_observations for b in blocks),
-                n_effective=sum(b.n_effective for b in blocks),
+                chi2=union[0],
+                n_observations=union[2],
+                n_effective=union[1],
                 n_parameters=sum(len(b.specs) for b in blocks),
                 n_penalised=sum(b.n_penalised for b in blocks),
                 converged=True,

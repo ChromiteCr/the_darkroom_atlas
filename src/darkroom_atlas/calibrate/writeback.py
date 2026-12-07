@@ -14,7 +14,8 @@ Calibration-only parameters are not written (7.1): ``delta_cc`` is dropped; ``s_
 folded into ``alpha0`` and every dye ``amplitude`` of its film (value, uncertainty and
 interval times ``10**s_abs``); a tabular film's aspect ratio is written as
 ``grain.mean_diameter = AR * grain.thickness`` (the written thickness), with the AR's fit
-record. A derived value may leave its file box (the T-Max d_50 box [0.6, 1.5] um is a one-sided
+record (interval times ``t_g``; a log sigma is unchanged by the constant factor, a linear one is
+scaled with it, as for ``s_abs``). A derived value may leave its file box (the T-Max d_50 box [0.6, 1.5] um is a one-sided
 penalty, not a hard bound; amplitudes scaled by ``s_abs`` may exceed 0.1): the bounds are then
 widened to include it and the note says so. Every rewritten file is reloaded and checked
 before the function returns; on failure all files are restored.
@@ -44,7 +45,7 @@ class _Edit:
     tokens: tuple[str | int, ...]
     result: ParameterResult
     value: float
-    scale: float = 1.0  # s_abs factor on value, uncertainty and interval
+    scale: float = 1.0  # factor on value, uncertainty, interval (and a linear sigma)
     derived: str = ""  # note for a derived value
 
 
@@ -132,8 +133,12 @@ def _quantity(old: Mapping[str, Any], edit: _Edit, record: CalibrationRecord) ->
     notes = []
     if fitted:
         q["source"] = "fitted"
+        # A constant factor scales a linear sigma; a log sigma is unchanged by it.
+        sigma_t = (
+            r.sigma_transformed * edit.scale if r.transform == "linear" else r.sigma_transformed
+        )
         if r.transform == "linear":
-            q["uncertainty"] = float(abs(r.sigma_transformed * edit.scale))
+            q["uncertainty"] = float(abs(sigma_t))
         else:
             q.pop("uncertainty", None)
         interval = None
@@ -145,7 +150,7 @@ def _quantity(old: Mapping[str, Any], edit: _Edit, record: CalibrationRecord) ->
             "training_set_sha256": record.training_set_sha256,
             "method": r.method,
             "transform": r.transform,
-            "sigma_transformed": float(r.sigma_transformed),
+            "sigma_transformed": float(sigma_t),
             "interval": interval,
             "at_bound": r.at_bound,
             "identifiable": r.identifiable,
@@ -284,6 +289,7 @@ def _plan(record: CalibrationRecord, library: Library) -> dict[Path, list[_Edit]
             f"{prefix}.grain.mean_diameter",
             r,
             r.value * thickness,
+            scale=thickness,  # the AR interval (and a linear sigma) in um
             derived=(
                 f"derived: AR * t_g = {r.value!r} * {thickness!r} um, AR from calibration "
                 f"{record.run_id} (spec D1 7.1)"

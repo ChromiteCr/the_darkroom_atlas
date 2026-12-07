@@ -92,7 +92,13 @@ def test_writeback_marks_fitted(root) -> None:
             ),
             _result("calibration:delta_cc", 0.2),
             _result("calibration:kodak/tri-x-400/s_abs", 0.1, sigma=0.05),
-            _result("calibration:kodak/t-max-100/aspect_ratio", 19.0, transform="log10"),
+            _result(
+                "calibration:kodak/t-max-100/aspect_ratio",
+                19.0,
+                transform="log10",
+                sigma=0.02,
+                interval=(17.0, 21.0),
+            ),
             _result(f"{TM}.grain.thickness", 0.15, unit="um"),
         ]
     )
@@ -124,12 +130,16 @@ def test_writeback_marks_fitted(root) -> None:
     a0 = layer.optics.dye_bands[0].amplitude
     assert a0.value == pytest.approx(0.06 * factor) and a0.source is Source.FITTED
     assert a0.uncertainty == pytest.approx(0.005 * factor)
+    assert a0.fit.sigma_transformed == pytest.approx(0.005 * factor)  # linear: same unit
     assert a0.value > 0.06 * factor - 1e-12 and a0.bounds[1] >= a0.value  # widened if needed
     assert float(layer.optics.dye_bands[1].amplitude.value) == pytest.approx(amp * factor)
     # The T-Max aspect ratio becomes mean_diameter = AR * t_g, outside the [0.6, 1.5] box.
     tm = _layer(lib, "kodak/t-max-100").grain
     assert tm.mean_diameter.value == pytest.approx(19.0 * 0.15)
     assert tm.mean_diameter.source is Source.FITTED
+    # The AR interval is carried in um; the log10 sigma is unchanged by the factor t_g.
+    assert tm.mean_diameter.fit.interval == pytest.approx((17.0 * 0.15, 21.0 * 0.15))
+    assert tm.mean_diameter.fit.sigma_transformed == pytest.approx(0.02)
     assert tm.mean_diameter.bounds[1] == pytest.approx(19.0 * 0.15)
     assert "bounds widened" in tm.mean_diameter.note
     # Calibration-only names are not written; comments survive; the record loads.
