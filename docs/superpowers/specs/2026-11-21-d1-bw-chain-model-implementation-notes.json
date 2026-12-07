@@ -1990,5 +1990,35 @@
   "section": "10 D1e test_synthetic_recovery / 7.2",
   "issue": "With the reference sigma of a single D-76 strip, covering power is constrained only to about sigma 1.9 when fitted together with mean diameter. That is wider than the covering-power box [0.3, 1.0], so a 2-sigma recovery check on one strip would pass whatever the fit returned.",
   "what_was_done": "The synthetic data set uses sigma x 0.02 (a test choice, documented in the test). The start is more than 2 sigma from the truth, and the test asserts that. Recovery then lands within 2 sigma: sigma is about 0.06 in log10 mean diameter and 0.08 in covering power. A one-strip fit with the real reference sigma does not pin film parameters; the full D-76 curve set is needed."
+ },
+ {
+  "task": "D0g:CAL",
+  "section": "8.4 steps 3 and 4",
+  "issue": "Step 4 refuses the held-out evaluation unless the checkout's commit equals the record's git_commit and the work tree is clean. The record is a tracked file of the same checkout: the freeze rewrites it (frozen, thresholds, hashes, commit) and the evaluation rewrites it again (held_out_evaluated, pair_statuses), so it can never be part of the commit it names. As written the evaluation could not run.",
+  "what_was_done": "Both checks leave the record file itself out: the work tree may differ from HEAD only in that record, and HEAD is either the record's commit or differs from it only in that record (report._git_state(ignore), report._changed_since). Code, data and every other file must still be identical to the frozen commit. Stage G had no entry point: added freeze_record / `atlas freeze` (needs a clean committed tree, no penalised residual, and the record's values present in the data files) and `atlas write-back`."
+ },
+ {
+  "task": "D0g:CAL",
+  "section": "7.3 to 7.5 budget / CLI",
+  "issue": "`atlas calibrate --max-iterations` was accepted and passed nowhere, so the 7.4 budget (10 + 20 iterations, 5 rounds, 4 + 6 profiles of 8 points) could not be reduced from the command line. One stage D Jacobian of the real training set costs about 10 minutes on four processes.",
+  "what_was_done": "Removed --max-iterations; added --explore-iterations, --refine-iterations, --max-rounds, --profile-limits and --profile-points. The defaults are the spec values; the values used are recorded in each stage's optimizer block."
+ },
+ {
+  "task": "D0g:CAL",
+  "section": "7.2 penalised residuals / 2.6 engine",
+  "issue": "At an extreme parameter point the fixed-step development can leave the range the chemistry represents (solve_ph raised for a cell with TOTH 10.7 mol/L). The exception ended the whole fit.",
+  "what_was_done": "The engine raises DevelopmentDiverged; the default simulator returns NaN for the observations of that strip, which the objective already penalises (PENALTY_DEVIATION), so the optimiser steps back. A frozen record still needs n_penalised == 0."
+ },
+ {
+  "task": "D0g:CAL",
+  "section": "5.1 quantity / 7.8 write-back",
+  "issue": "A normal prior was centred on the quantity's value with its uncertainty as width. Write-back replaces both by the fitted value and its sigma, so a later calibration would have used the previous fit as its prior.",
+  "what_was_done": "Quantity has optional prior_mean and prior_sd (both or none, only with prior: normal). Write-back stores the old value and uncertainty there; parameter_specs reads them when present."
+ },
+ {
+  "task": "D0g:DEV",
+  "section": "3.6 test_fixed_schedule_vs_reference",
+  "issue": "The fixed step table misses the 1e-3 agreement with the adaptive solution (4.3e-3 at h_max 3.0 s). The analytic Jacobian lacks the TOTH-row cross terms, which looked like the cause.",
+  "what_was_done": "Not the cause: with a full finite-difference Jacobian and a dense solve the difference is unchanged (4.305e-3 against 4.310e-3). It is the ROS2 truncation error on the diffusion transient after every agitation stop (local error ratio 3.0 to 3.6 per halving of h, one sign). The step tables are kept; the strict xfail stays; the remedy that meets 1e-3 (restart at stops, h_max 1.0 s, 0.5 s cap while agitating) costs 2.24 times the steps and is not adopted. The effect on the validation metrics is measured at the calibrated parameters and reported in docs/d1-status.md."
  }
 ]

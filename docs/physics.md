@@ -72,7 +72,7 @@ u = (raw >> 11) * 2**-53
 
 每次运行写一份运行记录（`.run.json`），含输入与输出文件的哈希、所用数据文件的哈希、版本、种子、曝光参数和运行环境。数据文件包括材料、流程、药液、物种表，以及材料引用的每一个光谱曲线文件（`curve_files`，不论该材料的模型是否读取它）。
 
-其中的 `recipe_hash` 由决定结果的内容算出。它不含创建时间 `created_utc`、运行环境 `environment`、git 提交 `git_commit`、分块大小 `tile_px`、进程数 `workers`（两者都不改变结果），也不含输入和输出文件的路径 `input.path`、`output.path`（两者的哈希保留）。数据文件的路径按相对数据库根目录的形式记录，并计入哈希：同一份数据放在两个检出目录里得到相同的 `recipe_hash`，但在库内移动或改名一个数据文件会改变它。两次运行的 `recipe_hash` 相同就应当得到相同的图像。
+其中的 `recipe_hash` 由决定结果的内容算出。它不含创建时间 `created_utc`、运行环境 `environment`、git 提交 `git_commit`、分块大小 `tile_px`、进程数 `workers`（两者都不改变结果）、运行诊断 `diagnostics`（记的是这次运行怎么跑的：显影的步数、块数、预计算的遍数与收敛量、单块内存估计，不是要求了什么），也不含输入和输出文件的路径 `input.path`、`output.path`（两者的哈希保留）。数据文件的路径按相对数据库根目录的形式记录，并计入哈希：同一份数据放在两个检出目录里得到相同的 `recipe_hash`，但在库内移动或改名一个数据文件会改变它。两次运行的 `recipe_hash` 相同就应当得到相同的图像。
 
 ### 1.6 分块
 
@@ -706,7 +706,7 @@ R_sulf = σ_R Q̇ + σ_E Ė_ox ,   σ = [SO₃²⁻] / ([SO₃²⁻] + c_s) ,   
 | `toth` | +R_e − R_sulf |
 | `D_z` | +R_diss |
 
-溶解式里的 `max` 在 Jacobian 里用 softplus 平滑（宽度 `1e-3 C_sat`）。脱氢抗坏血酸水解不建模；溶解对颗粒剩余卤化银的削减不反馈到显影，只计入守恒账。
+溶解式里的 `max` 在 Jacobian 里用 softplus 平滑（宽度 `1e-3 C_sat`）。脱氢抗坏血酸水解不建模；溶解对颗粒剩余卤化银的削减不反馈到显影，只计入守恒账。剩余卤化银按 `m_coat − Σ银 − 已溶解` 结算；定步长解在接近完全显影时可以略微越过终点，亏空在涂银量的 2e-3 以内时记为 0，更大的亏空抛 `FloatingPointError`，不悄悄裁掉。
 
 **输运。** 竖直方向是有限体积、界面用厚度加权调和平均的 `D`；凝胶单元的 `D_k,gel(t) = r_k D_k(T, I) s(t)`，`s(t) = 1 − exp(−t ln2 / T_½)`（预湿后 `s ≡ 1`）；`D_k(T, I)/D_w(T_r) = (T/T_r)(η(T_r)/η(T)) / (1 + b_η I)`（`diffusion_factor`）。明胶族只进入凝胶单元的 TOTH 平衡、不输运，因此 `T_gel n̄_gel(pH)` 是一个局部缓冲池，使 pH 前沿以 `D/(1 + β_gel/β_mob)` 推进。TOTH 的通量由可动形态合成，横向项作用在可动质子量 `TOTH_mob = TOTH − T_gel n̄_gel(pH)` 上。底面零通量，凝胶与液体之间分配系数取 1。静置期顶端在 `δ_max` 处取槽液值（狄利克雷）；搅动期狄利克雷面移到 `δ_agit`，上段液体单元取槽液值、库存计入槽，搅动结束时以槽液值为初值重新参与求解。搅动期由 `agitation_periods` 给出（`inversion`、`lift` 为周期，`rotary`、`continuous`、`tray` 为全程，`stand` 只有初始段）。
 
@@ -722,7 +722,7 @@ dC_k,bulk/dt = −1e-15 (A_film / V_tank) J̄_k(t)                          (tan
 | `calibration` | 4 | 8 | 1.4 | 6 | 0.05，1.4，3.0 |
 | `image` | 2 | 4 | 2.0 | 6 | 0.1，1.6，5.0 |
 
-液体分两段，`[0, δ_agit]` 取 `n_l // 2` 个单元，`[δ_agit, δ_max]` 取其余，段内几何递增，所以 `δ_agit` 恰好是单元界面。时间步用 Strang 分裂 `L(h/2) C(h) L(h/2)`：`L` 是横向扩散，在余弦（`neumann`，图像块）、傅里叶（`periodic`，条带）或差模（`pair`，小信号 MTF 柱对）空间里精确推进 `exp(−D k² τ)`；`C` 是一步 ROS2（`γ = 1 + 1/√2`，W 方法，近似 Jacobian 也保持二阶），核用 Schur 补消去，柱用自顶向下的块三对角（block-Thomas）求解，稠密块用手写的带选主元高斯消去，逐元素、不调 BLAS，所以逐位与批大小无关。时间表在 0 与每次搅动开始处重启于 `h0`，在搅动结束、快照时刻和终点只截断步长、不重启（时间表本身对所有柱、成员、预计算和图像块共用）。浓度不保正：记录 `min C_k / s_k`（`s_k = max(c_k,bulk(0), 1 mM)`），不裁剪、不拒步（自适应参考档除外）。
+液体分两段，`[0, δ_agit]` 取 `n_l // 2` 个单元，`[δ_agit, δ_max]` 取其余，段内几何递增，所以 `δ_agit` 恰好是单元界面。时间步用 Strang 分裂 `L(h/2) C(h) L(h/2)`：`L` 是横向扩散，在余弦（`neumann`，图像块）、傅里叶（`periodic`，条带）或差模（`pair`，小信号 MTF 柱对）空间里精确推进 `exp(−D k² τ)`；`C` 是一步 ROS2（`γ = 1 + 1/√2`，W 方法，近似 Jacobian 也保持二阶），核用 Schur 补消去，柱用自顶向下的块三对角（block-Thomas）求解，稠密块用手写的带选主元高斯消去，逐元素、不调 BLAS，所以逐位与批大小无关。时间表在 0 与每次搅动开始处重启于 `h0`，在搅动结束、快照时刻和终点只截断步长、不重启（时间表本身对所有柱、成员、预计算和图像块共用）。浓度不保正：记录 `min C_k / s_k`（`s_k = max(c_k,bulk(0), 1 mM)`），不裁剪、不拒步（自适应参考档除外）。某一步若越出化学能表示的范围（pH 求解无解，或块分解奇异），引擎抛 `DevelopmentDiverged` 并写明是哪一步；这只在离任何可用显影液都很远的参数点出现，标定把它当作一次失败的模拟（见 4.12）。
 
 **全幅与药液槽耦合。** 图像在固定 24 µm 的化学单元（`CHEM_CELL_UM`，与像素间距无关）上显影，`BLOCK_CELLS = 256` 个单元为一个规范块（内块边长 6144 µm，锚定在画幅原点），块的晕边取 `ceil(halo_um / 24 µm)` 个单元，`halo_um` 按 3σ 横向液体扩散、以 `4.6 δ_max` 封顶。槽液耗尽只依赖全幅平均源项，由曝光直方图近似：
 
@@ -970,7 +970,9 @@ r_先验 = (θ − μ)/τ，r_罚 = max(0, A_550 − 0.6, 0.2 − A_550)/0.02，
 非有限的模拟值取有界罚值 0.5/σ 并计数（n_penalised）
 ```
 
-参数变换：正的尺度参数用 `log10`，`(0, 1)` 内的分数用 `logit`，其余线性；雅可比是步长 `1e-3`（变换单位）的两点差分，每列只重算读到该参数的观测。分阶段拟合（`scipy.optimize.least_squares`，TRF，`x_scale="jac"`，多起点用 Sobol 序列，探索用 `soft_l1`、精修用线性损失以保持 χ² 的含义）：
+显影在某个参数点发散（`DevelopmentDiverged`）时，那一条条带的全部模拟值记为 NaN，于是按上式受罚，优化器退回去；其他错误照常中断。
+
+参数变换：正的尺度参数用 `log10`，`(0, 1)` 内的分数用 `logit`，其余线性；雅可比是步长 `1e-3`（变换单位）的两点差分，每列只重算读到该参数的观测：胶片参数只到该胶片的观测，药液配料量只到该药液，某一类显影剂的常数（`agents.<类>.*`）只到含这类显影剂的药液及其 pH 锚点（D-76 是米吐尔与对苯二酚，T-MAX 与 HC-110 是对苯二酚与吡唑烷酮类，XTOL 是吡唑烷酮类与抗坏血酸盐；一种药液里没有的显影剂，它的常数进不了这种药液的任何算式），其余动力学常数到全部观测。分阶段拟合（`scipy.optimize.least_squares`，TRF，`x_scale="jac"`，多起点用 Sobol 序列，探索用 `soft_l1`、精修用线性损失以保持 χ² 的含义）：
 
 | 阶段 | 内容 |
 |------|------|
@@ -980,9 +982,13 @@ r_先验 = (θ − μ)/τ，r_罚 = max(0, A_550 − 0.6, 0.2 − A_550)/0.02，
 | D | 化学块与药液干扰参数，用全部训练组合 |
 | E | C 与 D 的块坐标迭代，直到参数变化 < 0.1σ 且 χ² 相对变化 < 1e-3（最多 5 轮） |
 | F | 可辨识性（加权 SVD、先验主导规则、剖面似然）；不可辨识或先验主导的参数固定在阶段 E 的值并标 `assumed`，重做 E |
-| G | `write_back` 写回数据文件并保存标定记录 |
+| G | `write_back`（命令行 `atlas write-back`）写回数据文件并保存标定记录；训练报告交所有者确认阈值后，`freeze_record`（`atlas freeze`）冻结记录 |
 
 可辨识性规则：加权雅可比 `W^(1/2) J` 的奇异值比 < 1e-3 的方向上分量 > 0.3 的参数为松散；`σ_data > 0.5 τ_prior` 为先验主导；剖面似然 `Δχ² = 3.84`。写回时可辨识且非先验主导的参数标 `source: fitted`、写值与 `fit` 记录，否则标 `assumed`；`delta_cc` 不写回，`s_abs` 并入 `alpha0` 与染料带振幅，T-Max 的纵横比写成 `grain.mean_diameter = AR · grain.thickness`；每个改过的文件重新加载检查，失败则全部恢复。
+
+**正态先验在写回后保留。** 写回前，正态先验以数据文件里的 `value` 为中心、`uncertainty` 为宽度。写回把这两个字段换成拟合值与拟合的不确定度，所以同时把原来的中心与宽度存进 `prior_mean`、`prior_sd`；`parameter_specs` 见到这两个字段就用它们。这样从写回后的文件再标定一次，先验不变。
+
+**进程池与热启动。** `workers > 1` 时一次标定只开一个进程池（`worker_pool`），基点与雅可比各列的模拟都在池里算，每条条带一个任务，按上次耗时从长到短派发，结果按观测序号放回，与单进程逐位相同。`calibrate(..., start=...)`（命令行 `--start 文件`）是热启动：给定的值盖在数据文件之上作为每个拟合的起点，不再做多起点；先验仍取数据文件里的值。记录里写明每个拟合从哪里出发（`start_sampler: given`、`start_given`），没有被本次任何阶段拟合的给定值另记一条说明，因为写回不会写它们。阶段 E 里某一块的参数若已被阶段 F 全部固定，这一块跳过。迭代与轮次的预算可以在命令行缩小：`--explore-iterations`（默认 10）、`--refine-iterations`（默认 20）、`--max-rounds`（阶段 E，默认 5）、`--profile-limits`（阶段 F 的剖面似然个数，化学块与每个胶片块，默认 `4,6`）、`--profile-points`（默认 8）；默认值是规格 7.3 到 7.5 的预算，实际用的值写在记录每个阶段的 `optimizer` 里。
 
 **状态。** 每个胶片×显影液组合在该层级（训练或留出）的全部适用指标（`PAIR_METRICS`）在预注册阈值（`THRESHOLDS`）内才是 `validated`：
 
@@ -995,7 +1001,9 @@ r_先验 = (θ − μ)/τ，r_罚 = max(0, A_550 − 0.6, 0.2 − A_550)/0.02，
 
 训练组合的 `validated` 写作"validated（训练拟合）"，留出组合写作"validated（预测）"。预注册阈值（训练 / 留出）：密度 RMS 0.03 / 0.06（T-Max × T-MAX 显影液）、最大误差 0.08 / 0.15、`log H_m*` 0.05 / 0.10、CI RMS 0.03 与最大 0.05（训练）、每点 0.07（留出）、T-Max 颗粒度 `|G − 8| ≤ 1`、MTF 尾段 RMS ≤ 3 个百分点、光谱形状 RMS ≤ 0.05 log S、倒易律拟合行 ≤ ⅓ 档（只列代码里的 `THRESHOLDS`，这些是暂定值，要在第一份训练报告之后、冻结之前由所有者确认）。留出评估只做一次：`validation_report(..., held_out=True)` 要求标定记录 `frozen: true`，其注册表、阈值与指标代码的哈希（`registry_sha256`、`thresholds_sha256`、`metrics_code_sha256`）与提交都与当前检出一致且工作树干净，否则抛 `FreezeError`；评估后记录标 `held_out_evaluated`。
 
-测试：`test_split_registry_complete`、`test_classify_rejects_unregistered_ids`、`test_assert_trainable`、`test_training_library_filters_held_out`、`test_calibration_loader_refuses_held_out`、`test_held_out_requires_frozen_record`、`test_density_sigma_and_weights`、`test_ci_sigma`、`test_residuals_always_finite`、`test_forward_model_smooth`、`test_jacobian_matches_central_difference`、`test_stage_counts_match_spec`、`test_prior_dominated_rule`、`test_loose_parameters_rule`、`test_sigma_infinite_on_a_null_direction`、`test_writeback_marks_fitted`、`test_writeback_restores_files_on_failure`、`test_synthetic_recovery`、`test_pair_status_rule`、`test_nan_metric_fails_pair`、`test_held_out_refuses_mismatched_freeze`、`test_held_out_evaluates_once_and_marks_record`。
+**冻结。** `freeze_record`（`atlas freeze`）要求工作树干净且已提交、记录里没有被罚的残差、记录里的值就是数据文件里的值（即已经写回），然后把 8.3 的阈值与组合–指标表、注册表哈希、指标代码哈希和当前提交写进记录并置 `frozen: true`。所有者对阈值的确认与跨模式测试在这一步之前，代码不检查。规格 8.4 第 4 步要求留出评估时"提交与记录一致、工作树干净"，但记录文件本身就在仓库里：冻结改写它，留出评估之后又改写它一次，它不可能属于它自己写明的那个提交。所以这两项检查都不计记录文件本身：工作树里除这份记录外没有改动，并且当前提交要么就是记录写明的提交，要么与它相比只有这份记录不同（`_git_state(ignore)`、`_changed_since`）。代码、数据和其他一切仍须与冻结时逐文件相同。这是对规格的修改。
+
+测试：`test_split_registry_complete`、`test_classify_rejects_unregistered_ids`、`test_assert_trainable`、`test_training_library_filters_held_out`、`test_calibration_loader_refuses_held_out`、`test_held_out_requires_frozen_record`、`test_density_sigma_and_weights`、`test_ci_sigma`、`test_residuals_always_finite`、`test_forward_model_smooth`、`test_jacobian_matches_central_difference`、`test_stage_counts_match_spec`、`test_prior_dominated_rule`、`test_loose_parameters_rule`、`test_sigma_infinite_on_a_null_direction`、`test_writeback_marks_fitted`、`test_writeback_restores_files_on_failure`、`test_synthetic_recovery`、`test_pair_status_rule`、`test_nan_metric_fails_pair`、`test_held_out_refuses_mismatched_freeze`、`test_held_out_evaluates_once_and_marks_record`、`test_git_state_leaves_the_record_out`、`test_changed_since_leaves_the_record_out`、`test_check_freeze_accepts_a_later_commit_of_the_record_alone`、`test_freeze_record_writes_thresholds_hashes_and_commit`、`test_freeze_record_refusals_leave_the_record_open`。
 
 `EmulsionState` 读写：不读不写状态；标定通过 `LibraryOverlay` 在内存里覆盖参数，不写磁盘，直到 `write_back`。
 
@@ -1046,7 +1054,7 @@ D1 第二批模块与整体现状（章节号指第 4 节）：
 
 | 测试 | 实测 | 限值 / 原因 |
 |------|------|-------------|
-| `test_fixed_schedule_vs_reference` | 固定步长对自适应解：标定档 `max|ΔX|` 4.1e-3（小罐）、2.7e-3（大罐），图像档 8.1e-3、6.3e-3 | 限值 1e-3、2e-3；误差对 `h_max` 一阶，产生在每次搅动停止后的头几步和静置阶段 |
+| `test_fixed_schedule_vs_reference` | 固定步长对自适应解：标定档 `max|ΔX|` 4.1e-3（小罐）、2.7e-3（大罐），图像档 8.1e-3、6.3e-3 | 限值 1e-3、2e-3；误差对 `h_max` 一阶。2026-12-07 查过来源：把 Jacobian 换成数值差分的完整矩阵（含 TOTH 行对各组分的交叉项，解析式里没有），误差不变（4.3e-3），所以不是 Jacobian 近似造成的；静置中段单步的局部误差随步长的 2.7 次方变化，3 s 一步约占该步变化量的 0.8 %，是 ROS2 在每次搅动停止后的扩散瞬态上的截断误差，逐步同号累加。把时间表改成停止处重启、`h_max` 1.0 s、搅动期上限 0.5 s 可降到 9.2e-4，步数 2.24 倍，未采用 |
 | `test_calibration_profile_vs_reference` | `|ΔM| = 2.6e-2 g/m²` | 限值 7e-3；同上 |
 | `test_convergence_liquid` | `n_l` 16→32：`|ΔM| = 1.56e-3 g/m²`（3 步条带） | 限值 1.4e-3 |
 | `test_tank_prepass_check` | 48×48 画幅：耦合块的槽液溴化物比预计算轨迹低 9 %（按 `s_k` 归一） | 限值 1e-2；横向扩散出画幅的溴化物经 `J̄_blk` 之外的单元离开槽，直方图预计算看不见 |
