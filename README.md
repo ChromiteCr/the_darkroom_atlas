@@ -1,6 +1,6 @@
 # The Darkroom Atlas
 
-![version](https://img.shields.io/badge/version-D0f1-blue)
+![version](https://img.shields.io/badge/version-D0f2-blue)
 ![last commit](https://img.shields.io/github/last-commit/ChromiteCr/the_darkroom_atlas)
 ![commit activity](https://img.shields.io/github/commit-activity/m/ChromiteCr/the_darkroom_atlas)
 ![stars](https://img.shields.io/github/stars/ChromiteCr/the_darkroom_atlas)
@@ -97,6 +97,7 @@ data/reference/<材料>/*.csv      从厂商手册数字化的参考曲线
 
 | 版本 | 日期 | 变更内容 | 类型 |
 |------|------|----------|------|
+| D0f2 | 2026-12-07 | 修复：接近完全显影时，定步长解越过完全显影的微小误差（实测为涂银量的 7e-6）不再让读出报"卤化银为负"；剩余卤化银取 0，超出涂银量的 2e-3 才报错 | fix |
 | D0f1 | 2026-12-07 | 修复：灰雾引发通道对带潜影的颗粒同样起作用，风险相加；此前带 2 到 3 个原子潜影的颗粒比未曝光颗粒显影慢，弱曝光处密度先降后升 | fix |
 | D0f | 2026-12-07 | 潜影表分辨团簇上限以上的尺寸（13 个尺寸节点），显影的引发风险在饱和尺寸以上按 (n/n_sat)^a 继续上升；同一粒径内颗粒感光效率的离散（可选）；片基的无银胶片密度 clear_density；三者及 135 灰染料密度登记为标定参数，灰雾风险比上界放宽到 1；物理文档 4.3、4.6、4.7 相应更新。Tri-X 配 D-76 的探索性拟合（规格原定的动力学常数范围内）八条曲线密度 RMS 0.013–0.028 | feat |
 | D0e | 2026-12-07 | 虚拟感光仪与颗粒度、MTF、倒易律、光谱敏感度指标；标定（目标函数、分阶段拟合、可辨识性、写回）；验证报告与 validate / calibrate / micro 命令；显微镜模式逐颗粒显影；端到端夹具与真实数据出图；修复纯黑区域使整帧报错的缺陷；physics.md 补齐 D1 后半段；"几乎不显影"的诊断与 D1 现状文档 | feat |

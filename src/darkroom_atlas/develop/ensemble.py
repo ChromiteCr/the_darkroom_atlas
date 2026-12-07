@@ -101,6 +101,7 @@ _T_REF_K = 293.15  # reference temperature of D_w (spec D1 2.3.7)
 _CELSIUS = 273.15
 _HALIDE_G_M2 = M_AG * 1e-15 * 1e12  # mol L^-1 um -> g/m2 of Ag, 0.10787 (spec D1 2.4.10)
 _LN10 = math.log(10.0)
+_HALIDE_SLACK = 2e-3  # tolerated overshoot of X = 1, as a fraction of the coated silver
 _ADAPTIVE_H0_S = 0.01  # first trial step of the adaptive profile after a reset point
 _HISTORY_DEFAULT_SPACING_UM = CHEM_CELL_UM
 
@@ -1313,6 +1314,26 @@ def _zero_latent(st: _Setup) -> np.ndarray:
     return _latent(st, zero, zero)[0, 0]
 
 
+def _remaining_halide(m_coat: float, silver: np.ndarray, dissolved: np.ndarray) -> np.ndarray:
+    """``m_coat - silver - dissolved`` (g/m2 of Ag), never negative.
+
+    Near complete development the time stepping can carry the developed fraction past 1 by
+    its own error. A deficit within ``_HALIDE_SLACK`` of the coated silver (the accuracy limit
+    of the image profile, spec D1 3.4) is that error and becomes 0; a larger one is a fault.
+    """
+    halide = m_coat - silver - dissolved
+    low = halide < 0.0
+    if np.any(low):
+        if np.any(halide < -_HALIDE_SLACK * m_coat):
+            worst = float(np.min(halide))
+            raise FloatingPointError(
+                f"developed and dissolved silver exceed the coated silver by {-worst:.3g} g/m2 "
+                f"(coated {m_coat:.6g} g/m2)"
+            )
+        halide = np.where(low, 0.0, halide)
+    return halide
+
+
 def _synthesise(st: _Setup, p, g, hk, q, lam, dz, kappa, basis=None):
     """Depth-merged member outputs (spec D1 2.4.10) from member ``p`` and cell kernels.
 
@@ -1337,7 +1358,7 @@ def _synthesise(st: _Setup, p, g, hk, q, lam, dz, kappa, basis=None):
     m_coat = classes.silver_coverage_g_m2
     physical = m_coat / nz * _lsum(pq)
     dissolved = _HALIDE_G_M2 * _lsum(dz * st.delta[:nz])
-    halide = m_coat - _lsum(silver) - dissolved
+    halide = _remaining_halide(m_coat, _lsum(silver), dissolved)
     growth = _lsum(kappa) / nz
     return silver, initiated, silver_m2, physical, halide, growth
 

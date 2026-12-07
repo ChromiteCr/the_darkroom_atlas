@@ -887,6 +887,26 @@ def test_cell_histories(strip_run):
     assert np.all(hist.kappa_integral[-1] > 0.0)
 
 
+def test_remaining_halide_absorbs_integration_overshoot():
+    """Near complete development the fixed-step solution can pass X = 1 by its own error
+    (measured 7e-6 of the coated silver for Tri-X 400 in XTOL 1+1 with untuned constants);
+    the remaining halide is then zero, not a negative number the readout rejects."""
+    from darkroom_atlas.develop import ensemble
+
+    m_coat = 2.4
+    remaining = ensemble._remaining_halide
+    exact = np.array([2.0, 0.5, 1e-9, 0.0])
+    np.testing.assert_array_equal(
+        remaining(m_coat, m_coat - exact, np.zeros(4)), m_coat - (m_coat - exact)
+    )
+    over = remaining(m_coat, np.array([m_coat * (1.0 + 7e-6), m_coat]), np.array([0.0, 1e-9]))
+    np.testing.assert_array_equal(over, 0.0)
+    with pytest.raises(FloatingPointError, match="developed and dissolved silver exceed"):
+        remaining(m_coat, np.array([m_coat * 1.01]), np.zeros(1))
+    with pytest.raises(FloatingPointError, match="developed and dissolved silver exceed"):
+        remaining(m_coat, np.array([m_coat]), np.array([0.01 * m_coat]))
+
+
 def test_strip_outputs_are_read_only_and_shaped(strip_run):
     res = strip_run.result
     assert res.silver.shape == (12, 6) and res.halide.shape == (12,)
