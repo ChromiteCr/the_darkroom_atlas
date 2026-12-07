@@ -374,7 +374,7 @@ def test_identifiability_ignores_prior(training, observations, ctx, tmp_path) ->
 
 
 MD = f"{TX_E}.grain.mean_diameter"
-SYNTHETIC_SIGMA_FACTOR = 0.05  # test choice: see test_synthetic_recovery
+SYNTHETIC_SIGMA_FACTOR = 0.02  # test choice: see test_synthetic_recovery
 
 
 @pytest.mark.slow
@@ -386,7 +386,7 @@ def test_synthetic_recovery(training, observations, ctx) -> None:
     The pair is chosen by the data Jacobian at the truth: both columns strong, not loose
     (smallest singular value 0.12 of the largest; efficiency is ~35x weaker). With the
     reference sigma of one strip sigma(CP) is ~1.9, wider than the CP box [0.3, 1.0], so the
-    synthetic set uses sigma x 0.05 to make 2 sigma a real test.
+    synthetic set uses sigma x 0.02 to make 2 sigma a real test (the start is > 2 sigma off).
     """
     obs = [
         o
@@ -404,7 +404,7 @@ def test_synthetic_recovery(training, observations, ctx) -> None:
         data.append(
             dataclasses.replace(o, y=s + sigma * rng.standard_normal(o.y.size), sigma=sigma)
         )
-    start = LibraryOverlay(training, {MD: 1.1, CP: 0.75})
+    start = LibraryOverlay(training, {MD: 1.2, CP: 0.85})
     fit = fit_stage(
         "C",
         start,
@@ -419,7 +419,7 @@ def test_synthetic_recovery(training, observations, ctx) -> None:
     sigma = fit.sigma()
     assert not np.any(loose_parameters(*weighted_svd(fit.jacobian, np.ones(len(fit.jacobian)))))
     true_theta = to_theta(fit.specs, {s.name: truth[s.name] for s in fit.specs})
-    start_theta = to_theta(fit.specs, {MD: 1.1, CP: 0.75})
+    start_theta = to_theta(fit.specs, {MD: 1.2, CP: 0.85})
     assert np.all(np.isfinite(sigma)) and np.all(sigma > 0)
     assert np.any(np.abs(start_theta - true_theta) > 2.0 * sigma)  # the start is really off
     assert np.all(np.abs(fit.theta - true_theta) < 2.0 * sigma)
