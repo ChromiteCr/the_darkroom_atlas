@@ -113,8 +113,11 @@ def test_convergence_quadrature(reference, setting, film_material, species):
     reason=(
         "spec D1 3.4/2.4.13: measured max|dX| fixed vs adaptive (rtol 1e-4, same grid, 8-step "
         "strip): calibration 4.1e-3 small tank / 2.7e-3 large tank (limit 1e-3), image 8.1e-3 / "
-        "6.3e-3 (limit 2e-3). The error is first order in the schedule: each agitation start "
-        "resets the held section and ROS2 shows order reduction in the stiff transient."
+        "6.3e-3 (limit 2e-3); 3-step strip, calibration small tank: 3.9e-3. The error is first "
+        "order in h_max (h_max 3 -> 1.5 s: 3.9e-3 -> 1.9e-3) and h0 has no effect. It is not "
+        "made at agitation starts (the reset is already applied between steps) but in the "
+        "first 2-3 s steps after each agitation stop and through the rest phases; restarting "
+        "the sequence at stops (464 steps) gives 2.3e-3. Not met within 1.5x the 314 steps."
     ),
 )
 @pytest.mark.parametrize("profile", ["calibration", "image"])
@@ -132,7 +135,8 @@ def test_fixed_schedule_vs_reference(setting, film_material, species, profile, t
     strict=True,
     reason=(
         "spec D1 3.9: measured |dM| = 2.6e-2 g/m2 (limit 7e-3); dominated by the fixed-schedule "
-        "error at agitation starts (see test_fixed_schedule_vs_reference)"
+        "error after agitation stops and in the rest phases (see "
+        "test_fixed_schedule_vs_reference)"
     ),
 )
 def test_calibration_profile_vs_reference(reference, setting, film_material, species):
