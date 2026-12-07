@@ -156,7 +156,8 @@ def _quantity(old: Mapping[str, Any], edit: _Edit, record: CalibrationRecord) ->
         notes.append(f"fitted in calibration {record.run_id} (spec D1 7.8)")
     else:
         q["source"] = "assumed"
-        why = "prior dominated" if r.prior_dominated else "not identifiable"
+        reasons = [("not identifiable", not r.identifiable), ("prior dominated", r.prior_dominated)]
+        why = " and ".join(text for text, applies in reasons if applies)
         notes.append(
             f"{why} in calibration {record.run_id}; fixed at the stage E value {value!r} "
             "(spec D1 7.3 stage F)"

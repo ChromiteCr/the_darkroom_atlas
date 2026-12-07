@@ -260,7 +260,7 @@ def test_a550_penalty_is_one_sided(training, observations, ctx) -> None:
     assert detail.values[row] == pytest.approx((a550 - 0.6) / 0.02, rel=1e-12)
 
 
-def test_residuals_always_finite_with_penalty_count(training, observations, ctx) -> None:
+def test_residuals_always_finite(training, observations, ctx) -> None:
     specs = parameter_specs(training, "D")
     obs = [o for o in stage_observations(observations, "D") if o.kind == "ci"][:2]
 
@@ -288,6 +288,18 @@ def test_residuals_always_finite_with_penalty_count(training, observations, ctx)
     n = xtol[0].y.size
     assert detail.n_penalised == n
     np.testing.assert_allclose(detail.values[:n], 0.5 / xtol[0].sigma, rtol=1e-15)
+
+
+@pytest.mark.parametrize("stage", ["C", "D"])
+def test_residuals_always_finite_at_sobol_starts(training, observations, ctx, stage) -> None:
+    """Spec D1 10 (``test_residuals_always_finite``): finite at the 8 Sobol starts of 7.4."""
+    from darkroom_atlas.calibrate.fit import sample_starts
+
+    specs = parameter_specs(training, stage, films=[TX])
+    obs = stage_observations(observations, stage, films=[TX])
+    objective = Objective(specs, obs, training, ctx, simulator=FAKE)
+    for theta in sample_starts(specs, 8, seed=0):
+        assert np.all(np.isfinite(objective(theta)))
 
 
 def test_residuals_from_non_training_library_raise(observations, ctx) -> None:
@@ -440,9 +452,9 @@ def test_objective_reads_parameters_through_ctx(training, observations, ctx) -> 
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "measured 2026-12-07 at the placeholder priors: the curvature at 1e-6 differs from "
-        "1e-5 by about 4x (residual second differences / h^2 0.032 vs 0.030), i.e. forward-"
-        "model noise near 1e-12 in the residuals; spec 7.4 asks for < 10 %"
+        "measured 2026-12-07 at the placeholder priors (|r| ~ 10, chi2 = 14218): the curvature "
+        "at 1e-6 differs from 1e-5 by about 4x; forward-model noise or rounding of r itself "
+        "(eps |r| ~ 4e-15 against a second difference ~ 3e-14); spec 7.4 asks for < 10 %"
     ),
 )
 def test_forward_model_smooth_real_chain(training, observations, ctx) -> None:
