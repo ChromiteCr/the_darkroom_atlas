@@ -1,0 +1,18 @@
+# Fictional bw-mechanistic process with a short development, for the end-to-end test.
+schema_version: 1
+id: test-bw-mechanistic
+name: test-bw-mechanistic-process
+family: bw
+steps:
+  - kind: develop
+    bath: test-bw-mech-dev
+    dilution: stock
+    time: "60s"
+    temperature: {value: 20.0, unit: C, source: assumed}
+    agitation: {method: inversion, initial_s: 15.0, interval_s: 30.0, duration_s: 5.0}
+    tank: {volume_ml: 300.0, film_area_cm2: 80.0}
+  - {kind: stop, bath: test-mech-stop, time: "30s"}
+  - {kind: fix, bath: test-mech-fix, time: "5min"}
+  - {kind: wash, bath: test-mech-wash, time: "10min"}
+  - {kind: dry, time: "30min"}
+note: Not a real process.

@@ -1,0 +1,10 @@
+# Fictional stop bath for the bw-mechanistic end-to-end test (spec D1 2.6).
+schema_version: 1
+id: test-mech-stop
+name: test-stop
+kind: stop
+formula_confidence: published
+components: []
+constants:
+  neutralisation_time: {value: 2.0, unit: s, source: assumed, note: "spec D1 2.6"}
+note: Not a real formula.

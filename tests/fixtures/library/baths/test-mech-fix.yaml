@@ -1,0 +1,11 @@
+# Fictional fixer for the bw-mechanistic end-to-end test (spec D1 2.6).
+schema_version: 1
+id: test-mech-fix
+name: test-fixer-constants
+kind: fixer
+formula_confidence: published
+components: []
+constants:
+  clearing_time_constant: {value: 20.0, unit: s, source: assumed, note: "spec D1 2.6"}
+  dye_removal_time: {value: 60.0, unit: s, source: assumed, note: "spec D1 2.6"}
+note: Not a real formula.

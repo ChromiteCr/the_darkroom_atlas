@@ -1,13 +1,11 @@
 """End-to-end ``bw-mechanistic`` run: expose, develop, stop, fix, wash, dry and scan (spec D1 10 D1d).
 
-The library is a copy of the fixture library, with the engine tests' agent rates in its
-kinetics file, plus the real species the fictional developer
-``test-bw-mech-dev`` needs (copied from ``data/chemistry/species.yaml``; the fixture species
-file holds only fictional species, and a library reads one root), that developer, the stop,
-fix and wash baths and the process ``test-bw-mechanistic``. Frames are small (a 0.75 mm long
-edge, so few chemistry cells), development is short and the development blocks and halo are
-shrunk as in ``tests/develop/test_step.py``; the spec's 256 x 384 frame and canonical blocks
-are left to the benchmark.
+The fixture library holds the fictional developer ``test-bw-mech-dev`` (real species copied
+from ``data/chemistry/species.yaml``), the stop, fix and wash baths and the process
+``test-bw-mechanistic``. The tests use a copy with the engine tests' agent rates in its
+kinetics file. Frames are small (a 0.75 mm long edge, so few chemistry cells), development is
+short and the development blocks and halo are shrunk as in ``tests/develop/test_step.py``; the
+spec's 256 x 384 frame and canonical blocks are left to the benchmark.
 """
 
 import shutil
@@ -17,7 +15,9 @@ import imagecodecs
 import numpy as np
 import pytest
 import yaml
+from typer.testing import CliRunner
 
+from darkroom_atlas.cli import app
 from darkroom_atlas.data.library import Library
 from darkroom_atlas.develop import step as dstep
 from darkroom_atlas.manifest import RunManifest
@@ -40,105 +40,10 @@ SMALL_HALO_UM = 48.0
 # of spec D1 2.4.11; the kinetics.yaml placeholders hardly develop the fixture film.
 TEST_RATES = {"k_et": 0.02, "lambda0": 10.0, "K_ads": 1000.0}
 
-REAL_SPECIES = (
-    "sulfite",
-    "borate",
-    "hydroquinone",
-    "metol",
-    "bromide",
-    "iodide",
-    "silver",
-    "sodium-sulfite",
-    "borax-pentahydrate",
-    "metol-sulfate",
-)
-
-FILES = {
-    "developers/test-bw-mech-dev.yaml": """\
-# Fictional MQ-borax developer from real species, for the bw-mechanistic end-to-end test.
-schema_version: 1
-id: test-bw-mech-dev
-name: test-bw-mechanistic-developer
-kind: developer
-formula_confidence: published
-components:
-  - {species: sodium-sulfite, amount: {value: 100.0, unit: g/L, source: assumed}}
-  - {species: hydroquinone, amount: {value: 5.0, unit: g/L, source: assumed}}
-  - {species: metol-sulfate, amount: {value: 2.0, unit: g/L, source: assumed}}
-  - {species: borax-pentahydrate, amount: {value: 2.0, unit: g/L, source: assumed}}
-standard_dilutions: ["stock", "1+1"]
-note: Not a real formula.
-""",
-    "baths/test-mech-stop.yaml": """\
-# Fictional stop bath for the bw-mechanistic end-to-end test (spec D1 2.6).
-schema_version: 1
-id: test-mech-stop
-name: test-stop
-kind: stop
-formula_confidence: published
-components: []
-constants:
-  neutralisation_time: {value: 2.0, unit: s, source: assumed, note: "spec D1 2.6"}
-note: Not a real formula.
-""",
-    "baths/test-mech-fix.yaml": """\
-# Fictional fixer for the bw-mechanistic end-to-end test (spec D1 2.6).
-schema_version: 1
-id: test-mech-fix
-name: test-fixer-constants
-kind: fixer
-formula_confidence: published
-components: []
-constants:
-  clearing_time_constant: {value: 20.0, unit: s, source: assumed, note: "spec D1 2.6"}
-  dye_removal_time: {value: 60.0, unit: s, source: assumed, note: "spec D1 2.6"}
-note: Not a real formula.
-""",
-    "baths/test-mech-wash.yaml": """\
-# Fictional wash for the bw-mechanistic end-to-end test (spec D1 2.6).
-schema_version: 1
-id: test-mech-wash
-name: test-wash
-kind: wash
-formula_confidence: published
-components: []
-constants:
-  wash_time_constant: {value: 120.0, unit: s, source: assumed, note: "spec D1 2.6"}
-  wash_dye_time_constant: {value: 300.0, unit: s, source: assumed, note: "spec D1 2.6"}
-note: Not a real formula.
-""",
-    "processes/test-bw-mechanistic.yaml": """\
-# Fictional bw-mechanistic process with a short development, for the end-to-end test.
-schema_version: 1
-id: test-bw-mechanistic
-name: test-bw-mechanistic-process
-family: bw
-steps:
-  - kind: develop
-    bath: test-bw-mech-dev
-    dilution: stock
-    time: "60s"
-    temperature: {value: 20.0, unit: C, source: assumed}
-    agitation: {method: inversion, initial_s: 15.0, interval_s: 30.0, duration_s: 5.0}
-    tank: {volume_ml: 300.0, film_area_cm2: 80.0}
-  - {kind: stop, bath: test-mech-stop, time: "30s"}
-  - {kind: fix, bath: test-mech-fix, time: "5min"}
-  - {kind: wash, bath: test-mech-wash, time: "10min"}
-  - {kind: dry, time: "30min"}
-note: Not a real process.
-""",
-}
-
 
 def mechanistic_library(root: Path) -> Library:
-    """Copy the fixture library to ``root`` and add the bw-mechanistic end-to-end files."""
+    """Copy the fixture library to ``root`` with the engine tests' agent rates."""
     shutil.copytree(FIXTURES, root)
-    real = yaml.safe_load((REPO / "data" / "chemistry" / "species.yaml").read_text())
-    by_id = {s["id"]: s for s in real["species"]}
-    species_path = root / "chemistry" / "species.yaml"
-    species = yaml.safe_load(species_path.read_text())
-    species["species"].extend(by_id[i] for i in REAL_SPECIES)
-    species_path.write_text(yaml.safe_dump(species, sort_keys=False, allow_unicode=True))
     kinetics_path = root / "chemistry" / "kinetics.yaml"
     kinetics = yaml.safe_load(kinetics_path.read_text())
     for agent in kinetics["agents"].values():
@@ -146,8 +51,6 @@ def mechanistic_library(root: Path) -> Library:
             agent[name]["value"] = value
             agent[name]["note"] = "test rate (tests/develop/conftest.py TEST_RATES)"
     kinetics_path.write_text(yaml.safe_dump(kinetics, sort_keys=False, allow_unicode=True))
-    for rel, text in FILES.items():
-        (root / rel).write_text(text)
     return Library(root)
 
 
@@ -239,3 +142,22 @@ def test_manifest_records_model_settings(library, baseline):
     assert manifest.workers == 1
     changed = manifest.model_copy(update={"workers": 7})
     assert changed.recipe_hash() == manifest.recipe_hash()
+
+
+def test_atlas_run_command_on_fixture_library(tmp_path):
+    # The D1d done-criterion command on the unmodified fixture library (prior kinetics), with
+    # a small frame and the shrunk blocks; one worker so the patched blocks apply.
+    out = tmp_path / "out"
+    args = ["run", str(SAMPLE), "-m", MATERIAL, "-p", PROCESS, "--data", str(FIXTURES)]
+    args += ["-o", str(out), "--long-edge-mm", str(LONG_EDGE_MM), "--workers", "1"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    (png,) = out.glob("*.png")
+    pixels = imagecodecs.png_decode(png.read_bytes())
+    assert pixels.shape == (64, 96, 3)
+    assert pixels.min() < pixels.max()
+    manifest = RunManifest.read(manifest_path(png))
+    assert manifest.material.id == MATERIAL
+    assert manifest.process.id == PROCESS
+    assert manifest.kinetics_file.sha256 == Library.sha256(FIXTURES / "chemistry" / "kinetics.yaml")
+    assert f"recipe:   {manifest.recipe_hash()}" in result.output

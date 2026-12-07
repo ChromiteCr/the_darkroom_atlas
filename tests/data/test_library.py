@@ -139,7 +139,11 @@ def test_load_bw_negative_and_baths(fx):
     assert [c.species for c in bath.components] == ["test-dev-agent", "test-preservative"]
     assert fx.bath("test-bleach").kind.value == "bleach"
     species = fx.species()
-    assert sorted(species) == ["test-cd-agent", "test-dev-agent", "test-preservative"]
+    assert sorted(i for i in species if i.startswith("test-")) == [
+        "test-cd-agent",
+        "test-dev-agent",
+        "test-preservative",
+    ]
     proc = fx.process("test-bw")
     develop = proc.steps[0]
     assert develop.time_s == 585.0 and develop.dilution_fraction == 0.5
@@ -148,8 +152,17 @@ def test_load_bw_negative_and_baths(fx):
 
 def test_ids_listing(fx):
     assert fx.ids("material") == ["test/bw-mechanistic", "test/bw-neg", "test/color-neg"]
-    assert fx.ids("bath") == ["test-bleach", "test-bw-dev", "test-color-dev", "test-fix"]
-    assert fx.ids("process") == ["test-bw", "test-c41"]
+    assert fx.ids("bath") == [
+        "test-bleach",
+        "test-bw-dev",
+        "test-bw-mech-dev",
+        "test-color-dev",
+        "test-fix",
+        "test-mech-fix",
+        "test-mech-stop",
+        "test-mech-wash",
+    ]
+    assert fx.ids("process") == ["test-bw", "test-bw-mechanistic", "test-c41"]
     with pytest.raises(ValueError, match="material"):
         fx.ids("film")
 

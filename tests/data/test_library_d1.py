@@ -64,6 +64,46 @@ def test_fixture_library_with_bw_mechanistic_passes_check_data():
     assert "OK:" in result.output and "3 materials" in result.output
 
 
+def test_fixture_real_species_are_copies_of_the_data_entries():
+    # Spec D1 10 D1d: the fixture library copies the real species its developer needs.
+    def by_id(path: Path) -> dict:
+        return {s["id"]: s for s in yaml.safe_load(path.read_text())["species"]}
+
+    fixture = by_id(FIXTURES / "chemistry" / "species.yaml")
+    data = by_id(TESTS.parent / "data" / "chemistry" / "species.yaml")
+    real = {i: s for i, s in fixture.items() if not i.startswith("test-")}
+    assert sorted(real) == sorted(
+        [
+            "sulfite",
+            "borate",
+            "hydroquinone",
+            "metol",
+            "bromide",
+            "iodide",
+            "silver",
+            "sodium-sulfite",
+            "borax-pentahydrate",
+            "metol-sulfate",
+        ]
+    )
+    for sid, entry in real.items():
+        assert entry == data[sid], sid
+    bath = Library(FIXTURES).bath("test-bw-mech-dev")
+    assert {c.species for c in bath.components} <= set(real)
+
+
+def test_fixture_bw_mechanistic_process():
+    process = Library(FIXTURES).process("test-bw-mechanistic")
+    assert [s.kind.value for s in process.steps] == ["develop", "stop", "fix", "wash", "dry"]
+    develop = process.steps[0]
+    assert develop.bath == "test-bw-mech-dev" and develop.time_s == 60.0
+    assert [s.bath for s in process.steps[1:4]] == [
+        "test-mech-stop",
+        "test-mech-fix",
+        "test-mech-wash",
+    ]
+
+
 def test_fixture_film_loads_through_library():
     material = Library(FIXTURES).material("test/bw-mechanistic")
     assert material.model == "bw-mechanistic"
@@ -109,8 +149,11 @@ def test_validate_unknown_kinetic_class(root):
 def test_validate_developing_agent_needs_kinetics_file(root):
     (root / "chemistry" / "kinetics.yaml").unlink()
     problems = Library(root).validate()
-    assert len(problems) == 1
-    assert "kinetic_class: needs" in problems[0] and "does not exist" in problems[0]
+    # One problem per developing agent: the sample's test-agent and the fixture's real
+    # hydroquinone and metol.
+    assert len(problems) == 3
+    for problem in problems:
+        assert "kinetic_class: needs" in problem and "does not exist" in problem
 
 
 def test_validate_dissolves_to_must_name_components(root):
@@ -124,7 +167,8 @@ def test_validate_dissolves_to_must_name_components(root):
     assert all("is not a component species" in p for p in problems)
     assert "dissolves_to.test-preservative" in problems[0]
     assert "dissolves_to.nothing" in problems[1]
-    assert "species[3]" in problems[0]  # index in the file's species list
+    # Index in the file's species list: the sample species follow the fixture's.
+    assert f"species[{_fixture_species_count()}]" in problems[0]
 
 
 def test_validate_component_without_diffusion(root):
@@ -318,7 +362,8 @@ def test_validate_fitted_species_values_use_species_paths(root):
 
     _edit(root / "chemistry" / "species.yaml", change)
     (problem,) = Library(root).validate()
-    assert "species.yaml: species[4].acid_base.pka[1].fit.run_id: no calibration record" in problem
+    index = _fixture_species_count() + 1  # test-sulfite is the second sample species
+    assert f"species.yaml: species[{index}].acid_base.pka[1].fit.run_id: no calibration" in problem
 
 
 # ---- revised checks (spec D1 5.2, 5.7) -------------------------------------------------
@@ -340,6 +385,10 @@ def test_validate_rejects_builtin_pseudo_components_in_species_file(root, builti
     _edit(root / "chemistry" / "species.yaml", add)
     (problem,) = Library(root).validate()
     assert f"species[{_species_count(root) - 1}].id: {builtin!r} is a built-in" in problem
+
+
+def _fixture_species_count() -> int:
+    return _species_count(FIXTURES)
 
 
 def _species_count(root: Path) -> int:

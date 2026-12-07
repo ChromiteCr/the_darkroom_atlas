@@ -1,0 +1,13 @@
+# Fictional MQ-borax developer from real species, for the bw-mechanistic end-to-end test.
+schema_version: 1
+id: test-bw-mech-dev
+name: test-bw-mechanistic-developer
+kind: developer
+formula_confidence: published
+components:
+  - {species: sodium-sulfite, amount: {value: 100.0, unit: g/L, source: assumed}}
+  - {species: hydroquinone, amount: {value: 5.0, unit: g/L, source: assumed}}
+  - {species: metol-sulfate, amount: {value: 2.0, unit: g/L, source: assumed}}
+  - {species: borax-pentahydrate, amount: {value: 2.0, unit: g/L, source: assumed}}
+standard_dilutions: ["stock", "1+1"]
+note: Not a real formula.

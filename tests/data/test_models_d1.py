@@ -62,8 +62,11 @@ def test_d0_materials_load_with_d1_defaults(name):
 
 
 def test_d0_species_default_to_ingredients():
+    # The D0 fixture species (test-*); the real D1 species copied after them are not D0 entries.
     species = SpeciesFile.model_validate(_yaml(FIXTURES / "chemistry" / "species.yaml"))
-    for s in species.species:
+    d0 = [s for s in species.species if s.id.startswith("test-")]
+    assert len(d0) == 3
+    for s in d0:
         assert s.kind == "ingredient"
         assert s.dissolves_to == {} and s.toth == 0.0 and s.acid_base is None
 
