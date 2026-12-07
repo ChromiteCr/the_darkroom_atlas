@@ -2,7 +2,7 @@
 
 这份文档记录模型用到的约定和方程，以及每一处不物理的地方。方程必须与代码一致；改代码时同步改这里。
 
-第 1 节和第 3 节是 D0 的约定与物理；第 4 节记录 D1 已完成的模块（颗粒分档、光传输与曝光、潜影、药液化学、内存设计）；显影、成像、颗粒、读出和标定完成后再补。
+第 1 节和第 3 节是 D0 的约定与物理；第 4 节记录 D1 的模块（颗粒分档、光传输与曝光、潜影、药液化学、内存设计、显影引擎、银像、停显定影水洗、颗粒、读出、感光仪与指标、标定与验证）；第 5 节是已知的不物理之处与现状。
 
 ## 1 约定
 
@@ -92,12 +92,13 @@ u = (raw >> 11) * 2**-53
 |------|------|------|
 | 0 场景 → 光谱曝光 | RGB 还原为光谱；虚拟相机按胶片感光度测光 | D0 已实现 |
 | 1 乳剂内的光传输 | 逐层光谱吸收、散射（点扩散函数）、片基内反射造成的光晕 | D1 已实现（第 4.2 节） |
-| 2 潜影形成 | 颗粒按尺寸分档；光子吸收服从泊松分布；成核-生长模型，倒易律失效由此产生 | D1 已实现分档与潜影链（第 4.1、4.3 节），尚未接入显影 |
-| 3 显影 | 由配方得到的反应-扩散：显影剂离子化、溴化物抑制、温度、pH 场、超加和性、搅动与药液耗尽 | 药液化学已实现（第 4.4 节），显影本身计划于 D1 |
-| 4 成像 | 黑白：银量 × 遮盖力 → 密度。彩色：成色、层间效应、色罩、反转 | 黑白计划于 D1，彩色计划于 D2 |
-| 5 停显、定影、漂白、水洗 | 一阶模型，作为真实步骤改变状态 | 计划于 D1（漂白于 D2） |
-| 6 颗粒 | 全幅用二项分布抽样；小块区域逐颗粒模拟（显微镜模式） | 计划于 D1 |
-| 7 出口 | 密度计、标准扫描、标准印相 | 密度计与标准扫描计划于 D1，标准印相计划于 D3 |
+| 2 潜影形成 | 颗粒按尺寸分档；光子吸收服从泊松分布；成核-生长模型，倒易律失效由此产生 | D1 已实现分档与潜影链（第 4.1、4.3 节），已接入显影 |
+| 3 显影 | 由配方得到的反应-扩散：显影剂离子化、溴化物抑制、温度、pH 场、超加和性、搅动与药液耗尽 | D1 已实现（第 4.4、4.6 节）；参数是标定前的起始值，未标定 |
+| 4 成像 | 黑白：银量 × 遮盖力 → 密度。彩色：成色、层间效应、色罩、反转 | 黑白 D1 已实现（第 4.7 节），彩色计划于 D2 |
+| 5 停显、定影、漂白、水洗 | 一阶模型，作为真实步骤改变状态 | 停显、定影、水洗、干燥 D1 已实现（第 4.8 节），常数无参考数据；漂白计划于 D2 |
+| 6 颗粒 | 全幅用泊松计数抽样；小块区域逐颗粒模拟（显微镜模式） | D1 已实现（第 4.9 节） |
+| 7 出口 | 密度计、标准扫描、标准印相 | 密度计与标准扫描 D1 已实现（第 4.10 节），标准印相计划于 D3 |
+| 验证 | 虚拟感光仪、指标、标定、验证报告 | 工具 D1 已实现（第 4.11、4.12 节）；尚未标定，没有任何组合被验证（第 5 节） |
 
 D0 的管线已经按这条链路的形状搭好：`expose`、`process`、`readout` 三个操作，加上"材料的 `model` 字段选择物理模型"的注册表。D0 只注册了一个模型，即第 3.4 节的理想材料；D1 另注册了曝光模型 `bw-mechanistic`（第 4.2 节）。
 
@@ -199,7 +200,7 @@ RGB_linear = M * XYZ
 
 ## 4 D1 已实现的物理
 
-这一节只写代码已经完成的 D1 模块：颗粒分档、光传输与曝光、潜影、药液化学，以及内存设计。显影、成像、停显定影、颗粒、读出和标定还没有完成，等它们完成后再补，这里不写。
+这一节写 D1 的全部模块：颗粒分档、光传输与曝光、潜影、药液化学、内存设计（4.1 至 4.5），以及显影引擎、银像、停显定影水洗、颗粒、读出、感光仪与指标、标定与验证（4.6 至 4.12）。代码是实现了什么的依据；与规格不一致处写在文中，并汇总在第 5 节。
 
 参数的来源类别沿用 D0 的四类：`datasheet`、`literature`、`fitted`、`assumed`。有两点要先说明，免得读错：
 
@@ -619,11 +620,359 @@ Phi_b(x) = sum_r C_r(x) * Q_r,b ,     r = 1 … R    （RGB 场景 R = 3）
 
 **曝光的内存。** 曝光字段 `exposure_volume`、`exposure_surface`（各 `(H, W, n_z)`）经 `FieldStore` 映射到 `RunContext.scratch_dir` 下。多进程时，卷积源经临时 `.npy` 文件传给工作进程，各块结果返回主进程再写入拼接器。检验：`test_expose_workers_with_scratch_dir`、`test_expose_bw_small_fields_stay_in_ram`；慢速测试 `test_expose_24mp_within_memory_budget` 用 24 MP 的低秩光检查曝光阶段的峰值内存（追踪到的内存加映射文件）在 8 GB 以内。
 
-设计估算（尚未实测）：整个黑白链路在 24 MP 下常驻内存约 5 至 6 GB，其中显影输出约 4.0 GB（每像素 21 个 float64）以内存映射存放；显影还没有实现，这一估算不能当作已经达到的指标。
+设计估算（尚未实测）：整个黑白链路在 24 MP 下常驻内存约 5 至 6 GB，其中显影输出约 4.0 GB（每像素 21 个 float64）以内存映射存放；显影已经实现（4.6），但整条链路的内存没有在 24 MP 上实测，这一估算不能当作已经达到的指标；实测过的只有小画幅端到端运行，其主进程常驻内存约 5 GB，超过它被要求的 3 GB 预算，`--memory-gb` 没有约束住主进程。
 
 状态：`EmulsionState` 的 `fields` 是只读数组（可为内存映射或广播视图），不改变语义。`RunContext` 的新字段 `film_format`、`profile`、`workers`、`memory_budget_gb`、`scratch_dir` 已接入运行器与运行记录：`film_format` 与 `profile` 记入运行记录并计入 `recipe_hash`（二者会改变结果），`workers` 记入但不计入哈希，临时目录的路径不写进运行记录。每次运行在输出目录下建自己的临时子目录，结束时删除，`--keep-scratch` 保留。
 
-### 4.6 各阶段读写的状态字段
+### 4.6 显影动力学与反应–扩散引擎
+
+代码：`chemistry/kinetics.py`（`resolve_kinetics`、`surface_state`、`cluster_hazards`、`silver_saturation`、`positive_part`、`arrhenius_factor`）、`develop/grid.py`（`column_grid`）、`develop/ensemble.py`（`film_column_model`、`run_ensemble`）、`develop/rosenbrock.py`（`ros2_step`、`factor_columns`）、`develop/lateral.py`（`lateral_diffuse`）、`develop/schedule.py`（`step_schedule`、`agitation_periods`）、`develop/tank.py`、`develop/prepass.py`（`exposure_histogram`、`tank_prepass`、`prepass_check`）、`develop/step.py`（`develop_bw`、`develop_strip`、`presoak_bw`）。
+
+这一步做什么：对每根深度柱（`n_z` 个溶胀乳剂单元、1 个保护层单元、`n_l` 个液体边界层单元，顶端是充分混合的槽液）积分各组分的竖直扩散、化学显影、卤化银溶解、溶液物理显影和横向扩散，得到每档颗粒的显影分数。显影剂在乳剂层里被消耗、溴化物在其中积累，局部耗尽、补偿和邻接效应都来自这一步的输运，没有单独的经验公式。
+
+**引发。** 团簇大小为 `n` 的颗粒按风险率 `h_n λ̃_z(t)` 引发；`Λ_z` 是 `λ̃_z` 的时间积分。每个单元存 `Λ_z`（引发时钟）、`D_z`（溶解的卤化银）和核 `G、H、Q`（见下）。
+
+```
+λ̃_z = Σ_i λ0_i A_i(T) θ_i exp(−|z_i| (u_gel √(I_ref/I) + u_X θ_X))      [s^-1]
+h_0 = h_fog;  h_n = exp(−u_LI (n_sat − n)) exp(−ζ_s [SO₃²⁻]_bulk / (1 mol/L))   (2 ≤ n < n_sat);  h_n = 1  (n ≥ n_sat)
+F_c,z = Σ_n p_c,z(n) (1 − exp(−h_n Λ_z)),   dΛ_z/dt = λ̃_z
+```
+
+**吸附（竞争 Langmuir–Hinshelwood，加 ETA 周转）。** `a_i = α_i,act(pH) C_i` 是活性形态浓度；E 取电子传递剂，R 取再生剂（角色 `eta`、`regenerator`、`single`）：
+
+```
+Ξ = 1 + Σ_E K_E a_E (1 + Φ_E) + Σ_R K_R a_R + K_Br [Br⁻] + K_I [I⁻]
+θ_i = K_i a_i / Ξ ,   θ_X = (K_Br [Br⁻] + K_I [I⁻]) / Ξ
+Φ_E = k_et,E / (k_des,E + Σ_R k_reg,R a_R) ,   g_E = Σ_R k_reg,R a_R / (k_des,E + Σ_R k_reg,R a_R)
+κ̃_z = Σ_i k_et,i θ_i ,   f_i = k_et,i θ_i / κ̃_z
+```
+
+每个速率常数在 `resolve_kinetics` 中已乘该显影剂的 Arrhenius 因子 `A_i(T) = exp(−(Ea_i/R)(1/T − 1/T_r))`，`T_r = 293.15 K`（20 °C，不是 pK 用的 25 °C）；`K_Br(T)` 按 `ΔH_Br = −45 kJ/mol` 的 van 't Hoff 律变化，`K_I = iodide_ratio · K_Br`。对各显影剂求和写成固定顺序的逐元素循环，不用 BLAS 归约，所以一根柱的结果与同批的其他柱、线程数和内存对齐无关。
+
+**生长与成员方程。** 已引发颗粒一阶显影；对一档颗粒群体求和后封闭，并且对潜影分布 `p_c,z(n)` 线性，所以柱只积分按团簇大小分解的核，成员（感光条带的一级、图像的一个像素）的 `X、Y、P` 在结束与各快照时刻由核合成：
+
+```
+κ_c,z = (ℓ_ref S_c / V_c) κ̃_z ,   ℓ_ref = 1 um
+dG/dt = κ_c,z (E_n,z − G),   dH/dt = 2 κ_c,z (G − H),   dQ/dt = k_pd n_c,z S_c G C_Ag(I),z / C_tot,z
+X_c,z = Σ_n p_c,z(n) G_c,z,n ,   Y_c,z = Σ_n p_c,z(n) H_c,z,n ,   P_z = Σ_c Σ_n p_c,z(n) Q_c,z,n ,   E_n,z = 1 − exp(−h_n Λ_z)
+```
+
+单元的化学只依赖成员面积加权平均的 `p̄`，所以一个单元有多少成员都只积分它自己的 `3·K·n_z·N_n` 个核状态。
+
+**反应速率、溶解与化学计量**（`⟨·⟩` 为成员面积加权平均，`C⁺` 为光滑正部）：
+
+```
+C⁺ = ½ (C + √(C² + ε_c²)),   ε_c = 1e-9 mol/L                           (positive_part)
+R_dev  = Σ_c C_c,z ⟨κ_c,z (F_c,z − X_c,z)⟩
+C_sat  = C_sat,ref ([SO₃²⁻]⁺/0.1 M)^ν_s (1 mM / √([Br⁻]⁺² + (1e-5 M)²))^ν_b   (silver_saturation)
+R_diss = k_diss a_undev max(C_sat − C_Ag(I), 0) ,   R_pd = k_pd ⟨a_dev⟩ C_Ag(I) ,   R_e = R_dev + R_pd
+r_i = f_i R_e ,   Q̇ = ½ (Σ_E g_E r_E + Σ_R r_R) ,   Ė_ox = ½ (1 − g_E) r_E
+R_sulf = σ_R Q̇ + σ_E Ė_ox ,   σ = [SO₃²⁻] / ([SO₃²⁻] + c_s) ,   c_s = 1e-4 mol/L
+```
+
+| 组分 | 源项 |
+|------|------|
+| ETA | −Ė_ox |
+| 再生剂 | −Q̇ |
+| `sulfite` | −R_sulf − n_lig R_diss + n_lig R_pd |
+| `bromide` | +(1 − x_I) R_dev + R_diss |
+| `iodide` | +x_I R_dev |
+| `silver` | +R_diss − R_pd |
+| `toth` | +R_e − R_sulf |
+| `D_z` | +R_diss |
+
+溶解式里的 `max` 在 Jacobian 里用 softplus 平滑（宽度 `1e-3 C_sat`）。脱氢抗坏血酸水解不建模；溶解对颗粒剩余卤化银的削减不反馈到显影，只计入守恒账。
+
+**输运。** 竖直方向是有限体积、界面用厚度加权调和平均的 `D`；凝胶单元的 `D_k,gel(t) = r_k D_k(T, I) s(t)`，`s(t) = 1 − exp(−t ln2 / T_½)`（预湿后 `s ≡ 1`）；`D_k(T, I)/D_w(T_r) = (T/T_r)(η(T_r)/η(T)) / (1 + b_η I)`（`diffusion_factor`）。明胶族只进入凝胶单元的 TOTH 平衡、不输运，因此 `T_gel n̄_gel(pH)` 是一个局部缓冲池，使 pH 前沿以 `D/(1 + β_gel/β_mob)` 推进。TOTH 的通量由可动形态合成，横向项作用在可动质子量 `TOTH_mob = TOTH − T_gel n̄_gel(pH)` 上。底面零通量，凝胶与液体之间分配系数取 1。静置期顶端在 `δ_max` 处取槽液值（狄利克雷）；搅动期狄利克雷面移到 `δ_agit`，上段液体单元取槽液值、库存计入槽，搅动结束时以槽液值为初值重新参与求解。搅动期由 `agitation_periods` 给出（`inversion`、`lift` 为周期，`rotary`、`continuous`、`tray` 为全程，`stand` 只有初始段）。
+
+```
+dC_k,bulk/dt = −1e-15 (A_film / V_tank) J̄_k(t)                          (tank_coefficient, advance_bulk)
+```
+
+**离散化。** 三个档位（`develop.grid.PROFILE_LEVELS`；颗粒档数 `models.bw.PROFILE_CLASSES`；时间表 `develop.step.PROFILE_SCHEDULES`）：
+
+| 档位 | `n_z` | `n_l` | 液体比 `r_l` | 颗粒档数 `K` | 时间表（h0 s，比，h_max s） |
+|------|-------|-------|--------------|--------------|----------------------------|
+| `reference` | 8 | 16 | 1.25 | 12 | 自适应，在标定档表上细分 |
+| `calibration` | 4 | 8 | 1.4 | 6 | 0.05，1.4，3.0 |
+| `image` | 2 | 4 | 2.0 | 6 | 0.1，1.6，5.0 |
+
+液体分两段，`[0, δ_agit]` 取 `n_l // 2` 个单元，`[δ_agit, δ_max]` 取其余，段内几何递增，所以 `δ_agit` 恰好是单元界面。时间步用 Strang 分裂 `L(h/2) C(h) L(h/2)`：`L` 是横向扩散，在余弦（`neumann`，图像块）、傅里叶（`periodic`，条带）或差模（`pair`，小信号 MTF 柱对）空间里精确推进 `exp(−D k² τ)`；`C` 是一步 ROS2（`γ = 1 + 1/√2`，W 方法，近似 Jacobian 也保持二阶），核用 Schur 补消去，柱用自顶向下的块三对角（block-Thomas）求解，稠密块用手写的带选主元高斯消去，逐元素、不调 BLAS，所以逐位与批大小无关。时间表在 0 与每次搅动开始处重启于 `h0`，在搅动结束、快照时刻和终点只截断步长、不重启（时间表本身对所有柱、成员、预计算和图像块共用）。浓度不保正：记录 `min C_k / s_k`（`s_k = max(c_k,bulk(0), 1 mM)`），不裁剪、不拒步（自适应参考档除外）。
+
+**全幅与药液槽耦合。** 图像在固定 24 µm 的化学单元（`CHEM_CELL_UM`，与像素间距无关）上显影，`BLOCK_CELLS = 256` 个单元为一个规范块（内块边长 6144 µm，锚定在画幅原点），块的晕边取 `ceil(halo_um / 24 µm)` 个单元，`halo_um` 按 3σ 横向液体扩散、以 `4.6 δ_max` 封顶。槽液耗尽只依赖全幅平均源项，由曝光直方图近似：
+
+```
+s = log10 m̄,   m̄ = (1/n_z) Σ_z Σ_c w_c (V_c e_V,z + S_c e_S,z)      64 个等宽箱 + 零曝光箱 (m̄ < 1e-6)
+65 列精确耦合到槽 → 槽液轨迹与 J̄_zero → 各图像块在该轨迹下显影并累加通量
+δ = max_b |M_b(c') − M_b(c)| / (M_b(c) + 0.3 g/m²) ≤ 1e-3     (prepass_check，最多重算两次)
+M = Σ_c silver_c + silver_physical
+```
+
+感光条带（`develop_strip`）每级一根柱、与槽精确耦合（`coupled_columns`），每级 1 cm² 胶片。输出和元数据见 4.13；`develop` 步骤注册为 `interaction_range_um=None`（流水线不分块），内部分块，结果与 `tile_px`、进程数无关。
+
+参数（来源类别）：
+
+| 符号 | 字段（`data/chemistry/kinetics.yaml` 或胶片/药液文件） | 类别 |
+|------|----------------------------------------------------|------|
+| `k_et`、`K_ads`、`λ0`、`k_des`、`k_reg`、`pK_pyr` | `agents.<类>.*` | fitted（先验区间）；现为 `assumed` 占位：`k_et` 0.05、`K_ads` 100、`λ0` 0.01、`k_des` 0.1、`k_reg` 100、`pka` 8.5 |
+| `Ea`（米吐尔、HQ） | `agents.*.activation_energy` | literature 61.8、67.5 ± 10 kJ/mol（Sugai & Furuichi 1953，无界）；其余显影剂 assumed 65，不拟合 |
+| `K_Br`、`ΔH_Br`、`K_I/K_Br` | `halides.*` | `K_Br` fitted（占位 300 L/mol）；`ΔH_Br` literature −45 kJ/mol（Herz 1980）；`K_I/K_Br` assumed 30 |
+| `u_gel`、`u_X`、`u_LI`、`ζ_s` | `barriers.*`、`latent.u_li`、`solvent.latent_attrition` | fitted（占位 2、5、1、1）；`I_ref = 1 mol/L` assumed |
+| `n_sat` | `latent.n_sat` | literature 5（Ohzeki 1996） |
+| `k_diss`、`C_sat,ref`、`ν_s`、`k_pd` | `solvent.*` | fitted（占位 1e-4 µm/s、1e-3 mol/L、1.0、1e-4 µm/s） |
+| `ν_b`、`n_lig`、`c_s` | `solvent.*` | assumed 0.4、2、1e-4 mol/L |
+| `δ_max`、`δ_agit` | `transport.*` | fitted（占位 300、50 µm，先验 200–500、20–100） |
+| `T_½`、`b_η`、`D_H`、`D_OH` | `transport.*` | assumed 20 s、0.125 L/mol、8130 与 4600 µm²/s |
+| `g_OH`、`pK_gel`、`pH_gel,0` | `gelatin.*` | literature 4.8e-4 mol/g（Iwano）；assumed 10.5、5.5 |
+| `h_fog`、`α_sw`、`L_oc` | 胶片 `development.fog_hazard_ratio`、`swelling_ratio`、保护层厚度 | `h_fog` fitted（占位 3.2e-4）；`α_sw` assumed 3；`L_oc` assumed 1 µm |
+| `ℓ_ref`、`ε_c`、softplus 宽度 | 代码常数 | assumed 1 µm、1e-9 mol/L、`1e-3 C_sat` |
+
+限制情形与测试：
+
+| 测试 | 检验什么 |
+|------|----------|
+| `test_lh_fractional_order` | 只有对苯二酚、无溴时 `∂ln κ̃/∂ln C = 1 − θ` |
+| `test_no_bromide_limit`、`test_saturating_bromide`、`test_bromide_restrains` | 无溴极限；溴饱和时卤化物覆盖率趋于 1；溴使显影变慢（柱内版本在 tests/develop 的 test_ensemble 文件里） |
+| `test_superadditivity_emerges` | 米吐尔与 HQ 合用的速率大于单用之和（`k_reg > 0`） |
+| `test_arrhenius_scaling`、`test_halide_adsorption_follows_van_t_hoff` | 温度律 |
+| `test_cluster_cap_below_n_sat`、`test_hazards_monotone_in_cluster_size` | 引发风险率的阶梯结构 |
+| `test_diffusion_into_slab`、`test_rosenbrock_second_order`、`test_rosenbrock_l_stable` | 积分器：有限厚度级数解、二阶、L 稳定 |
+| `test_block_thomas_matches_dense_solve`、`test_block_thomas_batch_bit_identical` | 块三对角求解与批大小无关 |
+| `test_lateral_cosine_mode_exact_neumann`、`test_lateral_mass_conserved`、`test_lateral_toth_gel_bound_protons_stay` | 横向扩散精确、守恒；明胶结合质子不动 |
+| `test_silver_conservation`、`test_component_conservation`、`test_tank_mass_balance` | 银、各组分与槽的守恒（`≤ 1e-12` 量级的相对差，见下） |
+| `test_gel_equilibrium_no_toth_flux`、`test_immobile_buffer_retards_ph_front` | 明胶缓冲不产生 TOTH 通量；pH 前沿被固定缓冲拖慢 |
+| `test_zero_exposure_fog_only`、`test_long_development_limit`、`test_presoak_removes_delay` | 未曝光只有雾；长时间显影极限；预湿去掉延迟 |
+| `test_dry_film_bromide_free_start` | 干膜、无溴显影液开始时无 NaN |
+| `test_kernel_reduction_exact`、`test_member_schur_elimination_exact`、`test_ensemble_vectorisation` | 核合成与成员消去精确；批向量化逐位 |
+| `test_develop_independent_of_tiling_and_workers`、`test_uniform_frame_matches_strip`、`test_halo_convergence` | 分块、进程数无关；均匀画幅与条带一致；晕边收敛 |
+| `test_inversion_kodak_small_tank`、`test_lift_large_tank`、`test_condition_step_counts` | 搅动期与时间表的步数 |
+| `test_tank_prepass_check`（strict xfail） | 全幅预计算，见第 5 节 |
+
+`EmulsionState` 读写：见 4.13。
+
+不物理之处：生长律取一阶，没有自催化；`ℓ_ref S/V` 的比表面积缩放是 `assumed`；每个组分一个扩散系数，不用 Nernst–Planck；分配系数取 1；溶解对颗粒库存无反馈；全幅槽液耦合用直方图预计算，边缘外溢的溴化物不在预计算里（见第 5 节）。
+
+### 4.7 银像
+
+代码：`imaging/silver.py`（`imaging_constants`、`covering_powers`、`developed_areas_um2`、`silver_density`、`transmittance_factors`、`product_density`）。
+
+这一步做什么：把显影后每档的银量变成谱透射率和密度。N 个面积为 `a` 的不透明颗粒随机放置时 `T = exp(−N a)`（Nutting），按档求和，遮盖力 `CP` 随粒径下降：
+
+```
+CP_c = CP_ref (d_c / d_ref)^(−β_CP),   d_ref = 1 um                           [1/(g/m²)]
+a_c  = ln10 · 1e12 · CP_c · m_Ag,c                                            [um²]
+D_Ag = Σ_c CP_c silver_c + r_CP CP_ref silver_physical
+T_b  = 10^−[ D_base,b + D_Ag n_Ag,b + CP_hal halide + D_dye,b residual_dye ],   n_Ag,b = 1
+D_Π  = −log10( Σ_b Π_b T_b / Σ_b Π_b )
+```
+
+银与卤化银都是光谱中性，所以密度可以拆成"逐像素的银与卤化物项"加"光谱项（片基与残留染料）"，不生成 `(h, w, B)` 数组。部分显影颗粒的有效面积取 `a_c x`，即遮盖力在显影中不变（`assumed`）。
+
+| 符号 | 字段 `emulsion.development.*` | 类别 |
+|------|-------------------------------|------|
+| `CP_ref` | `covering_power` | fitted（占位 0.6，区间 0.3–1.0） |
+| `β_CP` | `covering_power_size_exponent` | assumed 0.5 |
+| `r_CP` | `physical_covering_ratio` | assumed 0.5 |
+| `CP_hal` | `halide_density` | assumed 0.3，只在定影不足时起作用 |
+| `D_dye,b` | `dye_density` | assumed 0 |
+| `D_base`（135 灰片基）、120 背涂层 | 片基层 `grey_density`、`backing_density` | assumed 0.10、0.5（背涂层在冲洗中去除，不计） |
+
+限制情形与测试：
+
+| 测试 | 检验什么 |
+|------|----------|
+| `test_nutting_linear_in_silver` | 无颗粒噪声时 `D_Ag` 对银量线性 |
+| `test_covering_power_area_identity` | `0.4343 Σ ν_c a_c X_c = Σ CP_c silver_c` |
+| `test_covering_power_law` | `CP_c` 的尺寸律 |
+| `test_transmittance_factorisation` | 中性介质下 `T_b` 与波段无关，视觉密度等于 Type 2 密度 |
+| `test_product_density_independent_of_window` | 像素的值与窗口无关 |
+
+`EmulsionState` 读写：读 `emulsion/silver`、`silver_physical`、`halide`、`residual_dye` 与片基层；不写（返回数组）。不物理之处：`D_Ag` 最接近漫射密度，所有标定都在漫射视觉密度上进行；`CP_ref` 与涂银量只以乘积决定最大密度，涂银量还决定银浓度与耗尽，标定中可能不可辨识。
+
+### 4.8 停显、定影、水洗、干燥
+
+代码：`develop/post.py`（`stop_update`、`stop_bw`、`fix_bw`、`wash_bw`、`dry_bw`）。
+
+四个逐点一阶步骤，`interaction_range_um = 0`，真实改变状态。停显：显影剂在 `τ_s` 内被中和，`κ(t) = κ_c,end e^(−t/τ_s)`，无新的引发（`F` 不变），以 `K(t) = κ_c,end τ_s (1 − e^(−t/τ_s))` 为自变量有闭式解：
+
+```
+X = F − (F − X₀) e^(−K)
+Y = F − 2 (F − X₀) e^(−K) + (F − 2 X₀ + Y₀) e^(−2K)
+κ_c,end = (ℓ_ref S_c / V_c) · growth_rate
+halide       ← halide · exp(−t / (f_fix τ_fix))                    定影
+residual_dye ← residual_dye · exp(−t / τ_dye)                       定影；水洗用 τ_dye,w
+fixer_residual ← 1（定影）；fixer_residual ← fixer_residual · exp(−t / τ_w)（水洗）
+```
+
+| 常数 | 字段 | 类别 |
+|------|------|------|
+| `τ_s` | `stop-acetic`、`stop-water` 浴文件的 `neutralisation_time`（2 s、15 s） | assumed |
+| `τ_fix`、`τ_dye` | `fixer-thiosulfate` 的 `clearing_time_constant`、`dye_removal_time`（20 s、60 s） | assumed |
+| `τ_w`、`τ_dye,w` | `water` 的 `wash_time_constant`、`wash_dye_time_constant`（120 s、300 s） | assumed |
+| `f_fix` | 胶片 `development.fixing_factor`（Tri-X 1、T-Max 2） | assumed |
+
+这些常数没有任何参考数据，D1 不验证它们，只保证"缩短或跳过有相应后果"。测试：`test_stop_y_closed_form`（与数值积分一致）、`test_stop_limits`、`test_stop_extra_development_monotone`、`test_fix_closed_form`、`test_wash_closed_form`、`test_skip_fix_leaves_halide_density`、`test_post_steps_pointwise_tiling`、`test_dry_records_only`。
+
+`EmulsionState` 读写：停显读 `silver`、`silver_m2`、`initiated`、`growth_rate`，写 `silver`、`silver_m2`，删 `growth_rate`；定影写 `halide`、`residual_dye`、`frame/fixer_residual`；水洗写 `frame/fixer_residual`、`residual_dye`；每步在 `meta["post"]`（按步骤顺序的元组）追加一条记录。不物理之处：停显增加的显影银不从 `halide` 里扣除，所以停显之后 `silver + halide` 不再等于涂银量（规格只改 `silver` 与 `silver_m2`）；`growth_rate` 是深度平均，闭式解在各深度 `κ̃_z` 不同时只是规格规定的近似。
+
+### 4.9 颗粒：统计模式与显微镜模式
+
+代码：`grain/statistical.py`（`statistical_transmittance`、`grain_statistics`、`counted_classes`、`epsilon_variance`、`aperture_bias`）、`grain/overlap.py`（`boolean_excess_variance`、`kappa`）、`grain/poisson.py`（`poisson_inverse`）；`micro/grains.py`（`place_grains`）、`micro/develop.py`（`develop_patch`、`develop_grains`）、`micro/render.py`（`render_coverage`）、`micro/measure.py`（`aperture_transmittances`、`micro_granularity`）。
+
+**统计模式（全幅）。** 每像素每档（`A_pix = p²`，`X_c = silver_c/(1e12 m_Ag,c ν_c)`）：
+
+```
+μ_c = ν_c A_pix F_c ,   x̄_c = X_c / F_c ,   ⟨x²⟩_c = Y_c / F_c
+φ = r_CP CP_ref silver_physical / Σ_c CP_c silver_c ,   q_c = a_c (1 + φ) x̄_c / A_pix
+计数档（p ≥ 4 r_c，r_c = √(a_c/π)）：N_c ~ Poisson(μ_c)；其余是均值档，只取 exp(−μ_c q_c)
+T_pix = Π_计数 (1 − q_c)^N_c · Π_均值 exp(−μ_c q_c) · (1 + ε_pix)，截断到 [0, 1]
+Var_count = T̄² (exp(Σ_计数 μ_c q_c²) − 1)
+Var_bool  = (T̄²/A_pix) ∫ (exp(γ_mix(τ)) − 1) 2π τ dτ ,   γ_mix = Σ_c ν_c F_c γ(τ; r̃_c) ,   r̃_c = √(a_c (1+φ) ⟨x²⟩_c^½ / π)
+Var(ε) = max(Var_bool − Var_count, 0) / (T̄² + Var_count) ,   ε = √Var(ε) z
+b_ap = 1.15 r̃_eff / D_ap
+```
+
+均值是 Nutting 均值 `T̄ = exp(−Σ μ_c q_c) = 10^(−D_Ag)`，与银像（4.7）和显微镜模式一致。`γ` 的积分用 48 点 Gauss–Legendre。泊松计数由 `poisson_inverse` 从每像素一个均匀数得到（`μ ≤ 30` 查累积分布，`μ > 30` 用 Cornish–Fisher 展开）；随机数流 `grain/emulsion/<c>`（`c` 从 0 起）给第 c 档，`grain/emulsion/overlap` 给 `z`，键为（种子、流名、绝对像素），所以结果与窗口、分块无关。物理银使 `q_c ≥ 1` 的计数档在该像素降为均值档（记入 `demoted_pixels`，随机数仍抽取以保持流不变）。
+
+**显微镜模式。** 小块（`MAX_PATCH_UM = 2000`）内显式放置每颗颗粒：
+
+1. `place_grains`：每档颗粒按泊松过程放置（面密度 `ν_c`，分数深度均匀），4 µm 的微格（`MICRO_CELL_UM`）里的颗粒只由（种子、档、微格行、列）决定，与块的原点和大小无关。
+2. `develop_patch`：同一块上跑显影引擎（`run_ensemble(record_cells=...)`），记录各深度单元的两个累计量 `Λ_z(t)` 与 `K_z(t) = ∫ κ̃_z dt`，记录点之间用单调 PCHIP 插值。
+3. `develop_grains`：每颗颗粒按潜影表抽团簇大小 `n`（流 `micro/cluster`），引发时刻由 `h_n Λ_z(t₀) = E`、`E ~ Exp(1)` 求出（流 `micro/initiation`），显影分数 `x = 1 − exp(−(ℓ_ref S_c/V_c)(K_z(T) − K_z(t₀)))`。
+4. `render_coverage`：已显影颗粒是面积 `a_c x (1 + φ)` 的圆盘，重叠只算一次（布尔模型）；`aperture_transmittances` 默认用格林公式精确算孔径内的未覆盖面积，给定 `pitch_um` 时在栅格上渲染（默认栅距 `p_r = min(r_min/4, 0.05 µm)`）。
+
+| 符号 | 来源 | 类别 |
+|------|------|------|
+| `ν_c`、`F_c`、`X_c`、`Y_c`、`a_c` | 前面各阶段 | 没有新的自由参数 |
+| `COUNTED_RADIUS_FACTOR = 4`、`APERTURE_BIAS_COEFFICIENT = 1.15`、`APERTURE_BIAS_WARNING = 0.05` | `grain/statistical.py` | 1.15 来自常半径的数值核对；其余是规格的约定，assumed |
+| `DEFAULT_APERTURE_UM = 48` | `micro/measure.py` | literature（Kodak RMS 颗粒度定义的孔径） |
+
+限制情形与测试：
+
+| 测试 | 检验什么 |
+|------|----------|
+| `test_poisson_sampler_moments`、`test_poisson_sampler_deterministic` | 泊松逆变换的矩与可重复性 |
+| `test_statistical_mean_is_nutting` | 均匀区平均透射等于 Nutting 值（含物理银） |
+| `test_overlap_kappa_table`、`test_kappa_gauss_legendre_digits` | 常半径下复现 `κ(D)` 表（1.055、1.18、1.34、1.89、2.86、4.66） |
+| `test_siedentopf_limit` | `D → 0` 时 `Var_bool/Var_Siedentopf → 1`；`test_siedentopf_limit_d001_tolerance` 为 strict xfail（第 5 节） |
+| `test_statistical_tiling_invariance`、`test_statistical_independent_of_alignment`、`test_demotion_tiling_invariance` | 分块、对齐无关 |
+| `test_micro_deterministic`、`test_patch_is_a_union_of_sub_patches` | 显微块的颗粒与原点、分块无关 |
+| `test_per_grain_statistics_reproduce_ensemble_moments` | 逐颗粒统计复现集合矩 `F、X、Y` |
+| `test_micro_mean_density_matches_nutting`、`test_micro_constant_radius_kappa` | 显微镜模式的均值与方差 |
+| `test_micro_vs_statistical_granularity_test_kinetics` | 两种模式颗粒度之比；见第 5 节 |
+
+`EmulsionState` 读写：统计模式读 `silver`、`initiated`、`silver_m2`、`silver_physical`，不写字段，在读出结果的 `meta["grain"]` 里记 `mean_only_classes`、`b_ap`、`effective_radius_um`、`aperture_um`、`truncated_fraction`、`truncated_pixels`、`pixels`、`demoted_pixels`；显微镜模式读同样的字段与潜影表，不写状态。不物理之处：`Var_bool` 是"大像素"极限，像素与盘可比时单个像素方差偏高、像素间相关不表示；`ε_pix` 补上计数漏掉的方差；显影分数分布取"已引发颗粒的两个矩"；显微镜模式的跨模式对照目前只在替换的动力学常数下通过。
+
+### 4.10 读出与标准扫描
+
+代码：`readout/densitometer.py`（`read_visual`、`read_type2`、`read_silver_density`、`aperture_average`）、`readout/products.py`（`visual_product`、`type2_product`、`scan_product`）、`readout/scan.py`（`read_scan`、`scan_inversion`、`base_density`）。
+
+漫射透射密度按光谱乘积加权，`D_Π = −log10(Σ_b Π_b T_b / Σ_b Π_b)`：
+
+| 设备 | `Π_b` | 类别 |
+|------|-------|------|
+| `densitometer_visual` | CIE 光源 A × CIE 1931 `ȳ` | literature |
+| `densitometer_type2` | `10^P(λ_b)`，`P` 是过 ISO 5-3 表 2 五个锚点（360 nm 4.280、400 nm 4.916、430 nm 5.000、500 nm 3.993、540 nm 1.0）的 log 空间单调三次插值，`[380, 540] nm` 以外为 0 | 锚点 literature，插值 assumed |
+| `scan_standard` | CIE D50 × `ȳ` | assumed（固定约定） |
+| `silver_density` | 直接返回 `D_Ag` | 诊断 |
+
+`aperture_um`（`None`：逐像素）给定时先对透射做圆孔平均再取对数，画幅边缘只计画幅内的像素；`grain=True` 用统计模式（4.9）而不是均值透射（密度计缺省 `False`，扫描缺省 `True`）。读出按 256 行分块，像素值与块无关。标准扫描的反相规则固定，对所有胶片和显影液相同，不随图像自适应：
+
+```
+D_net = D_scan − D_g(format)                         只减片基，不减灰雾
+Y_out = 0.18 · 10^((D_net − D_ref) / G_ref),   G_ref = 0.56,   D_ref = 0.10 + G_ref log10(10/0.8) = 0.714
+RGB = (Y_out, Y_out, Y_out)，线性 sRGB，交给 write_png16 截断到 [0, 1]
+```
+
+`D_ref` 的来历：ISO 速度点在基雾以上 0.10，平均测光的胶片面曝光量是 `10/S`、速度点曝光量是 `0.8/S`，以 Kodak 的目标 CI 0.56 从速度点外推（`assumed`）。不透明像素（`D_scan = inf`）或溢出的像素取 `Y_out = 1`。
+
+测试：`test_visual_product_matches_iso_anchors`（log10(A·ȳ) 与 CAL 的 ISO 表值之差 ≤ 0.002）、`test_type2_anchors`、`test_neutral_film_equal_densities`、`test_aperture_average_on_transmittance`、`test_scan_inversion_fixed_point`（`D_net = D_ref` 时 `Y_out = 0.18`）、`test_scan_inversion_gradient_and_opaque`、`test_scan_is_seeded`。
+
+`EmulsionState` 读写：读 `emulsion/silver` 等显影后字段、`frame/` 与 `meta["exposure"]["film_format"]`；不写状态，返回 `Readout`。不物理之处：几何是理想漫射（不模拟乳白玻璃的互反射）；银、片基、残留染料都按光谱中性处理，所以 Type 2 与视觉密度在模型里相等；扫描的反相规则是约定，不是任何扫描仪的真实响应。
+
+### 4.11 虚拟感光仪与指标
+
+代码：`validate/sensitometer.py`（`sensitometric_strip`、`sensitometric_batch`、`exposure_for_net_density`、`wedge_log_h`、`sensitometric_spectrum`、`lens_transmittance`）、`validate/conditions.py`（`Condition`）、`validate/metrics.py`（`iso_speed`、`average_gradient`、`contrast_index`、`chord_contrast_index`、`time_to_ci`、`ci_at_times`、`rms_granularity`、`mtf_effective_exposure`、`reciprocity`、`spectral_sensitivity`）。
+
+**感光仪。** 光源是 ISO 感光测定日光 `S_b = D55_b τ_lens(λ_b)`（`τ_lens` 用 PCHIP 过 ISO 7589 的锚点，350 nm 0、380 nm 0.42、400 nm 0.74、440 nm 0.94、460–640 nm 0.97、690 nm 0.94，锚点 literature、插值 assumed），归一到 `Σ S ȳ = 1`；`1 lux·s` 的光子数 `N_b = 1e-12/683 · S_b/E_b`。曝光时间 1/50 s（`assumed`，F-9 的唯一明示值）；光楔 `log H` 等距 0.15（`WEDGE_STEP`），范围为参考曲线最左与最右点各外延 0.3，无参考时 `[−4, 1]`，外加一个零曝光片；每级一根深度柱、没有横向，光晕按未截断的 `f_H` 计；每级 1 cm² 胶片（`STEP_AREA_CM2`），全部级在一次与槽耦合的运行里显影，在每个显影时间取快照，分别接停显、定影、水洗，读均值视觉与 Type 2 密度（不加颗粒）。温度用 Kodak 原表 °F 的精确换算。
+
+**指标**（曲线一律用一条单调 PCHIP 插值）：
+
+```
+D_min* = D_ref(x_left)，两侧在同一 x_left 取值（与 Kodak 曲线比较时）；CI(t) 与时间表用零曝光片
+ISO 速度：D_bf + 0.10 处得 log H_m；ΔD = D(log H_m + 1.30) − D(log H_m)；显影系列上插值到 ΔD = 0.80
+        S = 0.80/H_m ,  G_ISO = ΔD / 1.30
+CI（Kodak H-740）：C = (x_C, D_min)；P₁、P₂ 是曲线上到 C 距离 0.2、2.2 的点；
+        求 x_C 使 atan2(D₁−D_min, x₁−x_C) = atan2(D₂−D_min, x₂−x_C)（brentq）；CI = (D₂−D₁)/(x₂−x₁)
+RMS 颗粒度 = 1000 σ_D（净密度 1.0、48 µm 孔径）
+MTF：H(x) = H₀(1 + m cos 2πx/Λ)，m = 0.4，由有效曝光反查；MTF = 100 (a₁/a₀)/m
+        标定中用小信号柱对：MTF(ν) = 100 (D_a − D_b)(ν) / (D_a0 − D_b0)，ε = 1e-3
+倒易律：Δstops = log2(H(t)/H(t_ref)),  t_ref = 1/100 s
+光谱感光度：log S = −log10 E_b，E_b = N_b (h c/λ_b) 1e7 1e8 [erg/cm²]
+```
+
+无法计算的指标（曲线过短或过平、夹不住 `ΔD = 0.80`、失败的条带）返回 NaN，并经 `*_detail` 版本给出原因，从不抛出；格式错误的输入抛 `ValueError`。`exposure_for_net_density` 用固定四次割线迭代求给定净密度的曝光（不按容差提前停止，保证光滑）。颗粒度的拟合目标用统计模式的期望值而不是抽样值（抽样值对参数分段为常数）。
+
+| 常数 | 值 | 类别 |
+|------|----|------|
+| `ISO_SPEED_POINT_RISE`、`ISO_LOG_H_RANGE`、`ISO_DELTA_D` | 0.1、1.3、0.8 | literature（ISO 6:1993） |
+| `CI_INNER`、`CI_OUTER`、`CHORD_RISE`、`CHORD_LENGTH` | 0.2、2.2、0.1、2.0 | literature（Kodak H-740；弦近似为交叉检查） |
+| `MTF_PERIOD_COLUMNS`、`MTF_EPSILON` | 32、1e-3 | assumed |
+| `RECIPROCITY_REFERENCE_S` | 0.01 s | literature（Kodak 参考表在 1/1000–1/10 s 内无修正） |
+| 罐体积、光晕返回 | 流程与罐文件 | assumed |
+
+测试：`test_iso_speed_on_kodak_tri_x`、`test_ci_straight_line`、`test_ci_matches_report_on_tmax_d76`、`test_ci_nan_on_short_curve`、`test_dmin_star_same_operator`、`test_time_to_ci_interpolates_monotone_series`、`test_mtf_linear_system`、`test_mtf_periodic_exact`、`test_mtf_small_signal_limit`、`test_exposure_solve_target_independent`、`test_reciprocity_zero_stops_at_reference`、`test_spectral_sensitivity_follows_dye_bands`、`test_strip_monotone_in_exposure`、`test_zero_patch_is_base_plus_fog`、`test_smoke_tri_x_d76_training_strip`。`test_granularity_expected_vs_sampled` 与 `test_mtf_small_signal_vs_periodic` 的情况见第 5 节。
+
+不物理之处：在标定前的先验值下 Tri-X 配 D-76 的光楔最高净密度约 0.013，净密度 0.1、0.8、1.0 的目标够不到，需要这些密度的指标（ISO 速度、颗粒度、MTF 的 `H₀`）返回 NaN。
+
+### 4.12 标定与验证状态
+
+代码：`calibrate/parameters.py`（`parameter_specs`、`LibraryOverlay`）、`calibrate/objective.py`（`Objective`、`residuals`、`SensitometerSimulator`）、`calibrate/fit.py`（`calibrate`、`run_stage`、`fit_stage`）、`calibrate/identifiability.py`（`weighted_svd`、`loose_parameters`、`prior_dominated`、`profile_likelihood`）、`calibrate/writeback.py`（`write_back`）；`validate/splits.py`（`classify`、`build_registry`、`TrainingLibrary`、`LeakageError`）、`validate/reference.py`（`training_observations`、`within_check_observations`、`held_out_observations`）、`validate/report.py`（`validation_report`、`THRESHOLDS`）。
+
+**训练、内部检查与留出。** 每个参考文件、表格行与子项有 id，`classify` 按显式规则把它归入四类之一（`TRAINING`、`WITHIN_CHECKS`、`HELD_OUT`、`UNUSED`），规则未覆盖的 id 抛 `KeyError`。训练读参考数据只通过 `TrainingLibrary`，任何非训练条目到达训练路径抛 `LeakageError`（`assert_trainable`）；留出观测的 `sigma = NaN`、`in_objective = False`，只在冻结的标定记录上评分。训练组合：Tri-X × D-76、XTOL、HC-110、T-MAX 显影液，T-Max 100 × D-76；留出组合：T-Max 100 × XTOL、HC-110、T-MAX 显影液；Rodinal、`hc-110-2019`、`d-76-published` 与两种胶片的组合仅预测，无参考数据。
+
+**残差与权重**（`sim` 与 `ref` 为模拟值与参考值）：
+
+```
+r = √w (sim − ref)/σ                     数据行
+σ_密度 = 0.025 √(15/6)（精确 0.03953），D < D_min*+0.1 的点权重 0.5
+σ_CI = √(0.025² + σ_floor²) √(5/3)，σ_floor：Tri-X 0，T-Max 100 由两条训练 CSV 算出（约 0.018）
+r_先验 = (θ − μ)/τ，r_罚 = max(0, A_550 − 0.6, 0.2 − A_550)/0.02，以及 d_50 = AR t_g 的 [0.6, 1.5] µm 单侧罚（尺度 0.02 µm）
+非有限的模拟值取有界罚值 0.5/σ 并计数（n_penalised）
+```
+
+参数变换：正的尺度参数用 `log10`，`(0, 1)` 内的分数用 `logit`，其余线性；雅可比是步长 `1e-3`（变换单位）的两点差分，每列只重算读到该参数的观测。分阶段拟合（`scipy.optimize.least_squares`，TRF，`x_scale="jac"`，多起点用 Sobol 序列，探索用 `soft_l1`、精修用线性损失以保持 χ² 的含义）：
+
+| 阶段 | 内容 |
+|------|------|
+| A | 活度 `Δε` 与 pH 干扰参数，用 pH 锚点 |
+| B | 每种胶片的光谱形状 |
+| C | 每种胶片的胶片块（D-76 曲线、MTF 尾段、倒易律拟合行、T-Max 颗粒度 8） |
+| D | 化学块与药液干扰参数，用全部训练组合 |
+| E | C 与 D 的块坐标迭代，直到参数变化 < 0.1σ 且 χ² 相对变化 < 1e-3（最多 5 轮） |
+| F | 可辨识性（加权 SVD、先验主导规则、剖面似然）；不可辨识或先验主导的参数固定在阶段 E 的值并标 `assumed`，重做 E |
+| G | `write_back` 写回数据文件并保存标定记录 |
+
+可辨识性规则：加权雅可比 `W^(1/2) J` 的奇异值比 < 1e-3 的方向上分量 > 0.3 的参数为松散；`σ_data > 0.5 τ_prior` 为先验主导；剖面似然 `Δχ² = 3.84`。写回时可辨识且非先验主导的参数标 `source: fitted`、写值与 `fit` 记录，否则标 `assumed`；`delta_cc` 不写回，`s_abs` 并入 `alpha0` 与染料带振幅，T-Max 的纵横比写成 `grain.mean_diameter = AR · grain.thickness`；每个改过的文件重新加载检查，失败则全部恢复。
+
+**状态。** 每个胶片×显影液组合在该层级（训练或留出）的全部适用指标（`PAIR_METRICS`）在预注册阈值（`THRESHOLDS`）内才是 `validated`：
+
+| 状态 | 规则 |
+|------|------|
+| `validated` | 至少一个指标得分，且无指标未通过 |
+| `failed` | 有参考数据，且任一适用指标超出阈值或算不出（NaN 判失败，不跳过） |
+| `predicted` | 层级为 `predicted`，没有参考数据 |
+| `not_scored` | 没有任何指标得分；报告里按失败写入记录，不会被当成通过 |
+
+训练组合的 `validated` 写作"validated（训练拟合）"，留出组合写作"validated（预测）"。预注册阈值（训练 / 留出）：密度 RMS 0.03 / 0.06（T-Max × T-MAX 显影液）、最大误差 0.08 / 0.15、`log H_m*` 0.05 / 0.10、CI RMS 0.03 与最大 0.05（训练）、每点 0.07（留出）、T-Max 颗粒度 `|G − 8| ≤ 1`、MTF 尾段 RMS ≤ 3 个百分点、光谱形状 RMS ≤ 0.05 log S、倒易律拟合行 ≤ ⅓ 档（只列代码里的 `THRESHOLDS`，这些是暂定值，要在第一份训练报告之后、冻结之前由所有者确认）。留出评估只做一次：`validation_report(..., held_out=True)` 要求标定记录 `frozen: true`，其注册表、阈值与指标代码的哈希（`registry_sha256`、`thresholds_sha256`、`metrics_code_sha256`）与提交都与当前检出一致且工作树干净，否则抛 `FreezeError`；评估后记录标 `held_out_evaluated`。
+
+测试：`test_split_registry_complete`、`test_classify_rejects_unregistered_ids`、`test_assert_trainable`、`test_training_library_filters_held_out`、`test_calibration_loader_refuses_held_out`、`test_held_out_requires_frozen_record`、`test_density_sigma_and_weights`、`test_ci_sigma`、`test_residuals_always_finite`、`test_forward_model_smooth`、`test_jacobian_matches_central_difference`、`test_stage_counts_match_spec`、`test_prior_dominated_rule`、`test_loose_parameters_rule`、`test_sigma_infinite_on_a_null_direction`、`test_writeback_marks_fitted`、`test_writeback_restores_files_on_failure`、`test_synthetic_recovery`、`test_pair_status_rule`、`test_nan_metric_fails_pair`、`test_held_out_refuses_mismatched_freeze`、`test_held_out_evaluates_once_and_marks_record`。
+
+`EmulsionState` 读写：不读不写状态；标定通过 `LibraryOverlay` 在内存里覆盖参数，不写磁盘，直到 `write_back`。
+
+不物理之处：整套流程在这份文档写作时从未对真实数据跑过，见第 5 节；只有一个 Carlton & Crabtree 比色 pH 锚点是结构化数据，一个成员时 `δ_CC` 把它精确吸收，所以该系列没有信息；`PAIR_METRICS` 还没有按参考数据能否夹住 `ΔD = 0.80` 剪枝；MTF "尾段"按规则在数字化曲线上算出约 24（Tri-X）与约 50 c/mm（T-Max），规格正文写的是约 10 与 19 c/mm，代码按规则走。
+
+### 4.13 各阶段读写的状态字段
 
 | 阶段 | 读 | 写 |
 |------|----|----|
@@ -631,6 +980,15 @@ Phi_b(x) = sum_r C_r(x) * Q_r,b ,     r = 1 … R    （RGB 场景 R = 3）
 | 曝光（4.2） | `LightField`、材料 | `emulsion/exposure_volume`、`emulsion/exposure_surface`、`emulsion/residual_dye`、`meta["exposure"]` |
 | 潜影（4.3） | 无（显影时由曝光字段与 `meta["exposure"]["time_s"]` 现算） | 无（返回 `LatentTable`） |
 | 药液化学（4.4） | 药液、物种表、动力学文件 | 无（返回 `WorkingSolution`） |
+| 预湿（4.6） | 无 | `frame/presoaked`（广播） |
+| 显影（4.6） | `emulsion/exposure_volume`、`emulsion/exposure_surface`、`frame/presoaked`（缺省按干膜）、`meta["exposure"]` | `emulsion/silver`、`emulsion/initiated`、`emulsion/silver_m2`（`(H, W, K)`）、`emulsion/silver_physical`、`emulsion/halide`、`emulsion/growth_rate`（`(H, W)`）、`meta["develop"]`；删除并释放两个曝光字段 |
+| 银像（4.7） | `silver`、`silver_physical`、`halide`、`residual_dye`、片基层 | 无（返回密度、透射率） |
+| 停显（4.8） | `silver`、`silver_m2`、`initiated`、`growth_rate` | `silver`、`silver_m2`、`meta["post"]`；删除 `growth_rate` |
+| 定影（4.8） | `halide`、`residual_dye` | `halide`、`residual_dye`、`frame/fixer_residual`、`meta["post"]` |
+| 水洗（4.8） | `residual_dye`、`frame/fixer_residual`（若有） | `frame/fixer_residual`、`residual_dye`、`meta["post"]` |
+| 干燥（4.8） | 无 | `meta["post"]` |
+| 颗粒、读出、扫描（4.9、4.10） | 显影后的 `emulsion/*` 字段、`meta["exposure"]["film_format"]` | 无（返回 `Readout`，统计模式的记录在 `Readout.meta["grain"]`） |
+| 感光仪、指标、标定、验证（4.11、4.12） | 材料与药液文件、参考数据（训练视图） | 无（只在 `write_back` 时写数据文件与标定记录） |
 
 ## 5 已知的不物理之处
 
@@ -651,6 +1009,31 @@ D1 已实现模块里的不物理之处（章节号指第 4 节）：
 - **药液化学**（4.4）：SIT 的 `A(T)`、`b`、pK_w 是回忆的标准值；四个 Δε 现在是占位值 0，将来只由约 11 个 pH 锚点拟合，缓冲容量对活度很敏感；成品 D-76 的 pH 与 B₂O₃ 用量之间有张力；吡唑烷酮的 pK 是占位值；`D_w` 全部是 `assumed`；每个组分一个扩散系数，不用 Nernst–Planck，不计明胶电荷对阴离子的 Donnan 排斥；离子强度在显影中不变；多硼酸根、空气氧化、补充液忽略。
 - **内存设计**（4.5）：24 MP 下整个黑白链路 5 至 6 GB 的预算是设计估算，只有曝光阶段有测试；性能测试 `test_assembler_linear_cost` 按时间判断，机器负载高时可能偶发失败。
 
+D1 第二批模块与整体现状（章节号指第 4 节）：
+
+- **没有做过任何标定，没有任何组合被验证。** `data/films/kodak/` 的两个胶片文件、`data/chemistry/kinetics.yaml` 和各药液文件里没有一个 `source: fitted`，全是标定前的起始值（占位值，`note` 标 PLACEHOLDER）。按这些值模型几乎不显影：Tri-X 配 D-76 的光楔最高净密度约 0.013，T-Max 100 在 15 分钟显影内最高约 1.3，Tri-X 约 0.57（使用测试动力学时）。因此 4.11 里需要净密度 0.1 至 1.0 的指标（ISO 速度、颗粒度、MTF 的 `H₀`）在先验值下返回 NaN，14 个胶片×显影液组合的状态没有一个是 `validated`；留出组合从未评估。标定与验证的代码和测试用合成数据检验过（`test_synthetic_recovery`、`test_calibrate_reduced_run`、`test_held_out_evaluates_once_and_marks_record`），没有对真实 Kodak 数据跑过。
+- **手调诊断（`docs/research/d1/first-response-diagnosis.md`）：** 把速度和最大密度手调到位之后，曲线中段斜率约 1.2（Kodak Tri-X D-76 8 分钟约 0.6），从趾部到饱和约 2 个 log H（Kodak 约 3.3 个）；原因是同一粒径档内的颗粒感光度几乎相同，曝光宽度只来自粒径分档。这是模型结构问题，标定解决不了（4.2 与 4.3 的限制）。动力学起始值与取值范围也要改：活性形态浓度很低（D-76 的 pH 下米吐尔约 1.3 % 活性，对苯二酚约 1e-4），需要的 `K_ads`、`k_reg` 顶在区间边界上。活度修正 `Δε` 现为 0，算出的 D-76 pH 是 8.14，文献实测 8.5。
+- **预期失败（`xfail(strict=True)`）的测试及实测数字**（`tests/develop`、`tests/validate` 及其他处；通过时会报错，提醒去掉标记）：
+
+| 测试 | 实测 | 限值 / 原因 |
+|------|------|-------------|
+| `test_fixed_schedule_vs_reference` | 固定步长对自适应解：标定档 `max|ΔX|` 4.1e-3（小罐）、2.7e-3（大罐），图像档 8.1e-3、6.3e-3 | 限值 1e-3、2e-3；误差对 `h_max` 一阶，产生在每次搅动停止后的头几步和静置阶段 |
+| `test_calibration_profile_vs_reference` | `|ΔM| = 2.6e-2 g/m²` | 限值 7e-3；同上 |
+| `test_convergence_liquid` | `n_l` 16→32：`|ΔM| = 1.56e-3 g/m²`（3 步条带） | 限值 1.4e-3 |
+| `test_tank_prepass_check` | 48×48 画幅：耦合块的槽液溴化物比预计算轨迹低 9 %（按 `s_k` 归一） | 限值 1e-2；横向扩散出画幅的溴化物经 `J̄_blk` 之外的单元离开槽，直方图预计算看不见 |
+| `test_granularity_expected_vs_sampled` | 净密度 0.004 时约 41 % 的统计模式像素被截断到 `[0, 1]`，抽样 `G_rms` 1.09 对期望 `G_exp` 1.62 | 先验参数下净密度太低 |
+| `test_siedentopf_limit_d001_tolerance` | `κ(0.01) = 1.0053`，`Var_bool/Var_count − 1` 约 0.53 % | 规格要求 ≤ 0.3 %，常半径下不可能 |
+| `test_micro_vs_statistical_granularity_test_kinetics`（4 个参数化） | Tri-X 在先验参数下最高净密度约 0.57，T-Max 约 1.3 | 够不到 1.0 或 2.0，需标定后的胶片；按规格条件的 `test_micro_vs_statistical_granularity` 保持跳过 |
+| `test_non_uniform_cell_histories_are_monotone` | 引擎在给定槽液轨迹下 `Λ_z` 与 `K_z` 在记录点之间微降（有横向耦合时 `Λ` 约 0.03，无则约 2e-5） | 规格称它们单调 |
+| `test_gauss_hermite_converged`、`test_scatter_kernel_otf_vs_continuous` | 9 点 Gauss–Hermite 对 21 点的差在 `σ_τ = 4` 时 3.5e-2；像素积分核与连续 OTF 差 0.002–0.018 `w_P` | 见 4.2、4.3 |
+
+  规格列出但仓库里没有的测试（这里不加代码格式，因为文档检查要求代码格式里的测试名必须存在）：test_image_profile_uniform_patch、test_image_profile_edge、test_image_profile_mtf、test_resolution_independence（图像档降阶对参考档的误差界）、test_agitation_limits、test_moving_reaction_front、test_reaction_diffusion_effectiveness、test_surface_ph_drop_matches_buffer、test_strip_smooth_in_transport。这几项的物理没有被直接检验。
+- **固定 24 µm 的化学单元使小画幅与一个填充块一样贵**（4.6）：每个规范块按整块尺寸填充后计算，所以再小的画幅也要算满一整块；夹具胶片的端到端命令实测 32.5 分钟，24 MP 一帧估算约 21 分钟（未实测）；一条 Tri-X D-76 条带的 13 列雅可比约 24 s，完整标定按规格估算 2–2.5 天，而单条带实测比规格假设慢 2 至 3 倍，估算偏乐观。
+- **Rodinal 与 HC-110（2019）是特定假设下的预测，不是验证**：`data/developers/rodinal.yaml` 由 ADOX 2024 年安全数据表的重量百分比区间取中点、乘假设的密度 1.2 kg/L 得到（配料量 `assumed`，区间取自区间端点乘 1.1–1.3 kg/L）；它的显影剂对氨基酚的全部动力学常数取米吐尔的值（`assumed`），Ea 取 65 kJ/mol，只在 `calibrate` 之外使用。`hc-110-2019.yaml` 的配料同样是 SDS 区间的中点（`assumed`，如 DEG、硼砂、KOH、溴化钠各占区间中点），没有参考数据。两者的组合状态是 `predicted`，没有阈值，不与任何 Kodak 曲线比较。
+- **代码与规格的差别**（以代码为准；全部 332 条记在 `docs/superpowers/specs/2026-11-21-d1-bw-chain-model-implementation-notes.json`）：竞争吸附下 `k_reg = 0` 时两个显影剂合用严格小于单用之和（`Ξ` 共享位点），规格的"相等"版本在代码里只是 `θ` 之和的极限；`Φ_E` 的 Arrhenius 因子已并入速率常数；`h_n` 对 `n = 1` 没有规格定义；`K_Br` 的 `θ_Br,sat ≤ 0.18` 合理性检查在竞争 Langmuir 形式里对位点覆盖率不适用；停显后 `silver + halide ≠` 涂银量；MTF 尾段的频率按规则算出约 24 与 50 c/mm，不是规格正文的 10 与 19；密度残差的 `σ` 精确值 0.03953，规格写 0.040；`halo_um` 的 `t_q,max` 取搅动间隔，不是静置间隔；统计模式的 `meta["grain"]` 多出 `demoted_pixels`、`truncated_pixels` 等键；浴文件里停显、定影、水洗的常数用扁平字段名；只有一个 Carlton & Crabtree 结构化 pH 锚点。
+- **阈值是暂定值，留出评估只能做一次**：阈值要在第一份训练报告之后、冻结之前由所有者确认；阈值与权重设定之前，作者已看过部分留出行（规格 7.6 的设计期暴露）。`atlas validate --held-out` 检查冻结，训练代码读留出数据会抛 `LeakageError`，不要绕过。
+- **性能测试偶发失败**：`test_timing_35_step_calibration_strip` 在机器繁忙时测到 3.67 s，超过 2 s 的上限，需在空闲时重测。
+
 以上各项在数据文件的来源标签和验证报告里都会体现。
 
 ## 6 参考文献
@@ -660,7 +1043,7 @@ D1 已实现模块里的不物理之处（章节号指第 4 节）：
 - G. Haist, *Modern Photographic Processing*, Wiley, 1979.（显影液化学）
 - S. Anchell, B. Troop, *The Film Developing Cookbook*.（公开配方）
 - A. Newson, J. Delon, B. Galerne, "A Stochastic Film Grain Model for Resolution-Independent Rendering", *Computer Graphics Forum*, 2017.（颗粒渲染）
-- Zhang et al., 2023.（颗粒渲染的解析加速；完整条目待 D1 实现显微镜模式时补全）
+- Zhang et al., 2023.（颗粒渲染的解析加速；完整条目没有核实，显微镜模式实现时没有用到它的算法，保留为待核）
 - I. Mallett, C. Yuksel, "Spectral Primary Decomposition for Rendering with sRGB Reflectance", EGSR 2019.（D0 使用的光谱还原）
 - W. Jakob, J. Hanika, "A Low-Dimensional Function Space for Efficient Spectral Upsampling", *Computer Graphics Forum*, 2019.（光谱还原）
 - F. C. Williams, F. R. Clapper, "Multiple Internal Reflections in Photographic Color Prints", *JOSA*, 1953.（相纸反射密度）
@@ -673,6 +1056,15 @@ D1 已实现模块里的不物理之处（章节号指第 4 节）：
 - R. N. Goldberg, V. B. Parker, "Thermodynamics of solution of SO₂(g) in water and of aqueous sulfur dioxide solutions", *J. Res. NBS* **90**(5), 341 (1985).（亚硫酸的 pK 与焓）
 - H. Iwano, "The Rate of Penetration of Photographic Chemicals into Gelatin Layers (2): The Diffusion-retarding Factors in Gelatin", *J. Soc. Photogr. Sci. Technol. Japan* **33**(3), 143 (1970).（氢醌、米吐尔在凝胶中的扩散比）
 - G. G. Manov, N. J. DeLollis, S. F. Acree, "Ionization constant of boric acid and the pH of certain borax-chloride buffer solutions from 0° to 60° C", *J. Res. NBS* **33**, 287 (1944).（硼酸 pK 的温度式）
+- Kodak, *Kodak Professional Contrast Index*（H-740，2006）。（反差指数的 0.2/2.2 共线作图；第 9 页）
+- ISO 5-3:1995，密度测量的光谱条件（Type 2 表 2 的五个锚点）；ISO 7589:1984，感光测定日光（`τ_lens` 锚点）。
+- Sugai, Furuichi, *J. Fac. Sci. Hokkaido Univ.* Ser. II **4**(4), 253 (1953).（米吐尔、对苯二酚的显影活化能与诱导期）
+- Ohzeki, *J. Imaging Sci. Technol.* **40**, 591 (1996).（≥ 5 个银原子的中心显影快；只读到摘要）
+- Herz, *Croat. Chem. Acta* **53**(2), 313 (1980).（溴化物在 AgBr 上的吸附焓）
+- Carroll, Hubbard (1934).（AgBr 在亚硫酸钠溶液中的溶解度；完整出处见 `data/chemistry/kinetics.yaml` 的注释）
+- J. G. Verwer, E. J. Spee, J. G. Blom, W. Hundsdorfer (1999).（两级 W 方法 ROS2；完整出处没有核实）
+- E. Raue 等 (2009).（剖面似然的可辨识性分析；完整出处没有核实）
+- H. Nutting (1913).（颗粒遮盖的不透明盘模型；完整出处没有核实）
 - IEC 61966-2-1，sRGB。
 - CIE 1931 标准色度观察者；CIE 标准光源 D65、D50、A、E。
 - Kodak、Ilford、Fujifilm 各胶片的技术数据手册（出版物编号以实际下载为准）。
