@@ -419,3 +419,24 @@ def test_block_result_independent_of_alignment(stack, low_rank):
     shifted = job(block, source=_shifted_copy(source, 8))
     for a, b in zip(ref, shifted, strict=True):
         assert np.array_equal(a, b)
+
+
+@pytest.mark.parametrize("pitch", [60.0, 375.0])
+def test_exposure_fields_never_negative(stack, pitch):
+    # A convolution of non-negative light with non-negative kernels is non-negative, but the
+    # FFT leaves round-off of either sign where the light is exactly zero (a black region of
+    # the scene). The development step rejects negative exposures, so the block convolution
+    # must return none.
+    response = _response(stack)
+    rng = np.random.default_rng(0)
+    coefficients = np.concatenate(
+        [np.zeros((64, 48, 3)), rng.uniform(0.1, 1.0, (64, 48, 3))], axis=1
+    )
+    geometry = FrameGeometry((64, 96), pitch)
+    low_rank = LowRankLight(coefficients, _basis(), DEFAULT_GRID)
+    for light in (low_rank, low_rank.to_light()):
+        e_v, e_s, _ = exposure_fields(light, TIME_S, stack, response, geometry)
+        assert e_v.min() >= 0.0
+        assert e_s.min() >= 0.0
+        # The lit half is untouched by the clipping.
+        assert e_v[:, 60:].min() > 0.0

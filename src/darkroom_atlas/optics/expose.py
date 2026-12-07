@@ -369,6 +369,9 @@ def _block_job(
         for r in range(1, mix_plus.shape[0]):
             total += scattered[:, :, r, None] * mix_plus[r]
             total += returned[:, :, r, None] * mix_minus[r]
+    # Light and kernels are non-negative, so the exact result is too; the FFT leaves round-off
+    # of either sign where the light is exactly zero. Element-wise, so still alignment-free.
+    np.maximum(total, 0.0, out=total)
     return np.ascontiguousarray(total[:, :, :n_z]), np.ascontiguousarray(total[:, :, n_z:])
 
 
