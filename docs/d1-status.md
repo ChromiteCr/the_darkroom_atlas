@@ -61,13 +61,23 @@ uv run atlas check-data
 
 ### 5 慢
 
-- 显影的化学网格固定 24 µm，且每个规范块按整块尺寸填充后计算，所以再小的画幅也要算满一整块。夹具胶片的端到端命令实测 32.5 分钟。
+- 显影的化学网格固定 24 µm，且每个规范块按整块尺寸填充后计算，所以再小的画幅也要算满一整块：2 mm 见方的 Tri-X 配 D-76 实测 984 s。
 - 24 MP 一帧估算约 21 分钟（D-76 小罐 7.5 分钟），未实测。
 - 完整标定按规格估算 2–2.5 天（10 个进程）；实测单条带比规格假设慢 2–3 倍，这个估算偏乐观。
 
-### 6 真实数据的端到端出图
+### 6 端到端出图：能跑通，但结果没有意义，内存预算没守住
 
-Tri-X 配 D-76 的小画幅命令行出图在写这份文档时还在跑，结果见本文件末尾的"补记"。观察到该进程常驻内存约 5 GB，超过它被要求的 3 GB 预算，`--memory-gb` 没有约束住主进程。
+2026-12-07 实测（M4 Pro，`--workers 2 --memory-gb 3`，输入 `tests/assets/sample.png`，64×96 像素）：
+
+| 运行 | 墙上时间 | 显影步数 | 说明 |
+|------|----------|----------|------|
+| 夹具胶片与夹具流程（显影 60 s），默认 36 mm 画幅 | 1630–2308 s（三次） | 27 | 约 24 个规范块；同种子重跑、`--tile 64` 三次输出逐位相同 |
+| Tri-X 400 配 D-76 原液小罐 6.75 分钟，`--long-edge-mm 2` | 984 s | 193 | 一个规范块，单进程 |
+
+- **图像几乎没有显影。** 起始参数下输出的 16 位值在 6349–7217 之间，夹具那次看不到颗粒和邻接效应。规格 D1d 完成标准里的"有颗粒、有邻接效应"要等问题 1–2 解决后才谈得上。
+- **内存预算没守住。** 每个显影工作进程的物理内存峰值约 2.5 GB，两个进程合计超过 `--memory-gb 3`；最大常驻集 5.7–6.6 GB（含可回收页）。另有约一半的墙上时间是系统时间，指向大量的内存分配与释放。相关代码：`blocks.py` 的 `workers_for_budget`、`develop/step.py`。
+- **显影的诊断量没进运行记录。** 预计算的迭代次数、收敛量、步数都在 `state.meta["develop"]` 里，`.run.json` 没有记。
+- 这次核查中发现并已修复一个缺陷：场景里有纯黑区域时，曝光场的 FFT 舍入会留下约 −1e-15 的负值，显影步骤拒绝负曝光，整帧报错（提交 2032a29）。
 
 ### 7 没有标定、没有验证
 
@@ -83,6 +93,8 @@ Tri-X 配 D-76 的小画幅命令行出图在写这份文档时还在跑，结�
 ### 9 预期失败的测试
 
 `tests/develop/test_ensemble_convergence.py`（3 处，问题 4）、`tests/develop/test_prepass.py`、`tests/grain/test_overlap.py`、`tests/latent/test_chain.py`、`tests/micro/test_cross_mode.py`、`tests/micro/test_develop.py`、`tests/optics/test_psf.py`、`tests/validate/test_metrics_sim.py` 各 1 处。每处的 `reason` 里写了实测数字。它们都是严格模式：一旦通过会报错，提醒去掉标记。
+
+规格点名但仓库里不存在的测试有 9 个：`test_image_profile_uniform_patch`、`test_image_profile_edge`、`test_image_profile_mtf`、`test_resolution_independence`、`test_agitation_limits`、`test_moving_reaction_front`、`test_reaction_diffusion_effectiveness`、`test_surface_ph_drop_matches_buffer`、`test_strip_smooth_in_transport`。另有 `test_benchmark_image_path`（24 MP 外推）没有写。
 
 ### 10 小项
 

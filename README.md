@@ -1,6 +1,6 @@
 # The Darkroom Atlas
 
-![version](https://img.shields.io/badge/version-D0d-blue)
+![version](https://img.shields.io/badge/version-D0e-blue)
 ![last commit](https://img.shields.io/github/last-commit/ChromiteCr/the_darkroom_atlas)
 ![commit activity](https://img.shields.io/github/commit-activity/m/ChromiteCr/the_darkroom_atlas)
 ![stars](https://img.shields.io/github/stars/ChromiteCr/the_darkroom_atlas)
@@ -9,7 +9,7 @@
 
 ## 现在能做什么
 
-当前版本是 D0d：底座、Kodak 手册参考数据，以及 D1 黑白链路从曝光到读出的全部代码（曝光、潜影、药液化学、显影反应-扩散、银影像与颗粒、停显定影、密度计与标准扫描）。**结果还不代表真实胶片**：两种胶片的参数是标定前的起始值，感光仪、标定和验证报告还没做；显影的固定步长精度比规格要求差（约 0.02 密度），相关测试标为预期失败。
+当前版本是 D0e：底座、Kodak 手册参考数据、D1 黑白链路从曝光到读出的全部代码，以及虚拟感光仪、标定、验证报告和显微镜模式这些工具。**还没有做过任何标定，没有任何胶片与显影液的组合被验证过，结果不代表真实胶片**：数据文件里是标定前的起始值，按这些值模型几乎不显影；手调后还查出模型的曝光宽度比 Kodak 的曲线窄约一个 log H。现状、未解决的问题和建议的处理顺序见 [docs/d1-status.md](docs/d1-status.md)。
 
 仓库里唯一的材料是"理想材料"：它线性记录 CIE XYZ，没有颗粒、没有化学、没有损失。它不是物理模型，用途是检验光谱链路（RGB 还原为光谱、光源归一化、色匹配函数、曝光对波段求和、冲洗、读出）的约定是否自洽。一张图经过它之后应当原样返回，误差小于 0.005。测光和光子数换算这些绝对光度量在往返中会整体抵消，它们由单元测试单独锚定，见 `docs/physics.md` 第 3.4 节。
 
@@ -88,13 +88,16 @@ data/reference/<材料>/*.csv      从厂商手册数字化的参考曲线
 
 ## 文档
 
+- [docs/d1-status.md](docs/d1-status.md)：D1 的现状、未解决的问题、在另一台机器上怎么继续。
 - [docs/physics.md](docs/physics.md)：约定、模型方程、已知的不物理之处、参考文献。
+- [D1 模型规格](docs/superpowers/specs/2026-11-21-d1-bw-chain-model.md)：黑白链路的方程、参数、标定方案和预注册阈值。
 - [设计文档](docs/superpowers/specs/2026-11-20-darkroom-atlas-design.md)：整体设计与验证方法。
 
 ## 版本记录
 
 | 版本 | 日期 | 变更内容 | 类型 |
 |------|------|----------|------|
+| D0e | 2026-12-07 | 虚拟感光仪与颗粒度、MTF、倒易律、光谱敏感度指标；标定（目标函数、分阶段拟合、可辨识性、写回）；验证报告与 validate / calibrate / micro 命令；显微镜模式逐颗粒显影；端到端夹具与真实数据出图；修复纯黑区域使整帧报错的缺陷；physics.md 补齐 D1 后半段；"几乎不显影"的诊断与 D1 现状文档 | feat |
 | D0d | 2026-11-23 | 显影引擎（反应-扩散、搅动、有限药液槽）、槽液预计算与规范块显影步骤、条带显影路径；密度计、银密度与标准扫描读出；run_image 的低秩光、临时目录与按内存预算定进程数；运行记录与 atlas run 的新选项；黑白链路端到端测试 | feat |
 | D0c | 2026-11-23 | 显影动力学与常数文件、显影数值内核、银影像与统计颗粒、停显/定影/水洗/干燥；显微镜模式的颗粒放置与渲染；Tri-X 400 与 T-Max 100 的胶片文件（标定前起始值）和 107 个流程文件；参考数据迁入 data/reference；训练/留出清单与参考观测；标定参数表；physics.md 新增 D1 章节 | feat |
 | D0b | 2026-11-21 | D1 模型规格定稿；黑白链路前半段：D1 数据结构、低秩光与按块落盘的内存基础设施、层内光传输与光晕的曝光模型、潜影成核-生长链、带活度修正的酸碱平衡、七份显影液配方、感光度与反差指数指标 | feat |

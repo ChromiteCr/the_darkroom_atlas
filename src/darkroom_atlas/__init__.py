@@ -2,4 +2,4 @@
 
 __all__ = ["ATLAS_VERSION"]
 
-ATLAS_VERSION: str = "D0d"
+ATLAS_VERSION: str = "D0e"
