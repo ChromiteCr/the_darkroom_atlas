@@ -446,6 +446,21 @@ p(n | m) = sum_q omega_q * p(n | m; tau_0(x_q))          概率论意义的 Gaus
 
 **输出。** 曝光结束时每个颗粒的潜影大小取 `n = max(k1, k2)`。显影前的存放时间远长于 `tau_0`，单原子全部衰减，所以 `n = 1` 并入 `n = 0`（稳定团簇的退化不建模）。`cluster_distribution` 返回长 `n_cap + 1` 的向量，第 1 项恒为 0，其余各项之和为 1。可显影性不在这里判定：显影用整个分布算引发风险，所以不同显影液对"最小可显影团簇"的不同要求由显影动力学产生。
 
+**颗粒间的效率离散（可选）。** 同一尺寸档里各颗粒的效率也可以不同：单颗粒的 `logit eta` 服从正态分布，均值 `logit eta_c`，标准差 `sigma_eta`（字段 `efficiency_sigma`），所以没有颗粒的效率超过 1。分布在 ±6 个标准差内取 97 个等距节点，`p(n | m)` 是各节点的加权平均。`sigma_eta = 0` 或字段缺省时只有一个效率。
+
+**上限以上的团簇尺寸。** 链在 `n_cap` 处停止计数，但到达该位点的每个电子仍使团簇多一个原子，而显影的引发风险随团簇尺寸继续上升（4.6）。所以表还要回答"到了上限的颗粒，团簇有多大"。`sizes=True` 时，到达上限的颗粒按团簇的平均尺寸分到 13 个尺寸节点上（表的列数由 `n_cap + 1` 变为 `n_cap + 13`）：
+
+```
+n_j = n_cap r_j ,   r_j ∈ {1, 2^(1/3), 2, 4, …, 2^9, 2^(10−1/3), 2^10}
+主位点到达上限的颗粒（概率 P1）：            <n> = n_cap + nu q1 T1 / P1 ,   T1 = ∫_0^t_exp P(k1 = n_cap) dt
+主位点未到、竞争位点到达上限（概率 (1−P1) P2）：  <n> = n_cap + nu q2 T2 / P2
+x = <n>/n_cap − 1 ,   r = 1 + x / √(1 + (x/x_max)²) ,   x_max = 2^10 − 1
+```
+
+`<n>` 的式子是恒等式：不设上限的链里 `E[(k − n_cap)+] = nu q ∫ P(k ≥ n_cap) dt`，右边的积分正是设了上限的链在上限处的停留时间 `T`，它与矩阵指数在同一次计算里得到（链块旁带一行积分行，各项同样非负）。`r` 的式子让平均尺寸平滑地趋于最后一个节点（5120 个原子），在节点范围内部等于 `1 + x`。一组颗粒的概率按 `ln r` 上的三次 B 样条权重分到相邻节点（结点相隔一个倍频程，两端为重结点）：权重非负、和为 1、二阶连续，节点上 `ln n` 的加权平均等于 `ln(n_cap r)`，`r = 1` 时全部落在第一个节点。对 `tau_0` 节点和效率节点的平均是线性的，先分配再平均。
+
+这是近似：每组颗粒只保留团簇尺寸的条件平均值，组内的分布由样条权重代替。对幂律风险 `r^a`，权重的展宽使节点范围内部的平均风险偏高约 `a² (ln 2)² / 6`（`a = 2/3` 时约 3.6 %）；统计模式和显微镜模式读同一张表，标定也在这张表上做，所以这个偏差进了标定值，不造成两种模式之间的差别。
+
 **查找表。** 每帧的 `t_exp` 固定，每个尺寸档建一张表：`log10 m` 在 [−6, 4] 上等距 201 个节点，存 `p(n | m)`。查表时在 `log10 m` 上用三次样条（not-a-knot）插值，表外取端点，负值截到 0 后重新归一；`m = 0` 取第一个节点。表只依赖胶片参数与 `t_exp`，与化学无关。表的缓存由调用者负责。
 
 **倒易律失效如何产生。**
@@ -458,6 +473,7 @@ p(n | m) = sum_q omega_q * p(n | m; tau_0(x_q))          概率论意义的 Gaus
 | 符号 | 字段 | 单位 | 类别 | 说明 |
 |------|------|------|------|------|
 | η_0 | `efficiency` | 1 | fitted | 待拟合 |
+| σ_η | `efficiency_sigma` | 1 | fitted（缺省 0） | 颗粒间 `logit eta` 的标准差；规格的参数表里没有 |
 | ξ_η | `efficiency_size_exponent` | 1 | assumed（缺省 0） | 档的效率随直径的指数 |
 | τ_0,med | `tau0_median` | s | fitted | 允许 ∞（无衰减） |
 | σ_τ | `tau0_sigma_ln` | 1 | fitted | 对数标准差 |
@@ -467,7 +483,7 @@ p(n | m) = sum_q omega_q * p(n | m; tau_0(x_q))          概率论意义的 Gaus
 | n_cap | `cluster_cap` | 1 | assumed（5） | ≥ 2 |
 | T_exp | — | C | assumed（23） | 曝光温度，见 `meta["exposure"]` |
 
-数值参数：表节点数 201，Gauss–Hermite 节点数 `quadrature` 缺省 9。
+数值参数：表节点数 201，Gauss–Hermite 节点数 `quadrature` 缺省 9，效率节点 97 个（`EFFICIENCY_NODES`），尺寸节点覆盖 10 个倍频程（`SIZE_OCTAVES`，13 个节点）。
 
 限制情形与测试：
 
@@ -485,6 +501,11 @@ p(n | m) = sum_q omega_q * p(n | m; tau_0(x_q))          概率论意义的 Gaus
 | `test_gauss_hermite_converged_small_spread` | `sigma_tau = 0.5` 时 9 节点与 21 节点之差 ≤ 1e-5 |
 | `test_latent_table_interpolation` | 表中点的插值与直接计算之差 ≤ 1e-4 |
 | `test_latent_table_deterministic`、`test_latent_table_build_time` | 逐位可复现；K = 6、201 节点、9 个求积点在一个核上不到 1 s |
+| `test_site_saturation_gives_the_mean_size_of_the_uncapped_chain`、`test_sizes_match_the_uncapped_two_site_chain` | 停留时间给出的平均尺寸等于不设上限的链（上限取 160、1400 作参照）的条件平均 |
+| `test_size_node_weights_are_clamped_cubic_b_splines`、`test_size_node_weights_are_a_partition_with_the_right_mean` | 权重与 SciPy 的 B 样条一致；非负、和为 1、`ln n` 的平均正确 |
+| `test_sizes_leave_the_small_clusters_unchanged`、`test_sizes_follow_the_electron_count_and_clamp` | 上限以下的各列不变；无衰减时平均尺寸等于泊松条件平均，远超节点范围时全部落在最后一个节点 |
+| `test_sizes_with_efficiency_spread_are_the_average_over_the_grains` | 有效率离散时，带尺寸的分布是各效率节点的加权平均 |
+| `test_latent_table_with_sizes`、`test_latent_table_sizes_build_time` | 带尺寸的表：小团簇各列与不带尺寸的表一致，插值与直接计算之差 ≤ 2e-4，建表不到 1 s |
 
 没有达到规格要求的一项：`test_gauss_hermite_converged` 要求 `sigma_tau ≤ 4` 时 9 节点与 21 节点之差 ≤ 1e-5，实测达不到（`sigma_tau` 为 1、2、3、4 时分别约 1.4e-4、5.9e-3、2.0e-2、3.5e-2；21 节点在 4 时本身离收敛也有约 9.4e-3），该测试被标为预期失败。原因是衰减的转折在 `x` 上只有约 `1/sigma_tau` 宽。后果：`sigma_tau` 较大时（标定里 `sigma_tau` 的先验上界到 4），9 个求积点给出的 `p(n | m)` 可能有百分之几的误差，这是个有待处理的数值缺陷。
 
@@ -634,9 +655,11 @@ Phi_b(x) = sum_r C_r(x) * Q_r,b ,     r = 1 … R    （RGB 场景 R = 3）
 
 ```
 λ̃_z = Σ_i λ0_i A_i(T) θ_i exp(−|z_i| (u_gel √(I_ref/I) + u_X θ_X))      [s^-1]
-h_0 = h_fog;  h_n = exp(−u_LI (n_sat − n)) exp(−ζ_s [SO₃²⁻]_bulk / (1 mol/L))   (2 ≤ n < n_sat);  h_n = 1  (n ≥ n_sat)
+h_0 = h_fog;  h_n = exp(−u_LI (n_sat − n)) exp(−ζ_s [SO₃²⁻]_bulk / (1 mol/L))   (2 ≤ n < n_sat);  h_n = (n / n_sat)^a  (n ≥ n_sat)
 F_c,z = Σ_n p_c,z(n) (1 − exp(−h_n Λ_z)),   dΛ_z/dt = λ̃_z
 ```
+
+**风险随团簇尺寸上升。** 规格 2.4.2 让风险在 `n_sat` 处饱和（`h_n = 1`）。这样曝光充足的颗粒，诱导期不再随曝光缩短，模拟的一族特性曲线随显影时间近似整体平移；Kodak 的 Tri-X 配 D-76 曲线则是趾部随时间增长得比肩部快得多（6 到 12 分钟，净密度在 log H = −2.6 处增到 4.3 倍，在 +0.2 处 1.7 倍）。现在 `n ≥ n_sat` 时风险按 `(n / n_sat)^a` 继续上升，`a` 是 `latent.size_exponent`，对所有显影液共用、参与标定；`a = 2/3` 相当于风险正比于致密银团簇的表面积，`a = 0` 回到规格的饱和形式。`n` 取潜影表的尺寸节点（4.3），所以核的团簇下标是 `n ∈ {0, 2, …, n_cap − 1}` 加 13 个尺寸节点，`N_n = 17`（`a = 0` 时表不带尺寸，`N_n = 5`）。`h_fog` 仍以 `n_sat` 个原子的中心的风险为 1 计量，这个参考值现在是可显影中心里最小的，所以 `h_fog` 的上界由规格的 0.1 放宽到 1。
 
 **吸附（竞争 Langmuir–Hinshelwood，加 ETA 周转）。** `a_i = α_i,act(pH) C_i` 是活性形态浓度；E 取电子传递剂，R 取再生剂（角色 `eta`、`regenerator`、`single`）：
 
@@ -775,7 +798,10 @@ D_Π  = −log10( Σ_b Π_b T_b / Σ_b Π_b )
 | `r_CP` | `physical_covering_ratio` | assumed 0.5 |
 | `CP_hal` | `halide_density` | assumed 0.3，只在定影不足时起作用 |
 | `D_dye,b` | `dye_density` | assumed 0 |
-| `D_base`（135 灰片基）、120 背涂层 | 片基层 `grey_density`、`backing_density` | assumed 0.10、0.5（背涂层在冲洗中去除，不计） |
+| `D_base` 的灰染料（135 灰片基）、120 背涂层 | 片基层 `formats.<画幅>.grey_density`、`backing_density` | Tri-X 135 的灰染料 fitted（占位 0.10，区间 0–0.2），T-Max 取 assumed 0.10；背涂层 0.5 在冲洗中去除，不计 |
+| `D_base` 的无银胶片密度 | 片基层 `clear_density` | fitted（占位 0.075，区间 0–0.15）；缺省 0 |
+
+`D_base = clear_density + grey_density`（`Material.base_density`）。`clear_density` 是冲洗后不含银、不含灰染料的胶片本身的密度：两个空气界面的反射（折射率 1.5 时约 0.035）加片基和明胶，对所有画幅相同；它只进读出，不进曝光时的光传输（灰染料两处都进）。规格 2.5.2 没有这一项，所以 120 画幅的零曝光密度只能来自灰雾；Kodak 的 Tri-X 120 曲线左端在 6 至 12 分钟是 0.16 至 0.21，按显影时间外推到零约 0.11，纯灰雾给不出这个常数项。两种画幅的左端一起定出 `clear_density` 和 135 的灰染料密度，所以 Tri-X 两个都拟合，只有一种画幅参考曲线的 T-Max 100 只拟合 `clear_density`。标准扫描的反相规则里减去的片基密度同样是 `D_base`。
 
 限制情形与测试：
 
@@ -786,6 +812,7 @@ D_Π  = −log10( Σ_b Π_b T_b / Σ_b Π_b )
 | `test_covering_power_law` | `CP_c` 的尺寸律 |
 | `test_transmittance_factorisation` | 中性介质下 `T_b` 与波段无关，视觉密度等于 Type 2 密度 |
 | `test_product_density_independent_of_window` | 像素的值与窗口无关 |
+| `test_base_density_adds_the_clear_film_to_the_grey_dye` | `D_base` 等于无银胶片密度加该画幅的灰染料密度 |
 
 `EmulsionState` 读写：读 `emulsion/silver`、`silver_physical`、`halide`、`residual_dye` 与片基层；不写（返回数组）。不物理之处：`D_Ag` 最接近漫射密度，所有标定都在漫射视觉密度上进行；`CP_ref` 与涂银量只以乘积决定最大密度，涂银量还决定银浓度与耗尽，标定中可能不可辨识。
 
