@@ -937,6 +937,7 @@ RMS 颗粒度 = 1000 σ_D（净密度 1.0、48 µm 孔径）
 MTF：H(x) = H₀(1 + m cos 2πx/Λ)，m = 0.4，由有效曝光反查；MTF = 100 (a₁/a₀)/m
         标定中用小信号柱对：MTF(ν) = 100 (D_a − D_b)(ν) / (D_a0 − D_b0)，ε = 1e-3
 倒易律：Δstops = log2(H(t)/H(t_ref)),  t_ref = 1/100 s
+        标定只读 Δstops（`development_change=False`），不模拟显影时间变化那一列的 CI 序列
 光谱感光度：log S = −log10 E_b，E_b = N_b (h c/λ_b) 1e7 1e8 [erg/cm²]
 ```
 
@@ -1008,6 +1009,8 @@ r_先验 = (θ − μ)/τ，r_罚 = max(0, A_550 − 0.6, 0.2 − A_550)/0.02，
 `EmulsionState` 读写：不读不写状态；标定通过 `LibraryOverlay` 在内存里覆盖参数，不写磁盘，直到 `write_back`。
 
 不物理之处：整套流程在这份文档写作时从未对真实数据跑过，见第 5 节；只有一个 Carlton & Crabtree 比色 pH 锚点是结构化数据，一个成员时 `δ_CC` 把它精确吸收，所以该系列没有信息；`PAIR_METRICS` 还没有按参考数据能否夹住 `ΔD = 0.80` 剪枝；MTF "尾段"按规则在数字化曲线上算出约 24（Tri-X）与约 50 c/mm（T-Max），规格正文写的是约 10 与 19 c/mm，代码按规则走。
+
+**测试用的数据根。** 测试集不直接读 `data/` 里会被标定改写的值。`tests/conftest.py` 在会话开始时把 `data/` 拷到临时目录（不带 `calibration/`），再用 `tests/prior_data/` 里的六个文件（`chemistry/kinetics.yaml`、三种带拟合配料量的显影液、两种胶片；内容是任何标定之前的状态）覆盖同名文件，并把这个目录设为 `$DARKROOM_ATLAS_DATA`。这样检验机理的测试钉住的数字不随每次重新标定而变。检查数据文件本身的测试（`tests/data`，写回前后两种状态都成立）、跨模式闸门和 `test_packaged_film_develops_a_strip` 用 `packaged_root` 夹具读现在的 `data/`。胶片或显影液文件的结构改动要同时改 `tests/prior_data/` 里的对应文件。
 
 ### 4.13 各阶段读写的状态字段
 
