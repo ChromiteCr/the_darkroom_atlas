@@ -126,22 +126,24 @@ def test_micro_granularity_rejects_bad_condition(ctx):
 # --- cross-mode test ----------------------------------------------------------------------
 
 
+def _unreachable(film: str, top: float):
+    return pytest.mark.xfail(
+        strict=True,
+        reason=f"{film} at prior parameters tops out at net density ~{top} even with the test "
+        "kinetics and 15 min development; needs the calibrated film (D1e)",
+    )
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize(
     ("film", "density"),
     [
         (T_MAX, 0.3),
         (T_MAX, 1.0),
+        pytest.param(T_MAX, 2.0, marks=_unreachable("T-Max", 1.3)),
         (TRI_X, 0.3),
-        pytest.param(
-            TRI_X,
-            1.0,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="Tri-X at prior parameters tops out at net density ~0.57 even with the "
-                "test kinetics and 15 min development; needs the calibrated film (D1e)",
-            ),
-        ),
+        pytest.param(TRI_X, 1.0, marks=_unreachable("Tri-X", 0.57)),
+        pytest.param(TRI_X, 2.0, marks=_unreachable("Tri-X", 0.57)),
     ],
 )
 def test_micro_vs_statistical_granularity(patched, ctx, film, density):
