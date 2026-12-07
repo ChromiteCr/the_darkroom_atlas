@@ -449,6 +449,9 @@ def micro_granularity(
     nan = GranularityResult(math.nan, math.nan, math.nan, math.nan, 0)
     if not math.isfinite(h):
         return nan
+    # The column below mirrors sensitometer._developed (which returns states, not the cell
+    # histories); tests/micro/test_cross_mode.py::test_micro_granularity_same_column_as_
+    # statistical checks in the default suite that both modes read the same net density.
     film = sen._film(condition, ctx)
     unit = sen.photons_per_lux_s(condition.illuminant, ctx.grid)
     ev, es = sen._exposures(film, (h * unit)[None, :])  # the patch column and a zero column
