@@ -166,6 +166,21 @@ def test_transmittance_factors_fields(film):
     )
 
 
+def test_base_density_adds_the_clear_film_to_the_grey_dye():
+    """D_base = clear film (surface reflections and support, every format) + grey dye."""
+    clear = syn.material(clear_density=0.06)
+    assert clear.base_density("120") == 0.06
+    assert clear.base_density("135") == pytest.approx(0.16, rel=1e-15)
+    assert syn.material().base_density("135") == 0.10  # no clear density: grey dye only
+    with pytest.raises(ValueError, match="format"):
+        clear.base_density("220")
+    for fmt, expected in (("120", 0.06), ("135", 0.16)):
+        factors = transmittance_factors(
+            _random_state(clear, film_format=fmt), slice(0, 2), slice(0, 2)
+        )
+        np.testing.assert_allclose(factors.base_density, expected, rtol=1e-15)
+
+
 def test_product_density_with_dye(film):
     # A non-uniform residual dye with a band-dependent dye density, against the direct sum.
     s = _random_state(film)

@@ -60,21 +60,13 @@ def scan_inversion(d_scan: np.ndarray, base: float) -> np.ndarray:
 
 
 def base_density(state: EmulsionState) -> float:
-    """``D_g`` of the run's film format (``meta["exposure"]["film_format"]``, else default)."""
+    """``D_g``: base density (clear film plus grey dye) of the run's film format
+    (``meta["exposure"]["film_format"]``, else the material's default)."""
     exposure = state.meta.get("exposure")
     film_format = None if exposure is None else exposure.get("film_format")
     if film_format is None:
         film_format = state.material.default_format
-    formats = state.material.formats
-    if film_format not in formats:
-        raise ValueError(
-            f"material {state.material.id!r}: unknown film format {film_format!r}; available: "
-            f"{', '.join(formats) or '(none)'}"
-        )
-    value = formats[film_format].grey_density.to("1")
-    if np.ndim(value) != 0:
-        raise ValueError(f"material {state.material.id!r}: grey_density must be one value")
-    return float(value)
+    return state.material.base_density(film_format)
 
 
 @register_readout("scan_standard")

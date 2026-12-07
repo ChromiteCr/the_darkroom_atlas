@@ -37,6 +37,7 @@ from darkroom_atlas.develop.ensemble import (
 from darkroom_atlas.develop.grid import column_grid
 from darkroom_atlas.develop.schedule import Schedule, agitation_periods, step_schedule
 from darkroom_atlas.emulsion.classes import M_AG
+from darkroom_atlas.latent.chain import size_node_ratios
 
 
 def _load_helpers():
@@ -133,7 +134,12 @@ def test_film_column_model_arrays(film_cal, film_material, kin_d76, d76):
     # Spec D1 2.4.2: hazards with the bath's free sulfite.
     free = ens._free_sulfite_bath(d76)
     assert 0.0 < free < d76.total("sulfite")
-    np.testing.assert_array_equal(film_cal.hazards, cluster_hazards(kin_d76, 1e-3, 5, free))
+    # The data file has a size exponent, so the table resolves the sizes above the cap.
+    assert kin_d76.size_exponent > 0.0
+    ratios = film_cal.latent.size_ratios
+    np.testing.assert_array_equal(ratios, size_node_ratios())
+    assert film_cal.latent.probabilities.shape[2] == 5 + ratios.size
+    np.testing.assert_array_equal(film_cal.hazards, cluster_hazards(kin_d76, 1e-3, 5, free, ratios))
     assert film_cal.fog_ratio == 1e-3
     # Spec D1 2.3.7: D(20 C, I) = D_w / (1 + b_eta I).
     k = d76.component_ids.index("hydroquinone")

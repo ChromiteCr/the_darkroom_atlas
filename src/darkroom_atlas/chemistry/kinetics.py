@@ -111,7 +111,9 @@ class Kinetics:
     the halide adsorption constants at the solution temperature (``Delta H_Br``, spec D1
     2.4.5). ``u_gel`` is the gelatin barrier at I = 1 mol/L, i.e. the file value times
     ``sqrt(I_ref / (1 mol/L))``, so that the barrier is ``u_gel / sqrt(I)`` with I in mol/L
-    (spec D1 2.4.2). Arrays are read-only.
+    (spec D1 2.4.2). ``size_exponent`` is ``a`` of ``h_n = (n / n_sat)**a`` for centres of
+    ``n >= n_sat`` atoms (:func:`cluster_hazards`); 0 saturates the hazard at ``n_sat``.
+    Arrays are read-only.
     """
 
     agent_ids: tuple[str, ...]
@@ -132,6 +134,7 @@ class Kinetics:
     solvent: SolventParams
     transport: TransportParams
     gelatin: GelatinParams
+    size_exponent: float = 0.0
 
     def __post_init__(self) -> None:
         a = len(self.agent_ids)
@@ -160,7 +163,7 @@ class Kinetics:
             raise ValueError("k_des must be finite and > 0 for every ETA and single agent")
         if not np.all(np.isfinite(self.k_reg[~etas]) & (self.k_reg[~etas] >= 0.0)):
             raise ValueError("k_reg must be finite and >= 0 for every regenerator")
-        for name in ("K_br", "K_i", "u_gel", "u_halide", "u_li"):
+        for name in ("K_br", "K_i", "u_gel", "u_halide", "u_li", "size_exponent"):
             value = float(getattr(self, name))
             if not (math.isfinite(value) and value >= 0.0):
                 raise ValueError(f"{name} must be finite and >= 0, got {value}")
@@ -251,6 +254,11 @@ def resolve_kinetics(
         solvent=kinetics.solvent,
         transport=kinetics.transport,
         gelatin=kinetics.gelatin,
+        size_exponent=(
+            0.0
+            if kinetics.latent.size_exponent is None
+            else float(kinetics.latent.size_exponent.to("1"))
+        ),
     )
 
 
@@ -376,19 +384,30 @@ def silver_saturation(
 
 
 def cluster_hazards(
-    kin: Kinetics, fog_ratio: float, cluster_cap: int, free_sulfite_bulk: float
+    kin: Kinetics,
+    fog_ratio: float,
+    cluster_cap: int,
+    free_sulfite_bulk: float,
+    size_ratios: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Cluster factors ``h_n`` for ``n = 0 .. cluster_cap``, shape ``(cluster_cap + 1,)``
-    aligned with the last axis of the latent table (spec D1 2.4.2)::
+    """Cluster factors ``h_n`` aligned with the last axis of the latent table (spec D1 2.4.2,
+    docs/physics.md 4.6)::
 
         h_0 = h_fog
         h_n = exp(-u_LI (n_sat - n)) exp(-zeta_s [SO3 2-]_bulk / (1 mol/L))   (n < n_sat)
-        h_n = 1                                                               (n >= n_sat)
+        h_n = (n / n_sat)**a                                                  (n >= n_sat)
 
-    ``free_sulfite_bulk`` is the initial free SO3 2- of the bath (mol/L). ``n = 1`` (no
-    stable centre; its latent probability is 0) takes the ``n < n_sat`` formula. The top bin
-    ``n = cluster_cap`` holds every larger cluster and takes the value at ``cluster_cap``.
-    Read-only.
+    with ``a = kin.size_exponent``: above ``n_sat`` the hazard follows the size of the latent
+    image (``a = 0`` saturates it at 1). ``free_sulfite_bulk`` is the initial free SO3 2- of
+    the bath (mol/L). ``n = 1`` (no stable centre; its latent probability is 0) takes the
+    ``n < n_sat`` formula.
+
+    Without ``size_ratios`` the result has shape ``(cluster_cap + 1,)`` for ``n = 0 ..
+    cluster_cap``; the top bin holds every larger cluster and takes the value at
+    ``cluster_cap``. With ``size_ratios`` ``(J,)`` (``LatentTable.size_ratios``: increasing,
+    first >= 1) the top bin is replaced by the size nodes ``n_j = cluster_cap * ratio_j``:
+    shape ``(cluster_cap + J,)``, entries ``cluster_cap + j`` from the same formulas at
+    ``n_j``. Read-only.
     """
     if isinstance(cluster_cap, bool) or not isinstance(cluster_cap, (int, np.integer)):
         raise ValueError(f"cluster_cap must be an integer >= 2, got {cluster_cap!r}")  # noqa: TRY004
@@ -401,14 +420,27 @@ def cluster_hazards(
     sulfite = float(free_sulfite_bulk)
     if not (math.isfinite(sulfite) and sulfite >= 0.0):
         raise ValueError(f"free_sulfite_bulk must be finite and >= 0, got {free_sulfite_bulk}")
+    if size_ratios is None:
+        sizes = np.arange(1, cap + 1, dtype=np.float64)
+    else:
+        ratios = np.asarray(size_ratios, dtype=np.float64)
+        if (
+            ratios.ndim != 1
+            or ratios.size < 1
+            or not np.all(np.isfinite(ratios))
+            or ratios[0] < 1.0
+            or np.any(np.diff(ratios) <= 0.0)
+        ):
+            raise ValueError("size_ratios must be 1-D, finite, increasing and >= 1")
+        sizes = np.concatenate([np.arange(1, cap, dtype=np.float64), cap * ratios])
     zeta = float(kin.solvent.latent_attrition.to("1"))
     attrition = math.exp(-zeta * sulfite / _SULFITE_UNIT)
-    h = np.empty(cap + 1)
+    h = np.empty(sizes.size + 1)
     h[0] = fog
-    for size in range(1, cap + 1):
+    for i, size in enumerate(sizes.tolist(), start=1):
         if size >= kin.n_sat:
-            h[size] = 1.0
+            h[i] = (size / kin.n_sat) ** kin.size_exponent
         else:
-            h[size] = math.exp(-kin.u_li * (kin.n_sat - size)) * attrition
+            h[i] = math.exp(-kin.u_li * (kin.n_sat - size)) * attrition
     h.flags.writeable = False
     return h

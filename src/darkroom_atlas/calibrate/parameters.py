@@ -54,6 +54,7 @@ from pydantic import BaseModel
 
 from darkroom_atlas.data.library import DataError, DataNotFound, Kind, Library
 from darkroom_atlas.data.models import (
+    BaseLayer,
     Bath,
     CalibrationRecord,
     EmulsionLayer,
@@ -204,11 +205,13 @@ _DYE_BAND = (("amplitude", "linear"), ("peak_wavenumber", "linear"), ("width", "
 
 # Stage C (per film), in the order of the spec D1 7.1 block F row. "d_50" stands for
 # grain.mean_diameter, or the aspect ratio for tabular grains; "s_abs" for the calibration-only
-# scale. Tabular grains add grain.thickness at the end.
+# scale. Tabular grains add grain.thickness at the end. latent.efficiency_sigma (the spread of
+# the efficiency between grains, docs/physics.md 4.3) is an addition to the spec's row.
 _FILM_BLOCK = (
     ("d_50", "log10"),
     ("grain.sigma_log", "linear"),
     ("latent.efficiency", "logit"),
+    ("latent.efficiency_sigma", "linear"),
     ("development.covering_power", "linear"),
     ("grain.silver_coverage", "log10"),
     ("development.fog_hazard_ratio", "log10"),
@@ -223,6 +226,8 @@ _FILM_BLOCK = (
 _TABULAR_EXTRA = (("grain.thickness", "linear"),)
 
 # Stage D: developing-agent constants (spec D1 7.1 block C), shared chemistry, nuisances.
+# latent.size_exponent (the hazard above n_sat, docs/physics.md 4.6) is an addition to the
+# spec's row.
 _AGENT_FIELDS = (
     ("metol", ("k_et", "K_ads", "lambda0", "k_des", "activation_energy")),
     ("hydroquinone", ("k_et", "K_ads", "lambda0", "k_reg", "activation_energy")),
@@ -235,6 +240,7 @@ _SHARED_CHEMISTRY = (
     ("barriers.u_gel", "linear"),
     ("barriers.u_halide", "linear"),
     ("latent.u_li", "linear"),
+    ("latent.size_exponent", "linear"),
     ("solvent.latent_attrition", "linear"),
     ("solvent.k_diss", "log10"),
     ("solvent.c_sat_ref", "log10"),
@@ -691,6 +697,25 @@ def _stage_c(library: Library, film: str) -> list[ParameterSpec]:
             continue
         path = "grain.mean_diameter" if key == "d_50" else key
         specs.append(_data_spec(library, f"{prefix}.{path}", transform, "F", "C"))
+    specs += _base_specs(library, film, material)
+    return specs
+
+
+def _base_specs(library: Library, film: str, material: Material) -> list[ParameterSpec]:
+    """Base densities of ``film`` that its file gives a prior: the clear-film density and the
+    grey dye of each such format (docs/physics.md 4.7). They set the level of the unexposed
+    film, which the left ends of the reference curves fix; an addition to spec D1 7.1."""
+    specs = []
+    for layer in material.layers:
+        if not isinstance(layer, BaseLayer):
+            continue
+        prefix = f"{_file_id(library, 'material', film)}:{layer.id}"
+        if layer.clear_density is not None and layer.clear_density.prior is not None:
+            specs.append(_data_spec(library, f"{prefix}.clear_density", "linear", "F", "C"))
+        for fmt, entry in layer.formats.items():
+            if entry.grey_density.prior is not None:
+                name = f"{prefix}.formats.{fmt}.grey_density"
+                specs.append(_data_spec(library, name, "linear", "F", "C"))
     return specs
 
 

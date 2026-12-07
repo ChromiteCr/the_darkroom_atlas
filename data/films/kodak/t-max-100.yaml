@@ -73,6 +73,7 @@ layers:
       psf_length: {value: 0.95, unit: um, source: assumed, bounds: [0.3, 1.6], prior: uniform, note: "PLACEHOLDER; arithmetic midpoint of the spec D1 2.1.8 bounds; upper bound from the OPT 2.4 tail fit"}
     latent:
       efficiency: {value: 0.525, unit: "1", source: assumed, bounds: [0.05, 1.0], prior: uniform, note: "PLACEHOLDER; arithmetic midpoint of the spec D1 2.2.7 bounds; LAT 1.2, 1.4"}
+      efficiency_sigma: {value: 1.0, unit: "1", source: assumed, bounds: [0.0, 2.0], prior: uniform, note: "PLACEHOLDER; arithmetic midpoint of the bounds; log-normal spread (sigma of ln) of the efficiency between grains of one size, not in the spec D1 2.2.7 table; docs/physics.md 4.3"}
       efficiency_size_exponent: {value: 0.0, unit: "1", source: assumed, bounds: [-1.0, 1.0], note: "spec D1 2.2.7: 0 unless identifiable; LAT 1.3(d)"}
       tau0_median: {value: 0.89, unit: s, source: assumed, bounds: [0.05, 10.0], prior: lognormal, note: "PLACEHOLDER; geometric midpoint of LAT 1.4 range 0.2-4 s (spec D1 2.2.7)"}
       tau0_sigma_ln: {value: 2.0, unit: "1", source: assumed, bounds: [0.0, 4.0], prior: uniform, note: "PLACEHOLDER; arithmetic midpoint of the spec D1 2.2.7 bounds; Katz 1949 needs a trap-depth distribution, LAT 1.2"}
@@ -81,7 +82,7 @@ layers:
       hole_attack: {value: 0.0, unit: "1", source: assumed, bounds: [0.0, 1.0], note: "spec D1 2.2.7; LAT 1.3(b)"}
       cluster_cap: 5
     development:
-      fog_hazard_ratio: {value: 3.1622776601683794e-4, unit: "1", source: assumed, bounds: [1.0e-6, 0.1], prior: lognormal, note: "PLACEHOLDER; geometric midpoint of the spec D1 2.4.11 log prior; KIN 1.8"}
+      fog_hazard_ratio: {value: 1.0e-3, unit: "1", source: assumed, bounds: [1.0e-6, 1.0], prior: lognormal, note: "PLACEHOLDER; geometric midpoint of the bounds; relative to the hazard of a centre of n_sat atoms; the spec D1 2.4.11 upper bound 0.1 is widened to 1 because that reference hazard is the smallest of the developable centres once the hazard rises with size (docs/physics.md 4.6); KIN 1.8"}
       covering_power: {value: 0.6, unit: 1/(g/m2), source: assumed, bounds: [0.3, 1.0], prior: uniform, note: "PLACEHOLDER; prior centre named in spec D1 6.6 (stated there for Tri-X, used for both films); OPT 4.2"}
       covering_power_size_exponent: {value: 0.5, unit: "1", source: assumed, bounds: [0.0, 1.0], note: "CP falls with grain size, OPT 4.2; spec D1 2.5.3"}
       physical_covering_ratio: {value: 0.5, unit: "1", source: assumed, bounds: [0.2, 1.0], note: "OPT 4.2 point 3; spec D1 2.5.3"}
@@ -92,6 +93,7 @@ layers:
     id: base
     material: cellulose triacetate
     refractive_index: {value: 1.48, unit: "1", source: literature, ref: "US 6,398,371 B1; OPT 1.1", bounds: [1.47, 1.48]}
+    clear_density: {value: 0.075, unit: "1", source: assumed, bounds: [0.0, 0.15], prior: uniform, note: "PLACEHOLDER; arithmetic midpoint of the bounds; density of the processed film without silver and grey dye: two surface reflections (about 0.035 at index 1.5) plus support and gelatin; not in the spec D1 2.1.8 table; docs/physics.md 4.7"}
     formats:
       "135":
         thickness: {value: 127.0, unit: um, source: datasheet, ref: "F-32 (2002) p. 26: 5-mil (0.13 mm) acetate for T-Max 100 135; OPT 1.2"}

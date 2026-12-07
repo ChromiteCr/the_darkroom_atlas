@@ -47,9 +47,13 @@ _COMMON_FITTED = {
     "optics.scattering_550": ((0.05, 0.4), "uniform"),
     "optics.psf_weight": ((0.0, 1.0), "uniform"),
     "latent.efficiency": ((0.05, 1.0), "uniform"),
+    # Not in the spec's tables: the spread of the efficiency between grains (docs/physics.md 4.3).
+    "latent.efficiency_sigma": ((0.0, 2.0), "uniform"),
     "latent.tau0_sigma_ln": ((0.0, 4.0), "uniform"),
     "latent.ionic_time": ((1.0e-7, 1.0e-4), "lognormal"),
-    "development.fog_hazard_ratio": ((1.0e-6, 1.0e-1), "lognormal"),
+    # Upper bound 1 instead of the spec's 0.1: the reference hazard is that of a centre of
+    # n_sat atoms, the smallest of the developable ones (docs/physics.md 4.6).
+    "development.fog_hazard_ratio": ((1.0e-6, 1.0), "lognormal"),
     "development.covering_power": ((0.3, 1.0), "uniform"),
 }
 FITTED = {

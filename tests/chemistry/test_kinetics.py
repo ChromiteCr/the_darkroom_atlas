@@ -22,6 +22,7 @@ from darkroom_atlas.chemistry.solution import working_solution
 from darkroom_atlas.chemistry.species import GAS_CONSTANT
 from darkroom_atlas.data.library import Library
 from darkroom_atlas.data.provenance import Quantity
+from darkroom_atlas.latent.chain import size_node_ratios
 
 
 @pytest.fixture(scope="module")
@@ -530,9 +531,68 @@ def test_cluster_hazards_values(kin_d76, kfile):
     for n in (1, 2, 3, 4):
         assert h[n] == pytest.approx(math.exp(-u_li * (5 - n)) * math.exp(-zeta * 0.7), rel=1e-15)
     assert h[5] == 1.0
-    longer = cluster_hazards(kin_d76, 0.0, 8, 0.0)
+    longer = cluster_hazards(dataclasses.replace(kin_d76, size_exponent=0.0), 0.0, 8, 0.0)
     np.testing.assert_array_equal(longer[5:], 1.0)
     assert longer[0] == 0.0
+
+
+def test_resolve_reads_the_size_exponent(kfile, d76, species, kin_d76):
+    assert kfile.latent.size_exponent is not None
+    assert kin_d76.size_exponent == kfile.latent.size_exponent.value
+    assert resolve_kinetics(_with(kfile, "latent", "size_exponent", 0.4, "1"), d76, species)
+    absent = kfile.model_copy(
+        update={"latent": kfile.latent.model_copy(update={"size_exponent": None})}
+    )
+    assert resolve_kinetics(absent, d76, species).size_exponent == 0.0
+    for bad in (-0.1, math.nan, math.inf):
+        with pytest.raises(ValueError, match="size_exponent"):
+            dataclasses.replace(kin_d76, size_exponent=bad)
+
+
+def test_cluster_hazards_keep_rising_above_n_sat(kin_d76):
+    """h_n = (n / n_sat)**a for n >= n_sat (docs/physics.md 4.6): the hazard follows the size
+    of the latent image; the ladder below n_sat does not change."""
+    kin = dataclasses.replace(kin_d76, size_exponent=0.7)
+    flat = dataclasses.replace(kin_d76, size_exponent=0.0)
+    h = cluster_hazards(kin, 1e-3, 8, 0.3)
+    for n in (5, 6, 7, 8):
+        assert h[n] == pytest.approx((n / 5.0) ** 0.7, rel=1e-15)
+    np.testing.assert_array_equal(h[:5], cluster_hazards(flat, 1e-3, 8, 0.3)[:5])
+
+
+def test_cluster_hazards_with_size_nodes(kin_d76):
+    ratios = size_node_ratios()
+    kin = dataclasses.replace(kin_d76, size_exponent=0.7)
+    h = cluster_hazards(kin, 1e-3, 5, 0.3, size_ratios=ratios)
+    assert h.shape == (5 + ratios.size,) and not h.flags.writeable
+    np.testing.assert_array_equal(h[:5], cluster_hazards(kin, 1e-3, 5, 0.3)[:5])
+    np.testing.assert_allclose(h[5:], ratios**0.7, rtol=1e-15, atol=0)
+    assert h[5] == 1.0
+    # Exponent 0: every node is the old top bin.
+    flat = dataclasses.replace(kin_d76, size_exponent=0.0)
+    np.testing.assert_array_equal(cluster_hazards(flat, 1e-3, 5, 0.3, size_ratios=ratios)[5:], 1.0)
+    # Nodes smaller than n_sat stay on the ladder.
+    kin7 = dataclasses.replace(kin, n_sat=7)
+    low = cluster_hazards(kin7, 0.0, 5, 0.3, size_ratios=np.array([1.0, 1.2, 2.0]))
+    attrition = math.exp(-float(kin7.solvent.latent_attrition.to("1")) * 0.3)
+    assert low.shape == (8,)
+    assert low[5] == pytest.approx(math.exp(-kin7.u_li * 2.0) * attrition, rel=1e-15)
+    assert low[6] == pytest.approx(math.exp(-kin7.u_li * 1.0) * attrition, rel=1e-13)
+    assert low[7] == pytest.approx((10.0 / 7.0) ** 0.7, rel=1e-15)
+
+
+def test_cluster_hazards_reject_bad_size_ratios(kin_d76):
+    for bad in (
+        np.array([]),
+        np.array([[1.0, 2.0]]),
+        np.array([0.5, 2.0]),
+        np.array([1.0, 1.0]),
+        np.array([1.0, 3.0, 2.0]),
+        np.array([1.0, math.nan]),
+        np.array([1.0, math.inf]),
+    ):
+        with pytest.raises(ValueError, match="size_ratios"):
+            cluster_hazards(kin_d76, 0.0, 5, 0.1, size_ratios=bad)
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -545,7 +605,8 @@ def test_hazards_monotone_in_cluster_size(kin_d76, seed):
     h = cluster_hazards(kin, float(rng.uniform(0.0, 0.1)), cap, float(rng.uniform(0.0, 1.0)))
     # n >= 1; h_0 = h_fog is a separate fog factor and may exceed h_2.
     assert np.all(np.diff(h[1:]) >= 0.0)
-    assert np.all((h[1:] > 0.0) & (h[1:] <= 1.0))
+    assert np.all(h[1:] > 0.0)
+    assert np.all(h[1 : kin.n_sat + 1] <= 1.0)
 
 
 def test_cluster_cap_below_n_sat(kin_d76):

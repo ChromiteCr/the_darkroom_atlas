@@ -50,6 +50,7 @@ layers:
       psf_length: {value: 1.0, unit: um, source: assumed, bounds: [0.3, 1.6]}
     latent:
       efficiency: {value: 0.3, unit: "1", source: assumed, bounds: [0.05, 1.0]}
+      efficiency_sigma: {value: 0.0, unit: "1", source: assumed, bounds: [0.0, 2.0]}
       efficiency_size_exponent: {value: 0.0, unit: "1", source: assumed, bounds: [-1.0, 1.0]}
       tau0_median: {value: 0.3, unit: s, source: assumed, bounds: [0.05, 10.0], prior: lognormal}
       tau0_sigma_ln: {value: 1.0, unit: "1", source: assumed, bounds: [0.0, 4.0]}

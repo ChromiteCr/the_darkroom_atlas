@@ -10,6 +10,7 @@ import pytest
 from darkroom_atlas.data.library import Library
 from darkroom_atlas.emulsion import size_classes
 from darkroom_atlas.latent import ChainParams, LatentTable, cluster_distribution, latent_table
+from darkroom_atlas.latent.chain import SIZE_OCTAVES, size_node_ratios
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "library"
 
@@ -172,3 +173,114 @@ def test_latent_table_rejects_bad_layout():
         LatentTable(np.array([0.0, 1.0, 3.0]), np.full((1, 3, 3), 1.0 / 3.0), 1.0)
     with pytest.raises(ValueError, match="shape"):
         LatentTable(np.array([0.0, 1.0, 2.0]), np.full((1, 4, 3), 1.0 / 3.0), 1.0)
+
+
+# --- grain-to-grain efficiency spread (docs/physics.md 4.3) -----------------------------------
+
+
+@pytest.mark.parametrize("sigma", [0.5, 2.0, 3.5])
+def test_latent_table_with_efficiency_spread(classes, sigma):
+    params = _params(efficiency=0.1, efficiency_sigma=sigma)
+    t = 2e-2
+    table = latent_table(classes, params, t)
+    p = table.probabilities
+    assert p.shape == (classes.count, 201, 6)
+    assert np.all(p >= 0.0)
+    assert np.all(p[..., 1] == 0.0)
+    np.testing.assert_allclose(p.sum(axis=-1), 1.0, rtol=0, atol=1e-12)
+    tails = np.cumsum(p[..., ::-1], axis=-1)[..., ::-1]  # P(n >= r)
+    assert np.diff(tails[..., 2:], axis=1).min() >= -1e-12
+    for c in (0, classes.count // 2, classes.count - 1):
+        for u in (-5.31, -2.07, 0.0, 1.73, 3.99):
+            direct = cluster_distribution(10.0**u, t, params, ecd_um=float(classes.ecd_um[c]))
+            assert np.abs(table.lookup(10.0**u, c) - direct).max() <= 1e-4
+
+
+def test_latent_table_small_spread_is_continuous(classes):
+    """A vanishing spread gives the table without spread (to the spline error)."""
+    none = latent_table(classes, _params(), 1e-2)
+    tiny = latent_table(classes, _params(efficiency_sigma=1e-6), 1e-2)
+    assert np.abs(tiny.probabilities - none.probabilities).max() <= 1e-4
+
+
+def test_latent_table_spread_build_time(classes):
+    """The spread costs less than a second on top of the chain table; best of three."""
+    params = _params(tau0_sigma_ln=3.0, efficiency_sigma=3.0)
+    best = math.inf
+    for _ in range(3):
+        start = time.perf_counter()
+        latent_table(classes, params, 100.0, nodes=201, quadrature=9)
+        best = min(best, time.perf_counter() - start)
+    assert best < 1.0
+
+
+# --- sizes of the clusters at the cap (docs/physics.md 4.3) -------------------------------
+
+
+@pytest.mark.parametrize("sigma", [0.0, 1.0])
+def test_latent_table_with_sizes(classes, sigma):
+    params = _params(efficiency=0.2, efficiency_sigma=sigma)
+    t = 2e-2
+    nodes = SIZE_OCTAVES + 3
+    table = latent_table(classes, params, t, sizes=True)
+    plain = latent_table(classes, params, t)
+    p = table.probabilities
+    assert p.shape == (classes.count, 201, 5 + nodes)
+    assert table.cluster_cap == 5
+    np.testing.assert_array_equal(table.size_ratios, size_node_ratios())
+    assert plain.size_ratios is None
+    assert plain.cluster_cap == 5
+    assert np.all(p >= 0.0)
+    assert np.all(p[..., 1] == 0.0)
+    np.testing.assert_allclose(p.sum(axis=-1), 1.0, rtol=0, atol=1e-12)
+    # The small clusters and the total at the cap are those of the table without sizes. The
+    # two builds agree to rounding times the stiffness of the outer lifetime nodes (the
+    # squaring doubles a rounding difference along the slowest mode each time; about 3e-8
+    # here), not bit for bit.
+    np.testing.assert_allclose(p[..., :5], plain.probabilities[..., :5], rtol=0, atol=2e-7)
+    np.testing.assert_allclose(
+        p[..., 5:].sum(axis=-1), plain.probabilities[..., 5], rtol=0, atol=2e-7
+    )
+    # More light, larger clusters.
+    mass = p[..., 5:].sum(axis=-1)
+    mean = (p[..., 5:] @ np.log(size_node_ratios()))[mass > 1e-9] / mass[mass > 1e-9]
+    rows = np.nonzero(mass > 1e-9)
+    same_class = np.diff(rows[0]) == 0
+    assert np.diff(mean)[same_class].min() >= -1e-9
+    for c in (0, classes.count // 2, classes.count - 1):
+        for u in (-5.31, -2.07, 0.0, 0.52, 1.73, 2.41, 3.99):
+            direct = cluster_distribution(
+                10.0**u, t, params, ecd_um=float(classes.ecd_um[c]), sizes=True
+            )
+            assert np.abs(table.lookup(10.0**u, c) - direct).max() <= 2e-4
+
+
+def test_latent_table_sizes_deterministic(classes):
+    params = _params(efficiency_sigma=0.8)
+    a = latent_table(classes, params, 1e-2, sizes=True)
+    b = latent_table(classes, params, 1e-2, sizes=True)
+    np.testing.assert_array_equal(a.probabilities, b.probabilities)
+
+
+def test_latent_table_rejects_bad_size_ratios():
+    grid = np.linspace(-6.0, 4.0, 5)
+    prob = np.zeros((1, 5, 8))
+    prob[..., 0] = 1.0
+    ok = LatentTable(
+        log10_m=grid, probabilities=prob, exposure_time_s=1.0, size_ratios=np.array([1.0, 2.0, 4.0])
+    )
+    assert ok.cluster_cap == 5
+    for bad in (np.array([2.0, 1.0, 4.0]), np.array([0.5, 1.0, 2.0]), np.ones((2, 2)), np.ones(7)):
+        with pytest.raises(ValueError, match="size_ratios"):
+            LatentTable(log10_m=grid, probabilities=prob, exposure_time_s=1.0, size_ratios=bad)
+
+
+def test_latent_table_sizes_build_time(classes):
+    """Resolving the sizes keeps the table build under a second; best of three."""
+    params = _params(tau0_sigma_ln=3.0, efficiency_sigma=1.0)
+    best = math.inf
+    for _ in range(3):
+        start = time.perf_counter()
+        latent_table(classes, params, 100.0, nodes=201, quadrature=9, sizes=True)
+        best = min(best, time.perf_counter() - start)
+    assert best < 1.0

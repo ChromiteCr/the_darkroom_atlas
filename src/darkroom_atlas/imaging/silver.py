@@ -264,17 +264,16 @@ def _film_format(state: EmulsionState) -> str:
 def transmittance_factors(state: EmulsionState, rows: slice, cols: slice) -> TransmittanceFactors:
     """Base, halide and residual-dye factors of the transmittance of a window (spec 2.5.2).
 
-    ``D_base,b`` is the grey density of the run's film format (``meta["exposure"]
-    ["film_format"]``, else the material's default), neutral; the 120 backing is removed
-    in processing and contributes 0 (spec 2.5.2). ``D_dye,b`` is
+    ``D_base,b`` is the base density of the run's film format (``meta["exposure"]
+    ["film_format"]``, else the material's default): the clear film plus the format's grey
+    dye (:meth:`Material.base_density`), neutral; the 120 backing is removed in processing
+    and contributes 0 (spec 2.5.2). ``D_dye,b`` is
     ``development.dye_density``, one value for all bands or one per band.
     """
     window = resolve_window(state, rows, cols)
     const = imaging_constants(state)
     n_bands = state.grid.n_bands
-    base_format = state.material.formats[_film_format(state)]
-    grey = _scalar(base_format.grey_density, "1", "base grey_density")
-    base = np.full(n_bands, grey, dtype=np.float64)
+    base = np.full(n_bands, state.material.base_density(_film_format(state)), dtype=np.float64)
 
     dev = _emulsion_layer(state).development
     dye = np.asarray(dev.dye_density.to("1"), dtype=np.float64)

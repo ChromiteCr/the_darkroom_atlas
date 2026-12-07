@@ -71,6 +71,7 @@ barriers:
 latent:
   u_li: {value: 1.0, unit: "1", source: assumed, bounds: [0.0, 5.0], prior: uniform, note: "PLACEHOLDER; KIN 1.10 (Ohzeki)"}
   n_sat: {value: 5.0, unit: "1", source: literature, ref: "Ohzeki, J. Imaging Sci. Technol. 40, 591 (1996), abstract: centres of >= 5 Ag atoms develop fast; KIN 1.1"}
+  size_exponent: {value: 0.667, unit: "1", source: assumed, bounds: [0.0, 1.5], prior: uniform, note: "PLACEHOLDER; a of h_n = (n / n_sat)^a for n >= n_sat, not in the spec D1 2.4.11 rows; 2/3 is a hazard proportional to the surface of a compact silver centre (docs/physics.md 4.6)"}
 
 # Spec D1 2.4.2, 2.4.6, 2.4.11.
 solvent:

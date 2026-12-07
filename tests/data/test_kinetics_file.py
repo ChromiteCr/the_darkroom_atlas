@@ -86,6 +86,8 @@ EXPECTED = {
     "barriers.ionic_strength_ref": (1.0, "mol/L", "assumed", None, None),  # spec D1 2.4.2
     "latent.u_li": (1.0, "1", "assumed", (0.0, 5.0), UNI),
     "latent.n_sat": (5.0, "1", "literature", None, None),
+    # Not in the spec's rows: the hazard above n_sat rises as (n / n_sat)^a (docs/physics.md 4.6).
+    "latent.size_exponent": (0.667, "1", "assumed", (0.0, 1.5), UNI),
     "solvent.latent_attrition": (1.0, "1", "assumed", (0.0, 5.0), UNI),
     "solvent.k_diss": (1e-4, "um/s", "assumed", (1e-6, 1e-2), LOG),
     "solvent.c_sat_ref": (1e-3, "mol/L", "assumed", (1e-5, 1e-2), LOG),
@@ -134,6 +136,7 @@ FITTED = {
     "barriers.u_gel",
     "barriers.u_halide",
     "latent.u_li",
+    "latent.size_exponent",
     "solvent.latent_attrition",
     "solvent.k_diss",
     "solvent.c_sat_ref",

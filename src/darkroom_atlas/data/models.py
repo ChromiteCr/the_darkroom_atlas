@@ -508,10 +508,16 @@ class BarrierParams(FrozenModel):
 
 
 class LatentInteraction(FrozenModel):
-    """Latent-image size dependence of initiation (spec D1 2.4.11)."""
+    """Latent-image size dependence of initiation (spec D1 2.4.11).
+
+    ``size_exponent`` is the exponent ``a`` of ``h_n = (n / n_sat)**a`` for centres of
+    ``n >= n_sat`` atoms (docs/physics.md 4.6); absent means 0, the hazard saturates at
+    ``n_sat``.
+    """
 
     u_li: Dimensionless
     n_sat: Dimensionless
+    size_exponent: Dimensionless | None = None
 
 
 class SolventParams(FrozenModel):
@@ -839,7 +845,11 @@ class EmulsionOptics(FrozenModel):
 
 
 class LatentParams(FrozenModel):
-    """Latent-image formation parameters (spec D1 2.2.7)."""
+    """Latent-image formation parameters (spec D1 2.2.7).
+
+    ``efficiency_sigma`` is the standard deviation of ``logit(efficiency)`` among the grains
+    of one size class (docs/physics.md 4.3); absent means 0, all grains equal.
+    """
 
     efficiency: Dimensionless
     efficiency_size_exponent: Dimensionless
@@ -849,6 +859,7 @@ class LatentParams(FrozenModel):
     competing_sites: Dimensionless
     hole_attack: Dimensionless
     cluster_cap: int = Field(default=5, ge=1)
+    efficiency_sigma: Dimensionless | None = None
 
 
 class EmulsionDevelopment(FrozenModel):
@@ -942,7 +953,10 @@ class BaseLayer(FrozenModel):
     """Film base or paper support.
 
     ``formats`` (D1, spec D1 5.4) gives the thickness, grey density and backing density per
-    film format id (``"135"``, ``"120"``).
+    film format id (``"135"``, ``"120"``). ``clear_density`` is the decadic density of the
+    processed film without its silver and without the grey dye: the two surface reflections
+    and the support, the same for every format (docs/physics.md 4.7); absent means 0. It
+    enters the readout only, not the light transport of the exposure.
     """
 
     type: Literal["base"] = "base"
@@ -951,6 +965,7 @@ class BaseLayer(FrozenModel):
     thickness: Length | None = None
     refractive_index: Dimensionless | None = None
     spectral_density: SpectralCurve | None = None
+    clear_density: Dimensionless | None = None
     formats: Annotated[dict[NameId, BaseFormat], BeforeValidator(_format_keys)] = Field(
         default_factory=dict
     )
@@ -1031,6 +1046,23 @@ class Material(FrozenModel):
             if isinstance(layer, BaseLayer):
                 return dict(layer.formats)
         return {}
+
+    def base_density(self, film_format: str) -> float:
+        """Decadic density of the processed base of ``film_format``: the clear film
+        (``clear_density``, 0 if absent) plus the format's grey dye (docs/physics.md 4.7)."""
+        for layer in self.layers:
+            if isinstance(layer, BaseLayer) and film_format in layer.formats:
+                grey = layer.formats[film_format].grey_density.to("1")
+                clear = 0.0 if layer.clear_density is None else layer.clear_density.to("1")
+                if np.ndim(grey) != 0 or np.ndim(clear) != 0:
+                    raise ValueError(
+                        f"material {self.id!r}: grey_density and clear_density must be one value"
+                    )
+                return float(grey) + float(clear)
+        raise ValueError(
+            f"material {self.id!r}: unknown film format {film_format!r}; available: "
+            f"{', '.join(self.formats) or '(none)'}"
+        )
 
 
 BW_MECHANISTIC = "bw-mechanistic"

@@ -58,6 +58,7 @@ STAGE_C_TRI_X = [
     f"{TX}.grain.mean_diameter",
     f"{TX}.grain.sigma_log",
     f"{TX}.latent.efficiency",
+    f"{TX}.latent.efficiency_sigma",
     f"{TX}.development.covering_power",
     f"{TX}.grain.silver_coverage",
     f"{TX}.development.fog_hazard_ratio",
@@ -68,11 +69,14 @@ STAGE_C_TRI_X = [
     f"{TX}.latent.tau0_median",
     f"{TX}.latent.tau0_sigma_ln",
     f"{TX}.latent.ionic_time",
+    "films/kodak/tri-x-400:base.clear_density",
+    "films/kodak/tri-x-400:base.formats.135.grey_density",
 ]
 STAGE_C_T_MAX = [
     "calibration:kodak/t-max-100/aspect_ratio",
     f"{TM}.grain.sigma_log",
     f"{TM}.latent.efficiency",
+    f"{TM}.latent.efficiency_sigma",
     f"{TM}.development.covering_power",
     f"{TM}.grain.silver_coverage",
     f"{TM}.development.fog_hazard_ratio",
@@ -84,6 +88,7 @@ STAGE_C_T_MAX = [
     f"{TM}.latent.tau0_sigma_ln",
     f"{TM}.latent.ionic_time",
     f"{TM}.grain.thickness",
+    "films/kodak/t-max-100:base.clear_density",
 ]
 STAGE_C = STAGE_C_TRI_X + STAGE_C_T_MAX
 
@@ -111,6 +116,7 @@ STAGE_D = [
     f"{KIN}:barriers.u_gel",
     f"{KIN}:barriers.u_halide",
     f"{KIN}:latent.u_li",
+    f"{KIN}:latent.size_exponent",
     f"{KIN}:solvent.latent_attrition",
     f"{KIN}:solvent.k_diss",
     f"{KIN}:solvent.c_sat_ref",
@@ -182,10 +188,12 @@ def test_stage_parameter_list(lib: Library, stage: str, expected: list[str]) -> 
 
 def test_stage_counts_match_spec(lib: Library) -> None:
     # Spec D1 7.1: A 4 + 4; B 9 per film (two dye bands); C Tri-X 13, T-Max 14; D 19 + 11 + 6.
+    # Added to the spec's rows: in C the efficiency spread and the base densities that carry a
+    # prior (the clear film; for Tri-X also the 135 grey dye), in D the size exponent.
     assert len(STAGE_A) == 8
     assert len(STAGE_B) == 18
-    assert (len(STAGE_C_TRI_X), len(STAGE_C_T_MAX)) == (13, 14)
-    assert len(STAGE_D) == 36
+    assert (len(STAGE_C_TRI_X), len(STAGE_C_T_MAX)) == (13 + 1 + 2, 14 + 1 + 1)
+    assert len(STAGE_D) == 36 + 1
     films = parameter_specs(lib, "C", films=["kodak/tri-x-400"])
     assert [s.name for s in films] == STAGE_C_TRI_X
 
@@ -617,6 +625,19 @@ def test_unknown_name_raises(lib: Library, name: str) -> None:
 def test_out_of_bounds_or_bad_value_raises(lib: Library, name: str, value: object) -> None:
     with pytest.raises(ParameterError):
         LibraryOverlay(lib, {name: value})  # type: ignore[dict-item]
+
+
+def test_overlay_sets_the_base_densities(lib: Library) -> None:
+    """The base parameters of stage C reach the readout through Material.base_density."""
+    clear = "films/kodak/tri-x-400:base.clear_density"
+    grey = "films/kodak/tri-x-400:base.formats.135.grey_density"
+    overlay = LibraryOverlay(lib, {clear: 0.06, grey: 0.15})
+    film = overlay.material("kodak/tri-x-400")
+    assert film.base_density("120") == 0.06
+    assert film.base_density("135") == pytest.approx(0.21, rel=1e-15)
+    assert parameter_value(overlay, clear) == 0.06 and parameter_value(overlay, grey) == 0.15
+    base = lib.material("kodak/tri-x-400")
+    assert base.base_density("135") == pytest.approx(0.175, rel=1e-15)  # the file is untouched
 
 
 def test_overlay_delegates_every_read_to_base(lib: Library) -> None:

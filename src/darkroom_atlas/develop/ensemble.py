@@ -117,7 +117,9 @@ _LATENT_CACHE_MAX = 16
 class FilmColumnModel:
     """Everything a development column needs that does not depend on the exposure pattern.
 
-    ``hazards`` ``(cap+1,)`` are the cluster factors ``h_n`` (entry 1 unused, spec D1 2.4.2);
+    ``hazards`` are the cluster factors ``h_n`` of the columns of ``latent`` (entry 1 unused,
+    spec D1 2.4.2): ``(cap+1,)``, or ``(cap+J,)`` when the table resolves the sizes above the
+    cap (``latent.size_ratios``, used when the kinetics have a size exponent);
     ``silver_per_cell`` ``(K,)`` is ``C_c,z`` in mol/L (equal for all z); ``gelatin_total``
     ``(L,)`` is ``T_gel`` per level in mol/L (0 in the liquid). The remaining fields extend
     spec D1 10: ``component_ids`` (the solution's transported components),
@@ -374,10 +376,13 @@ def film_column_model(
     classes = size_classes(emulsion, k)
 
     chain = ChainParams.from_layer(emulsion)
-    key = (material.model_dump_json(), t_exp, k, q, nodes)
+    # With a size-dependent hazard the grains at the cap are resolved by size (docs/physics.md
+    # 4.3, 4.6); with exponent 0 every size has the same hazard and one top bin is enough.
+    sizes = kin.size_exponent > 0.0
+    key = (material.model_dump_json(), t_exp, k, q, nodes, sizes)
     table = _LATENT_CACHE.get(key)
     if table is None:
-        table = latent_table(classes, chain, t_exp, nodes=nodes, quadrature=q)
+        table = latent_table(classes, chain, t_exp, nodes=nodes, quadrature=q, sizes=sizes)
         if len(_LATENT_CACHE) >= _LATENT_CACHE_MAX:
             _LATENT_CACHE.pop(next(iter(_LATENT_CACHE)))
         _LATENT_CACHE[key] = table
@@ -411,7 +416,7 @@ def film_column_model(
 
     fog = _scalar(emulsion.development.fog_hazard_ratio, "1", "fog_hazard_ratio")
     cap = int(chain.cluster_cap)
-    hazards = cluster_hazards(kin, fog, cap, _free_sulfite_bath(solution))
+    hazards = cluster_hazards(kin, fog, cap, _free_sulfite_bath(solution), table.size_ratios)
 
     if species is None:
         from darkroom_atlas.data.library import Library  # default data only

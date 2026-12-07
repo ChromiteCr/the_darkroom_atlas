@@ -52,12 +52,17 @@ def _set(node: dict, value: float, unit: str) -> None:
     _strip_bounds(node)
 
 
-def material(grain: dict | None = None, development: dict | None = None) -> Material:
+def material(
+    grain: dict | None = None,
+    development: dict | None = None,
+    clear_density: float | None = None,
+) -> Material:
     """The fixture film's structure with pinned grain, development and base values.
 
     Defaults are :data:`GRAIN`, :data:`DEVELOPMENT` (tabular grains, 6 classes) and
     :data:`GREY_DENSITY`; ``grain`` (``morphology`` or a :data:`GRAIN` key) and
     ``development`` (a :data:`DEVELOPMENT` key) override them, in the default units.
+    ``clear_density`` sets the base layer's clear-film density (absent by default).
     """
     data = copy.deepcopy(Library(FIXTURES).material(FILM).model_dump(mode="json"))
     emulsion = data["layers"][1]
@@ -71,6 +76,12 @@ def material(grain: dict | None = None, development: dict | None = None) -> Mate
         _set(emulsion["development"][key], value, DEVELOPMENT[key][1])
     for fmt, grey in GREY_DENSITY.items():
         _set(data["layers"][2]["formats"][fmt]["grey_density"], grey, "1")
+    if clear_density is not None:
+        data["layers"][2]["clear_density"] = {
+            "value": clear_density,
+            "unit": "1",
+            "source": "assumed",
+        }
     return Material.model_validate(data)
 
 

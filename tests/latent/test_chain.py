@@ -1,17 +1,28 @@
 """Latent-image chain: limits and design-time checks (spec D1 2.2.9, 12.1-12.3)."""
 
+import dataclasses
 import math
 from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.interpolate import BSpline
 from scipy.linalg import expm
 from scipy.optimize import brentq
-from scipy.special import ndtr
+from scipy.special import expit, gammainc, logit, ndtr
 from scipy.stats import poisson
 
 from darkroom_atlas.data.library import Library
 from darkroom_atlas.latent import ChainParams, cluster_distribution, generator
+from darkroom_atlas.latent.chain import (
+    EFFICIENCY_NODES,
+    SIZE_OCTAVES,
+    _site_occupancy,
+    _site_saturation,
+    efficiency_factors,
+    size_node_ratios,
+    size_node_weights,
+)
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "library"
 
@@ -387,6 +398,8 @@ def test_from_layer_requires_latent():
         ({"ionic_time_s": -1e-6}, "ionic_time_s"),
         ({"competing_sites": 1.5}, "competing_sites"),
         ({"hole_attack": -0.1}, "hole_attack"),
+        ({"efficiency_sigma": -0.1}, "efficiency_sigma"),
+        ({"efficiency_sigma": math.inf}, "efficiency_sigma"),
         ({"cluster_cap": 1}, "cluster_cap"),
         ({"cluster_cap": 2.0}, "cluster_cap"),
         ({"cluster_cap": True}, "cluster_cap"),
@@ -442,3 +455,266 @@ def test_efficiency_size_exponent():
         rtol=0,
         atol=1e-14,
     )
+
+
+# --- grain-to-grain efficiency spread (docs/physics.md 4.3) -----------------------------------
+
+
+def test_efficiency_factors_without_spread():
+    factors, weights = efficiency_factors(np.array([0.3, 0.9]), 0.0)
+    assert factors.shape == (2, 1)
+    assert np.all(factors == 1.0)
+    assert weights.tolist() == [1.0]
+
+
+def test_efficiency_factors_are_logit_normal():
+    eta = np.array([0.02, 0.5, 0.97])
+    factors, weights = efficiency_factors(eta, 1.7)
+    assert factors.shape == (3, EFFICIENCY_NODES)
+    assert weights.shape == (EFFICIENCY_NODES,)
+    assert weights.sum() == pytest.approx(1.0, abs=1e-14)
+    grain = eta[:, None] * factors
+    assert np.all(grain > 0.0)
+    assert np.all(grain < 1.0)
+    z = logit(grain)
+    mean = z @ weights
+    std = np.sqrt(((z - mean[:, None]) ** 2) @ weights)
+    np.testing.assert_allclose(mean, logit(eta), rtol=0, atol=1e-9)
+    np.testing.assert_allclose(std, 1.7, rtol=1e-6)
+    # The class efficiency is the median: the centre node is the class value itself.
+    np.testing.assert_allclose(factors[:, (EFFICIENCY_NODES - 1) // 2], 1.0, rtol=1e-12)
+
+
+@pytest.mark.parametrize("eta", [1e-6, 0.4, 1.0, 2.5])
+def test_no_grain_exceeds_unit_efficiency(eta):
+    factors, _ = efficiency_factors(eta, 4.0)
+    assert np.all(np.isfinite(factors))
+    assert np.all(factors > 0.0)
+    # eta_c >= 1 (size exponent) is not raised further; below 1 the grains stay below 1.
+    assert np.all(eta * factors <= max(eta, 1.0) * (1.0 + 1e-8))
+
+
+@pytest.mark.parametrize(
+    ("eta", "sigma"), [(0.3, -0.1), (0.3, math.nan), (0.0, 1.0), (-0.2, 1.0), (math.inf, 1.0)]
+)
+def test_efficiency_factors_reject_bad_input(eta, sigma):
+    with pytest.raises(ValueError, match="efficienc"):
+        efficiency_factors(eta, sigma)
+
+
+@pytest.mark.parametrize("m", [3.0, 60.0, 2000.0])
+def test_efficiency_spread_matches_independent_integration(m):
+    """The 97-node rule against a dense integration of single-efficiency chains."""
+    base = _params(efficiency=0.1, tau0_median_s=0.3, tau0_sigma_ln=1.0)
+    spread = dataclasses.replace(base, efficiency_sigma=1.5)
+    z = np.linspace(-8.0, 8.0, 641)
+    w = np.exp(-0.5 * z * z)
+    w /= w.sum()
+    etas = expit(logit(0.1) + 1.5 * z)
+    reference = np.zeros(base.cluster_cap + 1)
+    for eta, weight in zip(etas, w, strict=True):
+        one = dataclasses.replace(base, efficiency=float(eta))
+        reference += weight * cluster_distribution(m, 0.02, one)
+    result = cluster_distribution(m, 0.02, spread)
+    assert result[1] == 0.0
+    assert result.sum() == pytest.approx(1.0, abs=1e-13)
+    assert np.abs(result - reference).max() < 2e-7
+
+
+def test_efficiency_spread_widens_the_response():
+    """The exposure range between 10 % and 90 % of grains with a stable centre grows."""
+    base = _params(efficiency=0.2, tau0_median_s=math.inf, ionic_time_s=0.0)
+    u = np.linspace(-1.0, 6.0, 281)
+
+    def width(sigma: float) -> float:
+        params = dataclasses.replace(base, efficiency_sigma=sigma)
+        stable = np.array([cluster_distribution(10.0**x, 0.02, params)[2:].sum() for x in u])
+        assert np.all(np.diff(stable) >= -1e-12)
+        return float(np.interp(0.9, stable, u) - np.interp(0.1, stable, u))
+
+    widths = [width(s) for s in (0.0, 1.0, 2.0)]
+    assert widths[0] < widths[1] < widths[2]
+    assert widths[2] > widths[0] + 0.8  # measured 0.86 -> 1.82 decades of exposure
+
+
+def test_from_layer_reads_efficiency_sigma():
+    material = Library(FIXTURES).material("test/bw-mechanistic")
+    (layer,) = material.emulsion_layers
+    assert ChainParams.from_layer(layer).efficiency_sigma == 0.0
+    sigma = layer.latent.efficiency.model_copy(update={"value": 1.25})
+    latent = layer.latent.model_copy(update={"efficiency_sigma": sigma})
+    params = ChainParams.from_layer(layer.model_copy(update={"latent": latent}))
+    assert params.efficiency_sigma == 1.25
+
+
+# --- sizes of the clusters at the cap (docs/physics.md 4.3) -------------------------------
+
+_SIZE_NODES = SIZE_OCTAVES + 3
+
+
+def _ceiling(ratio):
+    """Size ratio after the smooth ceiling at the last node (chain._size_columns)."""
+    x = np.asarray(ratio, dtype=np.float64) - 1.0
+    return 1.0 + x / np.sqrt(1.0 + (x / (2.0**SIZE_OCTAVES - 1.0)) ** 2)
+
+
+def test_size_node_ratios():
+    ratios = size_node_ratios()
+    m = SIZE_OCTAVES
+    expected = 2.0 ** np.array([0.0, 1.0 / 3.0, *range(1, m), m - 1.0 / 3.0, m])
+    assert ratios.shape == (_SIZE_NODES,)
+    np.testing.assert_allclose(ratios, expected, rtol=1e-14)
+    assert not ratios.flags.writeable
+
+
+def test_size_node_weights_are_a_partition_with_the_right_mean():
+    y_max = SIZE_OCTAVES * math.log(2.0)
+    y = np.linspace(0.0, y_max, 1001)
+    w = size_node_weights(y)
+    assert w.shape == (1001, _SIZE_NODES)
+    assert w.min() >= 0.0
+    np.testing.assert_allclose(w.sum(axis=-1), 1.0, rtol=0, atol=1e-14)
+    # The mean of ln(size ratio) over the nodes is the argument itself.
+    np.testing.assert_allclose(w @ np.log(size_node_ratios()), y, rtol=0, atol=1e-13)
+    first = np.eye(_SIZE_NODES)[0]
+    last = np.eye(_SIZE_NODES)[-1]
+    np.testing.assert_allclose(size_node_weights(0.0), first, rtol=0, atol=1e-15)
+    np.testing.assert_allclose(size_node_weights(y_max), last, rtol=0, atol=1e-15)
+    # Outside the node range the argument is clamped.
+    np.testing.assert_array_equal(size_node_weights(-1.0), size_node_weights(0.0))
+    np.testing.assert_array_equal(size_node_weights(y_max + 3.0), size_node_weights(y_max))
+    assert size_node_weights(np.zeros((2, 3))).shape == (2, 3, _SIZE_NODES)
+
+
+def test_size_node_weights_are_clamped_cubic_b_splines():
+    step = math.log(2.0)
+    knots = np.concatenate(
+        [np.zeros(3), step * np.arange(SIZE_OCTAVES + 1), np.full(3, SIZE_OCTAVES * step)]
+    )
+    y = np.linspace(0.0, SIZE_OCTAVES * step, 777)
+    reference = BSpline.design_matrix(y, knots, 3).toarray()
+    np.testing.assert_allclose(size_node_weights(y), reference, rtol=0, atol=1e-13)
+
+
+def test_size_node_weights_reject_nan():
+    with pytest.raises(ValueError, match="finite"):
+        size_node_weights(np.array([0.1, np.nan]))
+
+
+@pytest.mark.parametrize("birth", [0.3, 4.0, 40.0, 2500.0, 3e5])
+def test_site_saturation_without_decay(birth):
+    """No decay: the cap is reached after an Erlang(cap) time, in closed form."""
+    cap = 5
+    occupancy, saturated = _site_saturation(np.array([birth]), np.array([0.0]), cap)
+    np.testing.assert_allclose(
+        occupancy, _site_occupancy(np.array([birth]), np.array([0.0]), cap), rtol=1e-12
+    )
+    expected = gammainc(cap, birth) - cap / birth * gammainc(cap + 1, birth)
+    np.testing.assert_allclose(saturated[0], expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize(("birth", "decay"), [(4.0, 2.0), (40.0, 300.0), (12.0, 0.01)])
+def test_site_saturation_matches_dense_expm(birth, decay):
+    cap = 5
+    a = np.zeros((cap + 2, cap + 2))  # last row integrates the occupancy of the cap
+    for k in range(cap):
+        a[k + 1, k] += birth
+        a[k, k] -= birth
+    a[0, 1] += decay
+    a[1, 1] -= decay
+    a[cap + 1, cap] = 1.0
+    dense = expm(a)[:, 0]
+    occupancy, saturated = _site_saturation(np.array([birth]), np.array([decay]), cap)
+    np.testing.assert_allclose(occupancy[0], dense[: cap + 1], rtol=1e-9, atol=1e-15)
+    np.testing.assert_allclose(saturated[0], dense[cap + 1], rtol=1e-9)
+
+
+@pytest.mark.parametrize(("birth", "decay"), [(6.0, 0.5), (30.0, 80.0), (7.0, 1e12), (55.0, 1e4)])
+def test_site_saturation_gives_the_mean_size_of_the_uncapped_chain(birth, decay):
+    """E[(k - cap)+] of the chain without a cap equals birth times the time spent at the cap."""
+    cap, big = 5, 160
+    free = _site_occupancy(np.array([birth]), np.array([decay]), big)[0]
+    excess = float(np.sum((np.arange(big + 1) - cap)[cap:] * free[cap:]))
+    occupancy, saturated = _site_saturation(np.array([birth]), np.array([decay]), cap)
+    np.testing.assert_allclose(occupancy[0, cap], free[cap:].sum(), rtol=1e-9)
+    np.testing.assert_allclose(birth * saturated[0], excess, rtol=1e-8)
+    assert 0.0 <= saturated[0] <= occupancy[0, cap] * (1.0 + 1e-12)
+
+
+def test_site_saturation_shapes_and_overflow():
+    occupancy, saturated = _site_saturation(np.full((2, 3), 9.0), np.array([0.0, 1.0, 5.0]), 4)
+    assert occupancy.shape == (2, 3, 5)
+    assert saturated.shape == (2, 3)
+    with pytest.raises(FloatingPointError, match="overflow"):
+        _site_saturation(np.array([np.inf]), np.array([0.0]), 5)
+
+
+@pytest.mark.parametrize("m", [0.0, 0.5, 6.0, 40.0, 3000.0])
+def test_sizes_leave_the_small_clusters_unchanged(m):
+    params = _params()
+    plain = cluster_distribution(m, 0.01, params)
+    sized = cluster_distribution(m, 0.01, params, sizes=True)
+    assert sized.shape == (5 + _SIZE_NODES,)
+    assert sized.min() >= 0.0
+    assert sized[1] == 0.0
+    assert abs(sized.sum() - 1.0) <= 1e-12
+    np.testing.assert_allclose(sized[:5], plain[:5], rtol=1e-11, atol=1e-300)
+    np.testing.assert_allclose(sized[5:].sum(), plain[5], rtol=1e-11, atol=1e-300)
+
+
+@pytest.mark.parametrize(("m", "t"), [(14.0, 1e-2), (60.0, 1.0), (900.0, 1e-4), (25.0, 30.0)])
+def test_sizes_match_the_uncapped_two_site_chain(m, t):
+    """Mean ln(size / cap) of the grains at the cap: the main site's cluster if it reached
+    the cap, otherwise the competing site's, each at its conditional mean size."""
+    params = _params(tau0_sigma_ln=0.0, efficiency=0.7)
+    cap, big = 5, 1400
+    electrons = 0.7 * m
+    q1 = 1.0 / (1.0 + electrons / t * params.ionic_time_s)
+    q2 = (1.0 - q1) / (params.competing_sites - 1.0)
+    decay = t / params.tau0_median_s
+    k = np.arange(big + 1)
+    site1 = _site_occupancy(np.array([electrons * q1]), np.array([decay]), big)[0]
+    site2 = _site_occupancy(np.array([electrons * q2]), np.array([decay]), big)[0]
+    p1, p2 = site1[cap:].sum(), site2[cap:].sum()
+    mean1 = (k[cap:] * site1[cap:]).sum() / p1
+    mean2 = (k[cap:] * site2[cap:]).sum() / p2 if p2 > 0.0 else cap
+    mass = np.array([p1, (1.0 - p1) * p2])
+    expected = mass @ np.log(_ceiling(np.array([mean1, mean2]) / cap)) / mass.sum()
+
+    sized = cluster_distribution(m, t, params, sizes=True)
+    got = sized[cap:] @ np.log(size_node_ratios()) / sized[cap:].sum()
+    np.testing.assert_allclose(sized[cap:].sum(), mass.sum(), rtol=1e-9)
+    np.testing.assert_allclose(got, expected, rtol=1e-7)
+
+
+def test_sizes_follow_the_electron_count_and_clamp():
+    params = _params(tau0_median_s=math.inf, ionic_time_s=0.0, competing_sites=2.0, efficiency=1.0)
+    log_ratios = np.log(size_node_ratios())
+    k = np.arange(5)
+    for m in (8.0, 20.0, 80.0, 320.0, 1000.0):
+        sized = cluster_distribution(m, 1.0, params, sizes=True)
+        mean = math.exp(float(sized[5:] @ log_ratios / sized[5:].sum()))
+        # All electrons reach the main site and none is lost: the cluster size is Poisson
+        # with mean m, here conditioned on having reached the cap.
+        small = poisson.pmf(k, m)
+        expected = (m - float(k @ small)) / (1.0 - float(small.sum()))
+        np.testing.assert_allclose(mean, _ceiling(expected / 5.0), rtol=1e-9)
+    # Far beyond the node range every grain sits on the last node.
+    top = cluster_distribution(1e8, 1.0, params, sizes=True)
+    np.testing.assert_allclose(top[-1], 1.0, rtol=0, atol=1e-6)
+    assert top[5:].argmax() == _SIZE_NODES - 1
+
+
+def test_sizes_with_efficiency_spread_are_the_average_over_the_grains():
+    params = _params(efficiency=0.2, efficiency_sigma=1.5)
+    m, t = 150.0, 1e-2
+    factors, weights = efficiency_factors(0.2, 1.5)
+    parts = [
+        cluster_distribution(
+            m, t, dataclasses.replace(params, efficiency=0.2 * f, efficiency_sigma=0.0), sizes=True
+        )
+        for f in factors
+    ]
+    expected = weights @ np.array(parts)
+    got = cluster_distribution(m, t, params, sizes=True)
+    np.testing.assert_allclose(got, expected / expected.sum(), rtol=1e-10, atol=1e-15)
