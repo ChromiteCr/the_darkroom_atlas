@@ -1,4 +1,5 @@
-"""Aperture measurement on the microscope-mode disks (spec D1 2.7.2, step 5).
+"""Aperture measurement on the microscope-mode disks (spec D1 2.7.2, step 5) and the
+microscope-mode RMS granularity (spec D1 6.6, 10 D1f).
 
 The transmittance through a circular aperture is its uncovered area fraction. By default the
 covered area ``|aperture ∩ union of disks|`` is computed exactly with Green's theorem: the
@@ -9,7 +10,10 @@ rendered instead (:mod:`darkroom_atlas.micro.render`) and each pixel is weighted
 area of its intersection with the aperture circle.
 """
 
+from __future__ import annotations
+
 import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -17,11 +21,17 @@ from scipy.spatial import cKDTree
 from darkroom_atlas.micro.grains import GrainSet
 from darkroom_atlas.micro.render import _coverage, _disk_pixel_overlap, disk_radii
 
+if TYPE_CHECKING:
+    from darkroom_atlas.pipeline import RunContext
+    from darkroom_atlas.validate.conditions import Condition
+    from darkroom_atlas.validate.metrics import GranularityResult
+
 __all__ = [
     "DEFAULT_APERTURE_UM",
     "MAX_RASTER_PITCH_UM",
     "aperture_transmittances",
     "default_pitch",
+    "micro_granularity",
 ]
 
 DEFAULT_APERTURE_UM = 48.0
@@ -31,6 +41,7 @@ MAX_RASTER_PITCH_UM = 0.05
 """Upper bound of the raster pitch p_r = min(r_min / 4, 0.05 um) (spec D1 2.7.2, step 5)."""
 
 _TWO_PI = 2.0 * math.pi
+_GRANULARITY_SCALE = 1000.0  # G = 1000 sigma_D (spec D1 6.6)
 # Angle offset between interval groups when merging; larger than any angle in [0, 2 pi].
 _GROUP_STRIDE = 8.0
 # Apertures handled per batch of the exact path, and raster pixels shared by the raster path.
@@ -368,3 +379,136 @@ def aperture_transmittances(
     if pitch_um is None:
         return _exact(x, y, r, centres, radius)
     return _rendered(x, y, r, centres, radius, float(pitch_um))
+
+
+# --- RMS granularity ----------------------------------------------------------------------
+
+
+def _stop_factors(pre_x: np.ndarray, post_x: np.ndarray, initiated: np.ndarray) -> np.ndarray:
+    """``exp(-K_c)`` of the stop step per class from the ensemble ``X`` before and after it.
+
+    The stop continues growth with ``X = F - (F - X0) exp(-K_c)`` (spec D1 2.6), so a grain
+    of fraction ``x`` ends at ``1 - (1 - x) exp(-K_c)``; 1 where ``F = X0``.
+    """
+    gap = initiated - pre_x
+    ok = gap > 0.0
+    return np.where(ok, np.clip((initiated - post_x) / np.where(ok, gap, 1.0), 0.0, 1.0), 1.0)
+
+
+def micro_granularity(
+    condition: Condition,
+    ctx: RunContext,
+    *,
+    net_density: float,
+    patch_um: float = 2000.0,
+    seed: int = 0,
+) -> GranularityResult:
+    """RMS granularity ``1000 sigma_D`` of a uniform patch in the microscope mode (spec 6.6).
+
+    The exposure for ``net_density`` comes from
+    :func:`~darkroom_atlas.validate.sensitometer.exposure_for_net_density`; the patch is
+    developed as that solve develops a strip column (with a zero column, 1 cm2 each) and
+    stop, fix and wash are applied. Grains of a ``patch_um`` square are placed
+    (:func:`~darkroom_atlas.micro.grains.place_grains`, ``seed``), developed one by one on
+    the column's histories (:func:`~darkroom_atlas.micro.develop.develop_grains`), continued
+    through the stop (per class, from the ensemble's stop update) and drawn as disks of area
+    ``a_c (1 + phi) x`` (``phi`` from the column, spec 2.7.1). The 48 um apertures sit on a
+    non-overlapping square grid inset by the largest disk radius; their transmittance is the
+    exact uncovered fraction (the ``p_r -> 0`` limit). The neutral factors (base, halide,
+    dye) are uniform over the patch and drop out of ``sigma_D``.
+
+    ``rms`` is ``1000 std(D_ap)`` with ``standard_error = rms / sqrt(2 (N - 1))``;
+    ``expected_rms``, ``b_ap`` and ``truncated_fraction`` have no microscope counterpart and
+    are NaN; ``net_density`` is the column's mean net visual density. All values are NaN when
+    the strip does not reach ``net_density``.
+    """
+    # Lazy imports: the validation layer sits above the microscope mode.
+    from darkroom_atlas.imaging.silver import chemical_silver_density, imaging_constants
+    from darkroom_atlas.micro.develop import _column_run, develop_grains
+    from darkroom_atlas.micro.grains import MAX_PATCH_UM, place_grains
+    from darkroom_atlas.validate import sensitometer as sen
+    from darkroom_atlas.validate.metrics import GranularityResult
+
+    if isinstance(net_density, bool) or not isinstance(net_density, int | float | np.floating):
+        raise ValueError(f"net_density must be a positive number, got {net_density!r}")  # noqa: TRY004
+    if not (math.isfinite(net_density) and net_density > 0.0):
+        raise ValueError(f"net_density must be positive and finite, got {net_density!r}")
+    if isinstance(patch_um, bool) or not isinstance(patch_um, int | float | np.floating):
+        raise ValueError(f"patch_um must be a positive number, got {patch_um!r}")  # noqa: TRY004
+    if not (math.isfinite(patch_um) and 0.0 < patch_um <= MAX_PATCH_UM):
+        raise ValueError(f"patch_um must be in (0, {MAX_PATCH_UM}] um, got {patch_um!r}")
+    if isinstance(seed, bool) or not isinstance(seed, int | np.integer) or seed < 0:
+        raise ValueError(f"seed must be a non-negative integer, got {seed!r}")
+    if patch_um < DEFAULT_APERTURE_UM:
+        raise ValueError(
+            f"patch_um {patch_um} is smaller than the {DEFAULT_APERTURE_UM} um aperture"
+        )
+    sen._check(condition, ctx)
+
+    h = sen.exposure_for_net_density(condition, float(net_density), ctx)
+    nan = GranularityResult(math.nan, math.nan, math.nan, math.nan, 0)
+    if not math.isfinite(h):
+        return nan
+    film = sen._film(condition, ctx)
+    unit = sen.photons_per_lux_s(condition.illuminant, ctx.grid)
+    ev, es = sen._exposures(film, (h * unit)[None, :])  # the patch column and a zero column
+    t_dev = condition.times_s[-1]
+    step = sen._develop_step(condition, t_dev, sen.STEP_AREA_CM2 * ev.shape[0])
+    res, column = _column_run(
+        film.material, film.film_format, (ev, es), condition.exposure_time_s, step, ctx, 64
+    )
+    state = sen._post(sen._state(film, res, ctx), ctx)
+    vis, _ = sen._read(state)
+    net = float(vis[0] - vis[1])
+
+    const = imaging_constants(state)
+    silver = np.asarray(state.get("emulsion", "silver"))[0, 0]
+    physical = float(np.asarray(state.get("emulsion", "silver_physical"))[0, 0])
+    pre_x = np.asarray(res.silver[0]) / const.class_silver_g_m2
+    post_x = silver / const.class_silver_g_m2
+    stop = _stop_factors(pre_x, post_x, np.asarray(res.initiated[0]))
+    chemical = float(chemical_silver_density(silver, const.covering_power))
+    physical_density = const.physical_covering_ratio * const.covering_power_ref * physical
+    phi = physical_density / chemical if chemical > 0.0 else 0.0  # spec 2.7.1
+    areas = np.asarray(const.developed_areas_um2) * (1.0 + phi)
+
+    hist = res.cell_history
+    first = type(hist)(
+        times_s=hist.times_s,
+        lambda_clock=hist.lambda_clock[:, :1],
+        kappa_integral=hist.kappa_integral[:, :1],
+        cell_spacing_um=hist.cell_spacing_um,
+    )
+    grains = place_grains(column.classes, (patch_um, patch_um), column.grid.n_z, int(seed))
+    grains = develop_grains(grains, (ev[0], es[0]), first, column, int(seed))
+    x = grains.developed_fraction
+    init = np.isfinite(grains.init_time_s)
+    x = np.where(init, 1.0 - (1.0 - x) * stop[grains.size_class], 0.0)
+    grains = GrainSet(
+        x_um=grains.x_um,
+        y_um=grains.y_um,
+        depth_index=grains.depth_index,
+        size_class=grains.size_class,
+        cluster_size=grains.cluster_size,
+        init_time_s=grains.init_time_s,
+        developed_fraction=np.clip(x, 0.0, 1.0),
+    )
+
+    margin = math.sqrt(float(areas.max()) / math.pi)
+    n_side = math.floor((patch_um - 2.0 * margin) / DEFAULT_APERTURE_UM + 1e-9)
+    if n_side < 1:
+        raise ValueError(f"patch_um {patch_um} leaves no aperture inside a {margin} um inset")
+    c = margin + (np.arange(n_side) + 0.5) * DEFAULT_APERTURE_UM
+    centres = np.stack(np.meshgrid(c, c, indexing="xy"), axis=-1).reshape(-1, 2)
+    t_ap = aperture_transmittances(grains, areas, centres)
+    with np.errstate(divide="ignore"):
+        d_ap = -np.log10(t_ap)
+    n_ap = int(centres.shape[0])
+    rms = _GRANULARITY_SCALE * float(np.std(d_ap))
+    return GranularityResult(
+        rms=rms,
+        standard_error=rms / math.sqrt(2.0 * (n_ap - 1)) if n_ap > 1 else math.nan,
+        expected_rms=math.nan,
+        net_density=net,
+        n_apertures=n_ap,
+    )

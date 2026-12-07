@@ -105,12 +105,13 @@ def _column_run(
     ctx: RunContext,
     record: int,
 ) -> tuple[EnsembleResult, FilmColumnModel]:
-    """One tank-coupled column (``develop_strip`` with one step) recording cell histories.
+    """Tank-coupled columns exactly as :func:`develop_strip`, recording cell histories.
 
-    ``exposure`` is ``(e_V, e_S)``, each ``(n_z,)``. Returns the run (member 0 is the
-    column) and its film column model.
+    ``exposure`` is ``(e_V, e_S)``, each ``(n_z,)`` (one column) or ``(M, n_z)``. Returns the
+    run (members ``0 .. M-1`` are the columns) and its film column model.
     """
-    ev, es = (np.asarray(a, dtype=np.float64)[None, :] for a in exposure)
+    ev, es = (np.atleast_2d(np.asarray(a, dtype=np.float64)) for a in exposure)
+    m = ev.shape[0]
     bath = None if step.bath is None else ctx.library.bath(step.bath)
     cond = dstep._conditions(
         material, film_format, exposure_time_s, ctx.profile, step, bath, ctx.library
@@ -119,11 +120,11 @@ def _column_run(
     if ev.shape[1] != n_z:
         raise ValueError(f"exposure has n_z = {ev.shape[1]}, profile {ctx.profile!r} {n_z}")
     f = cond.image_area_fraction
-    weights = np.array([f])
+    weights = np.full(m, f / m)
     if f < 1.0:  # the rest of the tank's film is unexposed, as in develop_strip
         ev = np.concatenate([ev, np.zeros((1, n_z))])
         es = np.concatenate([es, np.zeros((1, n_z))])
-        weights = np.array([f, 1.0 - f])
+        weights = np.concatenate([weights, [1.0 - f]])
     res = pp.coupled_columns(
         cond.film,
         cond.solution,
