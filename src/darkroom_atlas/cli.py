@@ -6,6 +6,11 @@
   ``--format``, ``--profile``, ``--workers``, ``--memory-gb``, ``--scratch`` and
   ``--keep-scratch`` set the D1 options of :func:`~darkroom_atlas.runner.run_image`.
 * ``atlas check-data``: check every file of the data library and print each problem.
+* ``atlas validate MATERIAL [--held-out] [-o DIR]``: write the validation report of a film
+  (:func:`darkroom_atlas.validate.report.validation_report`).
+* ``atlas calibrate``: run the calibration stages (:mod:`darkroom_atlas.calibrate.fit`).
+* ``atlas micro MATERIAL -p PROCESS``: render a 0.5 mm microscope-mode patch to a PNG and
+  print its RMS granularity (:mod:`darkroom_atlas.micro`).
 
 Errors the user can fix (an unknown material, process or readout device, a missing input,
 a bad ``--data`` directory, an output path that is a file, an invalid setting) are printed
@@ -14,12 +19,15 @@ to stderr as ``error: <message>`` without a traceback, and the command exits wit
 has problems.
 """
 
+import inspect
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, NoReturn
 
 import typer
 
 from darkroom_atlas.data.library import DataError, Library
+from darkroom_atlas.pipeline import RunContext
 from darkroom_atlas.registry import RegistryError
 from darkroom_atlas.runner import DEFAULT_ISO, manifest_path, run_image
 
@@ -185,6 +193,252 @@ def check_data_command(data: DataOption = None) -> None:
         ]
     )
     typer.echo(f"OK: {library.root}: {counts}")
+
+
+ValidateErrors = (DataError, RegistryError, OSError, ValueError, LookupError, RuntimeError)
+
+
+@app.command("validate")
+def validate_command(
+    material: Annotated[
+        str, typer.Argument(help="Film id, e.g. kodak/tri-x-400.", show_default=False)
+    ],
+    held_out: Annotated[
+        bool,
+        typer.Option(
+            "--held-out",
+            help="The one-time held-out evaluation (needs a frozen calibration record).",
+        ),
+    ] = False,
+    after_unblinding: Annotated[
+        bool, typer.Option("--after-unblinding", help="Mark a repeated held-out evaluation.")
+    ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Report directory (default: validation/<material>)."),
+    ] = None,
+    run_id: Annotated[
+        str | None,
+        typer.Option("--run-id", help="Calibration record (default: the newest)."),
+    ] = None,
+    pair: Annotated[
+        list[str] | None,
+        typer.Option("--pair", help="Only this developer (repeatable): a quick partial report."),
+    ] = None,
+    only: Annotated[
+        list[str] | None,
+        typer.Option("--only", help="Only metrics whose id contains this text (repeatable)."),
+    ] = None,
+    profile: Annotated[
+        str, typer.Option("--profile", help="Discretisation: image, calibration or reference.")
+    ] = "calibration",
+    workers: Annotated[int, typer.Option("--workers", help="Worker processes.")] = 1,
+    memory_gb: Annotated[float, typer.Option("--memory-gb", help="Memory budget in GB.")] = 6.0,
+    data: DataOption = None,
+) -> None:
+    """Write the validation report (report.md, SVG figures, CSV curves) of a film."""
+    from darkroom_atlas.validate.report import FreezeError, validation_report
+
+    try:
+        library = Library(data)
+        library.material(material)
+        ctx = RunContext(
+            library=library, profile=profile, workers=workers, memory_budget_gb=memory_gb
+        )
+        path = validation_report(
+            material,
+            ctx,
+            output if output is not None else Path("validation") / material,
+            held_out=held_out,
+            after_unblinding=after_unblinding,
+            run_id=run_id,
+            pairs=pair,
+            only=only,
+        )
+    except (FreezeError, *ValidateErrors) as exc:
+        _fail(exc)
+    typer.echo(f"report: {path}")
+
+
+def _stage_names(stages: str | None) -> list[str]:
+    from darkroom_atlas.data.models import StageRecord
+
+    known = list(StageRecord.model_fields["name"].annotation.__args__)  # type: ignore[union-attr]
+    if stages is None:
+        return known
+    chosen = []
+    for part in (p.strip() for p in stages.split(",") if p.strip()):
+        hits = [k for k in known if k == part or k.split("_", 1)[0] == part]
+        if len(hits) != 1:
+            raise ValueError(f"unknown stage {part!r}; stages: {', '.join(known)}")
+        chosen.append(hits[0])
+    return chosen
+
+
+@app.command("calibrate")
+def calibrate_command(
+    run_id: Annotated[
+        str | None,
+        typer.Option("--run-id", help="Record id (default: d1-<UTC time>).", show_default=False),
+    ] = None,
+    stages: Annotated[
+        str | None,
+        typer.Option(
+            "--stages",
+            help="Comma-separated stages to run alone, e.g. C,D (default: the whole calibration).",
+            show_default=False,
+        ),
+    ] = None,
+    starts: Annotated[int, typer.Option("--starts", help="Starting points per stage.")] = 8,
+    max_iterations: Annotated[
+        int | None,
+        typer.Option("--max-iterations", help="Optimizer iteration limit.", show_default=False),
+    ] = None,
+    workers: Annotated[int, typer.Option("--workers", help="Worker processes.")] = 1,
+    memory_gb: Annotated[float, typer.Option("--memory-gb", help="Memory budget in GB.")] = 6.0,
+    data: DataOption = None,
+) -> None:
+    """Calibrate the model on the training data; write the calibration record."""
+    try:
+        names = _stage_names(stages)
+        from darkroom_atlas.calibrate.fit import calibrate, run_stage
+        from darkroom_atlas.validate.report import write_record
+        from darkroom_atlas.validate.splits import TrainingLibrary
+
+        library = Library(data)
+        if starts < 1 or workers < 1:
+            raise ValueError("--starts and --workers must be at least 1")
+        training = TrainingLibrary(library)
+        ctx = RunContext(
+            library=training, profile="calibration", workers=workers, memory_budget_gb=memory_gb
+        )
+
+        def accepted(fn, **kwargs):
+            names_ = inspect.signature(fn).parameters
+            if max_iterations is not None:
+                if "max_iterations" in names_:
+                    kwargs["max_iterations"] = max_iterations
+                else:
+                    typer.echo("warning: --max-iterations is not used by this build", err=True)
+            return fn(**kwargs)
+
+        if stages is not None:
+            for name in names:
+                rec = accepted(run_stage, stage=name, library=training, ctx=ctx, starts=starts)
+                typer.echo(
+                    f"{rec.name}: chi2 {rec.chi2:.6g}, {rec.n_parameters} parameters, "
+                    f"{'converged' if rec.converged else 'not converged'}"
+                )
+            return
+        new_id = run_id or f"d1-{datetime.now(UTC):%Y%m%d-%H%M%S}"
+        target = library.root / "calibration" / f"{new_id}.yaml"
+        if target.exists():
+            raise ValueError(f"{target} exists; give another --run-id")
+        record = accepted(calibrate, library=training, ctx=ctx, run_id=new_id)
+        typer.echo(f"record: {write_record(library, record)}")
+    except (ImportError, *ValidateErrors) as exc:
+        _fail(exc)
+
+
+@app.command("micro")
+def micro_command(
+    material: Annotated[str, typer.Argument(help="Film id.", show_default=False)],
+    process: Annotated[
+        str,
+        typer.Option("--process", "-p", help="Process id (one develop step).", show_default=False),
+    ],
+    output: Annotated[
+        Path, typer.Option("--output", "-o", help="Output directory (created if missing).")
+    ] = Path("micro"),
+    net_density: Annotated[
+        float, typer.Option("--net-density", help="Net visual density of the patch.")
+    ] = 1.0,
+    patch_um: Annotated[
+        float, typer.Option("--patch-um", help="Side of the patch used for the granularity, um.")
+    ] = 2000.0,
+    pitch_um: Annotated[
+        float, typer.Option("--pitch-um", help="Raster pitch of the PNG, um.")
+    ] = 0.5,
+    seed: Annotated[int, typer.Option("--seed", help="Seed of all random numbers.")] = 0,
+    film_format: Annotated[
+        str | None, typer.Option("--format", help="Film format.", show_default=False)
+    ] = None,
+    data: DataOption = None,
+) -> None:
+    """Render a 0.5 mm microscope-mode patch to a PNG and print its RMS granularity."""
+    try:
+        if net_density <= 0 or patch_um <= 0 or pitch_um <= 0:
+            raise ValueError("--net-density, --patch-um and --pitch-um must be positive")
+        library = Library(data)
+        library.material(material)
+        condition = _condition_of(library, material, process, film_format)
+        ctx = RunContext(library=library, profile="calibration", film_format=condition.film_format)
+        output.mkdir(parents=True, exist_ok=True)
+        png = _micro_png(condition, ctx, output, net_density, pitch_um, seed)
+        from darkroom_atlas.micro.measure import micro_granularity
+
+        g = micro_granularity(condition, ctx, net_density=net_density, patch_um=patch_um, seed=seed)
+    except (ImportError, *ValidateErrors) as exc:
+        _fail(exc)
+    typer.echo(f"image: {png}")
+    typer.echo(
+        f"granularity: {g.rms:.4g} +- {g.standard_error:.2g} "
+        f"(expected {g.expected_rms:.4g}) at net density {g.net_density:g}, "
+        f"{g.n_apertures} apertures"
+    )
+
+
+def _condition_of(library: Library, material: str, process_id: str, film_format: str | None):
+    """The one develop step of ``process_id`` as a sensitometric condition."""
+    from darkroom_atlas.validate.conditions import Condition
+
+    steps = [s for s in library.process(process_id).steps if s.kind.value == "develop"]
+    if len(steps) != 1 or steps[0].temperature is None or steps[0].time_s is None:
+        raise ValueError(
+            f"process {process_id!r} needs exactly one develop step with a temperature"
+        )
+    step = steps[0]
+    if step.agitation is None or step.tank is None:
+        raise ValueError(f"process {process_id!r}: the develop step needs agitation and a tank")
+    return Condition(
+        material_id=material,
+        film_format=film_format or "135",
+        developer=str(step.bath),
+        dilution=str(step.dilution),
+        temperature_c=float(step.temperature.value),  # type: ignore[arg-type]
+        agitation=step.agitation,
+        times_s=(float(step.time_s),),
+        tank=step.tank,
+        source=process_id,
+    )
+
+
+def _micro_png(
+    condition, ctx, output: Path, net_density: float, pitch_um: float, seed: int
+) -> Path:
+    """Render the 0.5 mm patch as an 8-bit grey PNG (white = clear film)."""
+    import numpy as np
+    from PIL import Image
+
+    from darkroom_atlas.micro import measure
+    from darkroom_atlas.micro.render import render_coverage
+
+    patch = getattr(measure, "micro_patch", None)
+    if patch is None:
+        raise RuntimeError(
+            "the microscope mode has no patch generator yet (micro.measure.micro_patch)"
+        )
+    side = 500.0
+    grains, areas = patch(condition, ctx, net_density=net_density, patch_um=side, seed=seed)
+    covered = render_coverage(grains, areas, (0.0, 0.0, side, side), pitch_um)
+    image = np.round(255.0 * (1.0 - np.clip(covered, 0.0, 1.0))).astype(np.uint8)
+    path = output / f"{material_slug(condition)}.png"
+    Image.fromarray(image, mode="L").save(path)
+    return path
+
+
+def material_slug(condition) -> str:
+    return f"{condition.material_id.replace('/', '_')}__{condition.source.replace('/', '_')}__micro"
 
 
 def _fail(exc: Exception) -> NoReturn:
