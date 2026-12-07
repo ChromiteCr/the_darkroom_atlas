@@ -8,7 +8,7 @@ from darkroom_atlas import ATLAS_VERSION
 from darkroom_atlas.data.library import ENV_DATA_ROOT, DataError, DataNotFound, Library
 from darkroom_atlas.manifest import FileRef, RunManifest
 from darkroom_atlas.registry import RegistryError
-from darkroom_atlas.runner import manifest_path, run_image
+from darkroom_atlas.runner import _diagnostics, manifest_path, run_image
 from darkroom_atlas.scene.io import EIGHT_BIT_WARNING, read_image
 from darkroom_atlas.spectral import DEFAULT_GRID, cmf_xyz
 
@@ -317,3 +317,36 @@ def test_d1_option_errors_leave_no_output(tmp_path, lib, kwargs, error, match):
         _run(out_dir, lib, scratch_dir=scratch, **kwargs)
     assert not out_dir.exists()
     assert not scratch.exists()
+
+
+def test_develop_diagnostics_enter_the_manifest(tmp_path, lib):
+    from types import MappingProxyType, SimpleNamespace
+
+    _, ideal = _run(tmp_path / "out", lib)
+    assert ideal.diagnostics == {}
+    assert _diagnostics(SimpleNamespace(meta={})) == {}
+    develop = MappingProxyType(
+        {
+            "n_steps": np.int64(193),
+            "min_scaled_concentration": np.float64(0.25),
+            "blocks": 24,
+            "prepass": MappingProxyType(
+                {"bins": 64, "passes": 2, "delta": (0.02, 1e-3), "ph_change": float("nan")}
+            ),
+            "memory": {"worker_gb": 8.3, "workers": 1},
+            "bath": None,
+        }
+    )
+    out = _diagnostics(SimpleNamespace(meta={"develop": develop, "exposure": {"n_z": 2}}))
+    assert out == {
+        "develop": {
+            "n_steps": 193,
+            "min_scaled_concentration": 0.25,
+            "blocks": 24,
+            "prepass": {"bins": 64, "passes": 2, "delta": [0.02, 1e-3], "ph_change": "nan"},
+            "memory": {"worker_gb": 8.3, "workers": 1},
+            "bath": None,
+        }
+    }
+    data = ideal.model_dump()
+    assert RunManifest.model_validate({**data, "diagnostics": out}).diagnostics == out

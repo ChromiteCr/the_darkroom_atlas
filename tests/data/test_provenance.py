@@ -135,6 +135,36 @@ def test_quantity_bounds_and_prior():
     assert Quantity(value=1.0, unit="1", source="assumed").bounds is None
 
 
+def test_quantity_keeps_a_normal_prior_after_a_fit():
+    # Before a calibration the prior is (value, uncertainty); a write-back stores it apart.
+    fit = {
+        "run_id": "r",
+        "model_version": "D1e",
+        "training_set_sha256": "0" * 64,
+        "method": "covariance",
+        "transform": "linear",
+        "sigma_transformed": 0.02,
+    }
+    q = Quantity(
+        value=0.08,
+        unit="1",
+        source="fitted",
+        uncertainty=0.02,
+        prior="normal",
+        prior_mean=0.0,
+        prior_sd=0.15,
+        fit=fit,
+    )
+    assert (q.prior_mean, q.prior_sd) == (0.0, 0.15)
+    base = {"value": 0.0, "unit": "1", "source": "assumed"}
+    with pytest.raises(ValidationError, match="together"):
+        Quantity(**base, prior="normal", prior_mean=0.0)
+    with pytest.raises(ValidationError, match="normal prior"):
+        Quantity(**base, prior="uniform", bounds=[-1.0, 1.0], prior_mean=0.0, prior_sd=0.1)
+    with pytest.raises(ValidationError):
+        Quantity(**base, prior="normal", prior_mean=0.0, prior_sd=0.0)
+
+
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [

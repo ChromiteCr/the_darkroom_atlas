@@ -9,7 +9,8 @@ environment and the git commit for reference.
 :meth:`RunManifest.recipe_hash` condenses what determines the result into one SHA-256. It
 leaves out what may differ between equivalent runs: the creation time, the environment, the
 git commit, the tile size (tiling never changes the result), the number of worker processes
-(neither does parallelism) and where the input and output files are (their hashes are kept).
+(neither does parallelism), the diagnostics (they describe how the run went, not what was
+asked for) and where the input and output files are (their hashes are kept).
 Scratch directories are never recorded. Two runs with the same recipe hash used the same inputs,
 data and settings and produced the same output bytes.
 
@@ -44,7 +45,14 @@ __all__ = [
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _GIT_COMMIT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
-_VOLATILE_FIELDS = ("created_utc", "environment", "git_commit", "tile_px", "workers")
+_VOLATILE_FIELDS = (
+    "created_utc",
+    "environment",
+    "git_commit",
+    "tile_px",
+    "workers",
+    "diagnostics",
+)
 _PATH_FIELDS = ("input", "output")
 
 
@@ -127,6 +135,10 @@ class RunManifest(_Model):
     discretisation (profile, levels, size classes, time steps, blocks), ``kinetics_file`` the
     shared chemistry constants, ``calibration_runs`` the calibration runs that wrote fitted
     values into the data used, and ``workers`` the number of worker processes (not hashed).
+    ``diagnostics`` (not hashed) holds what the steps reported about the run; ``develop`` is
+    the development step's record: step count, blocks, halo, the tank prepass (passes,
+    convergence ``delta``, depletion and pH change, contraction), the smallest scaled
+    concentration, the bulk before and after, and the memory estimate of one block.
     """
 
     schema_version: Literal[1] = 1
@@ -153,13 +165,13 @@ class RunManifest(_Model):
     kinetics_file: FileRef | None = None
     calibration_runs: list[str] = Field(default_factory=list)
     workers: int | None = Field(default=None, ge=1)
+    diagnostics: JsonDict = Field(default_factory=dict)
 
     def recipe_hash(self) -> str:
         """SHA-256 (hex) of the canonical JSON of everything that determines the result.
 
-        Excluded: ``created_utc``, ``environment``, ``git_commit``, ``tile_px``, ``workers``
-        and the paths
-        (not the hashes) of ``input`` and ``output``.
+        Excluded: ``created_utc``, ``environment``, ``git_commit``, ``tile_px``, ``workers``,
+        ``diagnostics`` and the paths (not the hashes) of ``input`` and ``output``.
         """
         data = self.model_dump(mode="json")
         for name in _VOLATILE_FIELDS:

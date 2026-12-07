@@ -10,7 +10,10 @@
    frame origin, with a halo of ``ceil(halo_um / 24 um)`` cells (spec D1 3.6), each against
    the prescribed bulk trajectory, through :func:`~darkroom_atlas.blocks.run_blocks`; outside
    the frame is unexposed film. Workers write their owned pixels into the outputs and return
-   only the block's flux sum;
+   only the block's flux sum. The number of worker processes follows the memory budget and
+   :func:`worker_memory_gb`, the peak memory of one block for the model at hand; a budget
+   that cannot hold one block raises :class:`~darkroom_atlas.blocks.MemoryBudgetError`
+   before any block runs;
 4. check the prepass (spec D1 3.7) and recompute all blocks in place up to twice;
 5. write ``emulsion/silver``, ``initiated``, ``silver_m2`` ``(H, W, K)``,
    ``silver_physical``, ``halide``, ``growth_rate`` ``(H, W)``, drop (and release) the two
@@ -44,6 +47,7 @@ import numpy as np
 from darkroom_atlas._frozen import freeze_mapping
 from darkroom_atlas.blocks import (
     Block,
+    MemoryBudgetError,
     block_grid,
     cell_count,
     overlapping_pixels,
@@ -90,6 +94,7 @@ __all__ = [
     "develop_strip",
     "halo_um",
     "presoak_bw",
+    "worker_memory_gb",
 ]
 
 MODEL = BW_MECHANISTIC
@@ -116,6 +121,20 @@ _CONTINUOUS = ("rotary", "continuous", "tray")
 _OUT_K = ("emulsion/silver", "emulsion/initiated", "emulsion/silver_m2")
 _OUT_1 = ("emulsion/silver_physical", "emulsion/halide", "emulsion/growth_rate")
 _EXPOSURE = ("emulsion/exposure_volume", "emulsion/exposure_surface")
+
+# Peak memory of one block job, in float64 arrays alive at once (tracemalloc, 2026-12-07;
+# image, calibration and reference profiles with 5 and 17 latent sizes, 576 to 59049 cells,
+# linear in the cells). During a column step the engine holds 28.9 arrays of the kernel shape
+# (n_z, K, N_n), 2.6 of the dense Jacobian shape (n_z, b, b) and 22.8 of the level shape
+# (L, nc) per cell; while the pixels are synthesised 9 kernel arrays per cell and 7 per pixel
+# of a row batch. The constants are rounded up (about 5 % above the measured peak).
+_MEM_KERNEL_ARRAYS = 30.0
+_MEM_DENSE_ARRAYS = 3.0
+_MEM_LEVEL_ARRAYS = 24.0
+_MEM_SYNTH_CELL_ARRAYS = 10.0
+_MEM_SYNTH_PIXEL_ARRAYS = 7.5
+_MEM_ROW_BATCH = 64  # pixel rows per synthesis batch of the engine
+_MEM_PROCESS_GB = 0.25  # interpreter, libraries and model tables of one process
 
 
 # ---------------------------------------------------------------------------------------
@@ -281,6 +300,42 @@ class _Summary:
     flux_sum: np.ndarray
     cells: int
     min_scaled: float
+
+
+def worker_memory_gb(
+    film: FilmColumnModel,
+    padded_cells: tuple[int, int],
+    pitch_um: float,
+    inner_px: tuple[int, int],
+) -> float:
+    """Peak memory of a process developing one canonical block, GB (spec D1 4.6).
+
+    ``padded_cells`` is the block's padded shape in chemistry cells, ``inner_px`` the largest
+    pixel region ``(rows, cols)`` a block owns. The estimate is the larger of the column-step
+    peak and the pixel-synthesis peak (see the ``_MEM_*`` constants), plus the two exposure
+    windows and the process itself. It grows with the latent sizes ``N_n``, the size classes
+    ``K``, the emulsion levels ``n_z`` and the cell count, and is what
+    :func:`~darkroom_atlas.blocks.workers_for_budget` divides the budget by.
+    """
+    grid = film.grid
+    n_z, levels = grid.n_z, grid.thickness_um.size
+    nc = len(film.component_ids) + 1  # components and TOTH
+    dense = n_z * (nc + 3) ** 2
+    k = film.classes.count
+    kernel = n_z * k * (film.latent.probabilities.shape[2] - 1)
+    cells = int(padded_cells[0]) * int(padded_cells[1])
+    window_px = math.prod(math.ceil(n * CHEM_CELL_UM / pitch_um) + 1 for n in padded_cells)
+    rows, cols = (int(v) for v in inner_px)
+    step = cells * (
+        _MEM_KERNEL_ARRAYS * kernel + _MEM_DENSE_ARRAYS * dense + _MEM_LEVEL_ARRAYS * levels * nc
+    )
+    synthesis = (
+        cells * (_MEM_SYNTH_CELL_ARRAYS * kernel + 4.0 * levels * nc)
+        + min(rows, _MEM_ROW_BATCH) * cols * _MEM_SYNTH_PIXEL_ARRAYS * kernel
+        + 2.0 * rows * cols * (3 * k + 3)
+    )
+    values = 2.0 * n_z * window_px + max(step, synthesis)
+    return _MEM_PROCESS_GB + 8.0 * values / 1e9
 
 
 def _block_values(block: Block, setup: _BlockSetup, ev_src, es_src):
@@ -554,16 +609,31 @@ def develop_frame(
     halo = halo_um(film, solution, kin, step)
     h_c = math.ceil(halo / CHEM_CELL_UM) if halo_cells is None else int(halo_cells)
 
-    hist = pp.exposure_histogram(ev, es, film.classes)
-    bulk, j_zero = pp.tank_prepass(
-        hist, film, solution, kin, schedule, cond.tank, cond.image_area_fraction, presoaked
-    )
-
     geometry = state.geometry
     pitch = geometry.pixel_pitch_um
     h_px, w_px = geometry.shape_hw
     cells = (cell_count(h_px, pitch, CHEM_CELL_UM), cell_count(w_px, pitch, CHEM_CELL_UM))
     blocks = block_grid(cells, int(block_cells), h_c)
+    # Worker count from the model's own memory need, before any work (spec D1 4.6).
+    padded = blocks[0].padded_shape
+    owned = tuple(
+        min(n, math.ceil(int(block_cells) * CHEM_CELL_UM / pitch) + 1) for n in (h_px, w_px)
+    )
+    worker_gb = worker_memory_gb(film, padded, float(pitch), owned)
+    latent_sizes = film.latent.probabilities.shape[2] - 1
+    try:
+        workers = workers_for_budget(ctx.run.memory_budget_gb, ctx.run.workers, worker_gb=worker_gb)
+    except MemoryBudgetError as exc:
+        raise MemoryBudgetError(
+            f"development block of {padded[0]} x {padded[1]} cells with {latent_sizes} latent "
+            f"sizes: {exc}"
+        ) from None
+
+    hist = pp.exposure_histogram(ev, es, film.classes)
+    bulk, j_zero = pp.tank_prepass(
+        hist, film, solution, kin, schedule, cond.tank, cond.image_area_fraction, presoaked
+    )
+
     k = film.classes.count
     specs = [FieldSpec(key, (k,)) for key in _OUT_K] + [FieldSpec(key) for key in _OUT_1]
     store = ctx.run.store
@@ -579,7 +649,6 @@ def develop_frame(
         frame_hw=(h_px, w_px),
         halo_cells=h_c,
     )
-    workers = workers_for_budget(ctx.run.memory_budget_gb, ctx.run.workers)  # spec D1 4.6
     runner = _Runner(ev, es, blocks, setup, workers, assembler, geometry, specs, store)
     deltas: list[float] = []
     try:
@@ -655,6 +724,12 @@ def develop_frame(
         "chem_cell_um": CHEM_CELL_UM,
         "halo_um": float(halo),
         "block_cells": int(block_cells),
+        "blocks": len(blocks),
+        "memory": {
+            "block_cells_padded": padded[0] * padded[1],
+            "latent_sizes": latent_sizes,
+            "worker_gb": round(worker_gb, 3),
+        },
         "n_steps": schedule.n_steps,
         "min_scaled_concentration": min(s.min_scaled for s in summaries),
         "prepass": prepass_meta,

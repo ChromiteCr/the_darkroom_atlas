@@ -11,6 +11,7 @@ import dataclasses
 import importlib.util
 import math
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -71,6 +72,8 @@ DEVELOP_META = {
     "bulk_initial",
     "bulk_final",
     "zero_exposure",
+    "blocks",
+    "memory",
 }
 
 
@@ -188,6 +191,10 @@ def test_develop_fields_and_meta(tiling_reference):
     meta = out.meta["develop"]
     assert set(meta) == DEVELOP_META
     assert meta["chem_cell_um"] == 24.0 and meta["block_cells"] == 8
+    # 20 x 22 cells in blocks of 8; the memory estimate depends on the model only.
+    assert meta["blocks"] == 9
+    assert set(meta["memory"]) == {"block_cells_padded", "latent_sizes", "worker_gb"}
+    assert meta["memory"]["block_cells_padded"] == 14 * 14
     assert meta["prepass"]["bins"] == 64 and meta["prepass"]["passes"] >= 1
     assert len(meta["prepass"]["delta"]) == meta["prepass"]["passes"]
     m = silver_total(out)
@@ -237,6 +244,58 @@ def test_develop_independent_of_tiling_and_workers(
     for key, value in tiling_reference.fields.items():
         assert np.array_equal(out.fields[key], value), key
     assert out.meta["develop"] == tiling_reference.meta["develop"]
+
+
+def test_worker_memory_estimate(film_image):
+    # Live-array peak of one block measured on 2026-12-07 (tracemalloc, image profile, D-76,
+    # K = 6, n_z = 2, nc = 9): 31.46 kB per cell with 5 latent sizes, 64.6 kB with 17, linear
+    # in the cells from 576 to 59049. The estimate must cover it with at most 12 % to spare.
+    n_n = film_image.latent.probabilities.shape[2] - 1
+    per_cell_kb = {5: 31.46, 17: 64.6}[n_n]
+    cells = 344
+    small = dstep.worker_memory_gb(film_image, (8, 8), 24.0, (8, 8))
+    full = dstep.worker_memory_gb(film_image, (cells, cells), 24.0, (256, 256))
+    measured = cells * cells * per_cell_kb * 1e3 / 1e9
+    assert 0.2 < small < 0.3  # the process itself
+    assert measured < full - small < 1.12 * measured
+    # Finer pixels add the exposure windows and the synthesis batches, never less memory.
+    assert dstep.worker_memory_gb(film_image, (cells, cells), 6.0, (1024, 1024)) > full
+
+
+def test_develop_refuses_a_budget_below_one_worker(lib, film, monkeypatch):
+    from darkroom_atlas.blocks import MemoryBudgetError
+
+    state = make_state(film, *scene(), 12.0)
+    ran = []
+    monkeypatch.setattr(dstep, "_Runner", lambda *a, **k: ran.append(a))
+    monkeypatch.setattr(dstep, "worker_memory_gb", lambda *a, **k: 8.3)
+    with pytest.raises(MemoryBudgetError, match="development block"):
+        dstep.develop_frame(state, develop_step(), _step_ctx(lib), block_cells=8, halo_cells=3)
+    assert ran == []
+
+
+def test_develop_worker_count_follows_the_model(lib, film, monkeypatch):
+    # No block is developed: the runner is replaced by a recorder (process-count logic only).
+    class Stop(Exception):
+        pass
+
+    seen = []
+
+    def fake_runner(ev, es, blocks, setup, workers, *rest):
+        seen.append(workers)
+        raise Stop
+
+    monkeypatch.setattr(dstep, "_Runner", fake_runner)
+    state = make_state(film, *scene(), 12.0)
+    for worker_gb, requested, expected in ((2.0, 8, 2), (0.3, 3, 3), (4.4, 8, 1)):
+        monkeypatch.setattr(dstep, "worker_memory_gb", lambda *a, gb=worker_gb, **k: gb)
+        ctx = _step_ctx(lib, _ctx(lib, workers=requested, memory_budget_gb=6.0))
+        with warnings.catch_warnings(record=True) as caught, pytest.raises(Stop):
+            warnings.simplefilter("always")
+            dstep.develop_frame(state, develop_step(), ctx, block_cells=8, halo_cells=3)
+        assert seen[-1] == expected
+        over = [w for w in caught if "exceed" in str(w.message)]
+        assert bool(over) == (requested > expected)
 
 
 def test_uniform_frame_matches_strip(lib, film):

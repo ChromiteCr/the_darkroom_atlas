@@ -206,3 +206,17 @@ def test_workers_not_in_recipe_hash():
 def test_d1_fields_reject_bad_values(name, value):
     with pytest.raises(ValidationError):
         RunManifest.model_validate({**_data(), name: value})
+
+
+def test_diagnostics_recorded_not_hashed(tmp_path):
+    base = RunManifest.model_validate(_data())
+    assert base.diagnostics == {}
+    develop = {"n_steps": 193, "prepass": {"passes": 2, "delta": (0.02, 0.001)}, "workers": 2}
+    other = RunManifest.model_validate({**_data(), "diagnostics": {"develop": develop}})
+    assert other.diagnostics["develop"]["prepass"]["delta"] == [0.02, 0.001]
+    assert other != base and other.recipe_hash() == base.recipe_hash()
+    path = tmp_path / "m.run.json"
+    other.write(path)
+    assert RunManifest.read(path) == other
+    with pytest.raises(ValidationError):
+        RunManifest.model_validate({**_data(), "diagnostics": {"x": float("nan")}})

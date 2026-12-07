@@ -5,6 +5,7 @@ import math
 
 import numpy as np
 import pytest
+from calibration_state import calibration_run, check_written
 from pydantic import ValidationError
 
 from darkroom_atlas.data.library import Library
@@ -90,6 +91,30 @@ NAMED_CENTRES = {
     },
 }
 
+# Values the write-back derives (spec D1 7.1): alpha0 and the dye amplitudes times 10**s_abs,
+# and the T-Max diameter AR * t_g. Such a value may leave its box, which is then widened.
+DERIVED = {
+    "kodak/tri-x-400": {
+        "optics.intrinsic_absorption.alpha0",
+        "optics.dye_bands[0].amplitude",
+        "optics.dye_bands[1].amplitude",
+    },
+}
+DERIVED["kodak/t-max-100"] = DERIVED["kodak/tri-x-400"] | {"grain.mean_diameter"}
+
+# Base densities the calibration fits (docs/physics.md 4.7; not in the spec D1 7.1 table), as
+# field paths below the base layer: (bounds, prior, placeholder value). The T-Max 135 grey
+# density has no prior and is not fitted.
+BASE_FITTED = {
+    "kodak/tri-x-400": {
+        "clear_density": ((0.0, 0.15), "uniform", 0.075),
+        "formats.135.grey_density": ((0.0, 0.2), "uniform", 0.10),
+    },
+    "kodak/t-max-100": {
+        "clear_density": ((0.0, 0.15), "uniform", 0.075),
+    },
+}
+
 # Fixed (`assumed` or `literature`) values of the spec's parameter tables: (value, bounds).
 FIXED = {
     "kodak/tri-x-400": {
@@ -145,10 +170,15 @@ def _emulsion(material: Material) -> EmulsionLayer:
 def _get(obj, path: str):
     for part in path.split("."):
         name, _, index = part.partition("[")
-        obj = getattr(obj, name)
+        obj = obj[name] if isinstance(obj, dict) else getattr(obj, name)
         if index:
             obj = obj[int(index.rstrip("]"))]
     return obj
+
+
+def _calibrated(material: Material) -> bool:
+    """Whether a calibration has written any value of ``material`` (spec D1 7.8)."""
+    return any(calibration_run(q) is not None for _, q in iter_quantities(material))
 
 
 def test_both_films_load_as_bw_mechanistic(lib):
@@ -187,33 +217,79 @@ def test_layer_structure_and_grain_morphology(film):
     assert _emulsion(film).latent.cluster_cap == 5
 
 
-def test_every_fitted_parameter_has_the_spec_bounds_and_prior(film):
+def _check_fitted_field(lib, film, where, quantity, bounds, prior, *, derived=False):
+    """Bounds and prior shape always; the placeholder provenance until a calibration writes the
+    value, the calibration's provenance afterwards (spec D1 7.8)."""
+    assert isinstance(quantity, Quantity), where
+    assert quantity.prior == prior, where
+    written = calibration_run(quantity) is not None
+    if written and derived:
+        lo, hi = quantity.bounds  # widened to include a derived value, never narrowed (7.1)
+        assert lo <= bounds[0] and hi >= bounds[1], where
+    else:
+        assert quantity.bounds == pytest.approx(bounds, rel=1e-12), where
+    if written:
+        check_written(lib, quantity, f"{film.id}: {where}")
+    else:
+        # Not fitted yet: assumed at the prior centre until the write-back.
+        assert quantity.source is Source.ASSUMED, where
+        assert quantity.fit is None, where
+        assert "PLACEHOLDER" in (quantity.note or ""), where
+
+
+def test_every_fitted_parameter_has_the_spec_bounds_and_prior(lib, film):
     emulsion = _emulsion(film)
     for path, (bounds, prior) in FITTED[film.id].items():
-        quantity = _get(emulsion, path)
-        assert isinstance(quantity, Quantity), path
-        assert quantity.bounds == pytest.approx(bounds, rel=1e-12), path
-        assert quantity.prior == prior, path
-        # Not fitted yet: assumed at the prior centre until the D1e write-back (7.8).
-        assert quantity.source is Source.ASSUMED, path
-        assert quantity.fit is None, path
-        assert "PLACEHOLDER" in (quantity.note or ""), path
+        derived = path in DERIVED[film.id]
+        _check_fitted_field(lib, film, path, _get(emulsion, path), bounds, prior, derived=derived)
 
 
-def test_named_prior_centres(film):
+def test_emulsion_priors_exactly_on_the_fitted_parameters(film):
+    # A prior marks a calibration parameter (spec D1 5.1, 7.1), before and after a write-back.
+    prefix = "layers[1]."
+    with_prior = {loc for loc, q in iter_quantities(film) if q.prior is not None}
+    assert {loc.removeprefix(prefix) for loc in with_prior if loc.startswith(prefix)} == set(
+        FITTED[film.id]
+    )
+
+
+def test_base_densities_with_a_prior(lib, film):
+    base = film.layers[2]
+    for path, (bounds, prior, value) in BASE_FITTED[film.id].items():
+        quantity = _get(base, path)
+        _check_fitted_field(lib, film, f"base.{path}", quantity, bounds, prior)
+        if calibration_run(quantity) is None:
+            assert quantity.value == pytest.approx(value, rel=1e-12), path  # midpoint of the box
+    prefix = "layers[2]."
+    with_prior = {loc for loc, q in iter_quantities(film) if q.prior is not None}
+    assert {loc.removeprefix(prefix) for loc in with_prior if loc.startswith(prefix)} == set(
+        BASE_FITTED[film.id]
+    )
+    assert not any(loc.startswith("layers[0].") for loc in with_prior)  # nothing in the overcoat
+
+
+def test_named_prior_centres(lib, film):
     emulsion = _emulsion(film)
     for path, value in NAMED_CENTRES[film.id].items():
-        assert _get(emulsion, path).value == pytest.approx(value, rel=1e-12), path
+        quantity = _get(emulsion, path)
+        if calibration_run(quantity) is not None:
+            check_written(lib, quantity, f"{film.id}: {path}")
+            continue
+        assert quantity.value == pytest.approx(value, rel=1e-12), path
 
 
-def test_unnamed_prior_centres_follow_the_midpoint_rule(film):
+def test_unnamed_prior_centres_follow_the_midpoint_rule(lib, film):
     # Geometric midpoint of the bounds for a lognormal prior, arithmetic otherwise, unless the
-    # spec names the centre or the note gives another reason (T-Max dye amplitude: A_550).
+    # spec names the centre or the note gives another reason (T-Max dye amplitude: A_550). A
+    # value that a calibration has written is not a prior centre any more.
     emulsion = _emulsion(film)
     for path, ((lo, hi), prior) in FITTED[film.id].items():
         if path in NAMED_CENTRES[film.id] or "peak_wavenumber" in path:
             continue
         quantity = _get(emulsion, path)
+        if calibration_run(quantity) is not None:
+            check_written(lib, quantity, f"{film.id}: {path}")
+            continue
         if film.id == "kodak/t-max-100" and path in {
             "grain.mean_diameter",
             "optics.dye_bands[0].amplitude",
@@ -224,13 +300,20 @@ def test_unnamed_prior_centres_follow_the_midpoint_rule(film):
         assert quantity.value == pytest.approx(centre, rel=1e-12), path
 
 
-def test_tmax_grain_respects_the_aspect_ratio_box():
+def test_tmax_grain_respects_the_aspect_ratio_box(lib):
     # Spec D1 2.0.2, 7.1: AR = d_50/t_g in [8, 19], d_50 in [0.6, 1.5] um; centre AR = sqrt(152).
-    grain = _emulsion(Library().material("kodak/t-max-100")).grain
+    # The calibration keeps AR in its box; the d_50 box is a one-sided penalty, so a written
+    # d_50 = AR * t_g may lie outside it, inside bounds that were widened to hold it.
+    grain = _emulsion(lib.material("kodak/t-max-100")).grain
     d50, t_g = grain.mean_diameter.to("um"), grain.thickness.to("um")
     assert 8.0 <= d50 / t_g <= 19.0
-    assert 0.6 <= d50 <= 1.5
-    assert d50 / t_g == pytest.approx(math.sqrt(8.0 * 19.0), rel=1e-12)
+    assert 0.08 <= t_g <= 0.15
+    if calibration_run(grain.mean_diameter) is None and calibration_run(grain.thickness) is None:
+        assert 0.6 <= d50 <= 1.5
+        assert d50 / t_g == pytest.approx(math.sqrt(8.0 * 19.0), rel=1e-12)
+    else:
+        lo, hi = grain.mean_diameter.bounds
+        assert lo <= 0.6 and hi >= 1.5 and lo <= d50 <= hi
 
 
 def test_fixed_parameters(film):
@@ -247,7 +330,7 @@ def test_fixed_parameters(film):
     assert film.layers[0].thickness.bounds == (0.5, 2.0)
 
 
-def test_base_per_format(film):
+def test_base_per_format(lib, film):
     base = film.layers[2]
     assert base.refractive_index.value == 1.48
     assert base.refractive_index.source is Source.LITERATURE
@@ -255,10 +338,14 @@ def test_base_per_format(film):
         fmt = base.formats[name]
         assert fmt.thickness.to("um") == thickness
         assert fmt.thickness.source is source
-        assert fmt.grey_density.value == grey
         assert fmt.backing_density.value == backing
-        assert fmt.grey_density.source is Source.ASSUMED
         assert fmt.backing_density.source is Source.ASSUMED
+        if calibration_run(fmt.grey_density) is None:
+            assert fmt.grey_density.value == grey
+            assert fmt.grey_density.source is Source.ASSUMED
+        else:  # only a grey density with a prior is fitted (docs/physics.md 4.7)
+            assert f"formats.{name}.grey_density" in BASE_FITTED[film.id]
+            check_written(lib, fmt.grey_density, f"{film.id}: base.formats.{name}.grey_density")
 
 
 def test_datasheet_only_for_what_kodak_states(film):
@@ -281,15 +368,20 @@ def test_datasheet_only_for_what_kodak_states(film):
 @pytest.mark.parametrize("film_format", FORMATS)
 def test_layer_absorptance_at_550_within_the_constraint(film, film_format):
     # Spec D1 2.1.8, 7.1: A_550 in [0.2, 0.6] at the prior centres (two-stream transport and
-    # the single-pass Beer value both).
+    # the single-pass Beer value both). Once a calibration has written the film, the constraint
+    # is the one-sided penalty of its objective (spec D1 7.1), not a property of this file.
     classes = size_classes(_emulsion(film), 6)
     stack = optical_stack(film, film_format, classes, DEFAULT_GRID)
     response = depth_response(stack, 8)
     band = int(np.argmin(np.abs(DEFAULT_GRID.wavelengths - 550.0)))
     two_stream = float(response.absorbed[band])
     single_pass = 1.0 - math.exp(-stack.mu_a_per_um[band] * stack.emulsion_thickness_um)
-    assert 0.2 <= two_stream <= 0.6
-    assert 0.2 <= single_pass <= 0.6
+    if _calibrated(film):
+        assert 0.0 < two_stream < 1.0
+        assert 0.0 < single_pass < 1.0
+    else:
+        assert 0.2 <= two_stream <= 0.6
+        assert 0.2 <= single_pass <= 0.6
 
 
 @pytest.mark.parametrize("film_format", FORMATS)

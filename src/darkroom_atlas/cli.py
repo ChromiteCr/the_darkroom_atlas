@@ -19,7 +19,6 @@ to stderr as ``error: <message>`` without a traceback, and the command exits wit
 has problems.
 """
 
-import inspect
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, NoReturn
@@ -275,6 +274,13 @@ def _stage_names(stages: str | None) -> list[str]:
     return chosen
 
 
+def _profile_limits(text: str) -> tuple[int, int]:
+    parts = [p.strip() for p in text.split(",")]
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise ValueError(f"--profile-limits takes two counts such as 4,6, got {text!r}")
+    return int(parts[0]), int(parts[1])
+
+
 @app.command("calibrate")
 def calibrate_command(
     run_id: Annotated[
@@ -290,54 +296,164 @@ def calibrate_command(
         ),
     ] = None,
     starts: Annotated[int, typer.Option("--starts", help="Starting points per stage.")] = 8,
-    max_iterations: Annotated[
-        int | None,
-        typer.Option("--max-iterations", help="Optimizer iteration limit.", show_default=False),
-    ] = None,
+    explore_iterations: Annotated[
+        int,
+        typer.Option("--explore-iterations", help="Robust-loss iterations per starting point."),
+    ] = 10,
+    refine_iterations: Annotated[
+        int,
+        typer.Option("--refine-iterations", help="Further iterations for the best starts."),
+    ] = 20,
+    max_rounds: Annotated[
+        int, typer.Option("--max-rounds", help="Block-coordinate rounds of stage E at most.")
+    ] = 5,
+    profile_limits: Annotated[
+        str,
+        typer.Option(
+            "--profile-limits",
+            help="Profile likelihoods of stage F at most: chemistry block, each film block.",
+        ),
+    ] = "4,6",
+    profile_points: Annotated[
+        int, typer.Option("--profile-points", help="Points of one profile likelihood.")
+    ] = 8,
     workers: Annotated[int, typer.Option("--workers", help="Worker processes.")] = 1,
     memory_gb: Annotated[float, typer.Option("--memory-gb", help="Memory budget in GB.")] = 6.0,
+    start: Annotated[
+        Path | None,
+        typer.Option(
+            "--start",
+            help="JSON file with a 'values' object (parameter name to value): every fit "
+            "starts from these values and no multi-start is run.",
+            show_default=False,
+        ),
+    ] = None,
     data: DataOption = None,
 ) -> None:
-    """Calibrate the model on the training data; write the calibration record."""
+    """Calibrate the model on the training data; write the calibration record.
+
+    Progress (stage, iteration, chi2, seconds) goes to stderr. The worker processes of
+    ``--workers`` simulate the strips; each strip itself runs in one process. The defaults of
+    the iteration, round and profile options are the budget of spec D1 7.3 to 7.5; smaller
+    values make a run affordable and are written into the record.
+    """
     try:
         names = _stage_names(stages)
-        from darkroom_atlas.calibrate.fit import calibrate, run_stage
+        from darkroom_atlas.calibrate.fit import (
+            calibrate,
+            load_start_values,
+            run_stage,
+            start_library,
+        )
+        from darkroom_atlas.calibrate.objective import worker_pool
         from darkroom_atlas.validate.report import write_record
         from darkroom_atlas.validate.splits import TrainingLibrary
 
         library = Library(data)
         if starts < 1 or workers < 1:
             raise ValueError("--starts and --workers must be at least 1")
+        if explore_iterations < 1 or refine_iterations < 1 or max_rounds < 1:
+            raise ValueError(
+                "--explore-iterations, --refine-iterations and --max-rounds must be at least 1"
+            )
+        limits = _profile_limits(profile_limits)
+        if profile_points < 2:
+            raise ValueError("--profile-points must be at least 2")
         training = TrainingLibrary(library)
-        ctx = RunContext(
-            library=training, profile="calibration", workers=workers, memory_budget_gb=memory_gb
-        )
+        # The pool of the calibration is the parallel level; a strip does not open its own.
+        ctx = RunContext(library=training, profile="calibration", memory_budget_gb=memory_gb)
+        given = load_start_values(start) if start is not None else None
 
-        def accepted(fn, **kwargs):
-            names_ = inspect.signature(fn).parameters
-            if max_iterations is not None:
-                if "max_iterations" in names_:
-                    kwargs["max_iterations"] = max_iterations
-                else:
-                    typer.echo("warning: --max-iterations is not used by this build", err=True)
-            return fn(**kwargs)
+        def progress(message: str) -> None:
+            typer.echo(message, err=True)
 
+        budget = {
+            "explore_iterations": explore_iterations,
+            "refine_iterations": refine_iterations,
+        }
         if stages is not None:
-            for name in names:
-                rec = accepted(run_stage, stage=name, library=training, ctx=ctx, starts=starts)
-                typer.echo(
-                    f"{rec.name}: chi2 {rec.chi2:.6g}, {rec.n_parameters} parameters, "
-                    f"{'converged' if rec.converged else 'not converged'}"
-                )
+            options = {"starts": starts, "workers": workers, "progress": progress, **budget}
+            base = training
+            if given is not None:  # each stage starts from the given values, on its own
+                base = start_library(training, given)
+                options.update(starts=1, start_given=tuple(given))
+            with worker_pool(workers):
+                for name in names:
+                    extra = {"max_rounds": max_rounds} if name.startswith("E") else {}
+                    rec = run_stage(name, base, ctx, **options, **extra)
+                    typer.echo(
+                        f"{rec.name}: chi2 {rec.chi2:.6g}, {rec.n_parameters} parameters, "
+                        f"{'converged' if rec.converged else 'not converged'}"
+                    )
             return
         new_id = run_id or f"d1-{datetime.now(UTC):%Y%m%d-%H%M%S}"
         target = library.root / "calibration" / f"{new_id}.yaml"
         if target.exists():
             raise ValueError(f"{target} exists; give another --run-id")
-        record = accepted(calibrate, library=training, ctx=ctx, run_id=new_id)
+        record = calibrate(
+            training,
+            ctx,
+            run_id=new_id,
+            starts=starts,
+            workers=workers,
+            start=given,
+            progress=progress,
+            max_rounds=max_rounds,
+            profile_limits=limits,
+            profile_points=profile_points,
+            **budget,
+        )
         typer.echo(f"record: {write_record(library, record)}")
     except (ImportError, *ValidateErrors) as exc:
         _fail(exc)
+
+
+RunIdOption = Annotated[
+    str | None,
+    typer.Option("--run-id", help="Calibration record (default: the newest).", show_default=False),
+]
+
+
+@app.command("write-back")
+def write_back_command(run_id: RunIdOption = None, data: DataOption = None) -> None:
+    """Write a calibration record's values into the data files (source: fitted or assumed)."""
+    from darkroom_atlas.validate.report import FreezeError
+
+    try:
+        from darkroom_atlas.calibrate.writeback import write_back
+        from darkroom_atlas.validate.report import _latest_record, _unwritten
+
+        library = Library(data)
+        record = _latest_record(library, run_id)
+        if record is None:
+            raise ValueError("no calibration record to write back")
+        if record.frozen:
+            raise ValueError(f"record {record.run_id!r} is frozen; its values are already written")
+        if record.parameters and not _unwritten(record, library):
+            # a second pass would fold s_abs into the unfitted absorption values twice
+            raise ValueError(f"record {record.run_id!r} is already written back")
+        written = write_back(record, library.root)
+    except (ImportError, FreezeError, *ValidateErrors) as exc:
+        _fail(exc)
+    typer.echo(f"record {record.run_id}: {len(record.parameters)} parameters written")
+    for path in written:
+        typer.echo(f"  {path}")
+
+
+@app.command("freeze")
+def freeze_command(run_id: RunIdOption = None, data: DataOption = None) -> None:
+    """Freeze a calibration record before the one held-out evaluation.
+
+    Needs a clean, committed work tree and the record's values written back. Run it only after
+    the thresholds of the training report are confirmed: they are written into the record.
+    """
+    from darkroom_atlas.validate.report import FreezeError, freeze_record
+
+    try:
+        record = freeze_record(Library(data), run_id)
+    except (ImportError, FreezeError, *ValidateErrors) as exc:
+        _fail(exc)
+    typer.echo(f"record {record.run_id}: frozen at commit {str(record.git_commit)[:10]}")
 
 
 @app.command("micro")

@@ -23,12 +23,27 @@ is the data chi2 (no prior or penalty rows), the one s2 uses.
 
 Keyword options (``starts``, ``explore_iterations``, ``refine_iterations``, ``max_rounds``,
 ``stages``, ``films``, ``workers``, ``profile_limits``) cut the run down for a laptop.
+
+``workers > 1`` opens one worker pool for the whole call
+(:func:`~darkroom_atlas.calibrate.objective.worker_pool`): every stage, block and profile
+uses the same processes, and the pool is closed when the call returns or raises. The results
+equal those of ``workers = 1`` bit for bit.
+
+A warm start (``calibrate(..., start=...)``, :func:`start_library`) lays given values over the
+training library as the point every fit starts from; no multi-start is then run. The priors
+stay centred on the data-file values (:func:`parameter_specs` reads them from the root files).
+
+``progress`` receives one line per stage, per optimiser iteration (the stage, the start, the
+iteration, chi2 with and without the prior rows, the simulations so far) and per finished
+optimiser run, each with the seconds since the call began.
 """
 
 import hashlib
+import json
 import math
 import subprocess
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,15 +65,18 @@ from darkroom_atlas.calibrate.objective import (
     Simulator,
     stage_observations,
     training_root,
+    worker_pool,
 )
 from darkroom_atlas.calibrate.parameters import (
     CALIBRATION_FILMS,
     CALIBRATION_PREFIX,
     LibraryOverlay,
+    ParameterError,
     ParameterSpec,
     current_values,
     from_theta,
     parameter_specs,
+    parameter_value,
     theta_bounds,
     to_theta,
 )
@@ -75,8 +93,10 @@ __all__ = [
     "StageFit",
     "calibrate",
     "fit_stage",
+    "load_start_values",
     "run_stage",
     "sample_starts",
+    "start_library",
 ]
 
 MODEL_VERSION = "D1e"
@@ -119,6 +139,104 @@ def _positive_int(name: str, value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"{name} must be an integer >= 1, got {value!r}")
     return value
+
+
+class _Progress:
+    """Progress lines with the seconds since the outermost call began."""
+
+    def __init__(self, emit: Callable[[str], None] | None) -> None:
+        self._emit = emit
+        self._started = time.monotonic()
+
+    @classmethod
+    def of(cls, progress: "Callable[[str], None] | _Progress | None") -> "_Progress":
+        return progress if isinstance(progress, cls) else cls(progress)
+
+    def __bool__(self) -> bool:
+        return self._emit is not None
+
+    def __call__(self, message: str) -> None:
+        if self._emit is not None:
+            self._emit(f"[{time.monotonic() - self._started:8.1f} s] {message}")
+
+
+# --------------------------------------------------------------------------------------
+# Warm start
+# --------------------------------------------------------------------------------------
+
+
+def load_start_values(path: str | Path) -> dict[str, float]:
+    """The ``values`` object (parameter name to value) of a start-values JSON file.
+
+    The file is a JSON object with a ``values`` object, as
+    ``docs/research/d1/d0f-start-values.json``; other keys (a note) are ignored. The names
+    and values are checked by :func:`start_library`.
+    """
+    path = Path(path)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"start values {path}: {exc.strerror or exc}") from None
+    except ValueError as exc:
+        raise ValueError(f"start values {path}: not valid JSON ({exc})") from None
+    values = payload.get("values") if isinstance(payload, dict) else None
+    if isinstance(values, dict):
+        return values
+    raise ValueError(
+        f"start values {path}: expected a JSON object with a 'values' object that maps "
+        "parameter names to values"
+    )
+
+
+def start_library(
+    library: Library, start: Mapping[str, float], *, films: Sequence[str] = CALIBRATION_FILMS
+) -> LibraryOverlay:
+    """``library`` with the start values ``start`` laid over it (a warm start).
+
+    ``start`` maps registered calibration parameters (a name that :func:`parameter_specs`
+    lists for stage A, B, C or D of the calibration films and ``films``) to values in their
+    own units. :class:`ParameterError` names every key that is not registered (a derived
+    quantity such as the ``mean_diameter`` of a tabular film is not: give its
+    ``aspect_ratio``) and every value that is not a finite number inside the parameter's
+    box. The priors are not moved: :func:`parameter_specs` reads them from the root files.
+    """
+    training_root(library)
+    if not isinstance(start, Mapping):
+        raise ParameterError(f"start must map parameter names to values, got {start!r}")
+    known: dict[str, ParameterSpec] = {}
+    for stage in ("A", "B", "C", "D"):
+        for spec in parameter_specs(library, stage, films=_all_films(films)):
+            known[spec.name] = spec
+    unknown = sorted(str(n) for n in start if n not in known)
+    if unknown:
+        raise ParameterError(
+            f"start values for names that are not calibration parameters (spec D1 7.1): {unknown}"
+        )
+    bad = []
+    for name, value in start.items():
+        spec = known[name]
+        ok = not isinstance(value, bool) and isinstance(value, (int, float))
+        if not (ok and math.isfinite(value) and spec.lower <= value <= spec.upper):
+            bad.append(f"{name} = {value!r} (box [{spec.lower}, {spec.upper}])")
+    if bad:
+        raise ParameterError(f"start values outside their bounds or not finite: {sorted(bad)}")
+    return LibraryOverlay(library, {name: float(value) for name, value in start.items()})
+
+
+def _all_films(films: Sequence[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys([*CALIBRATION_FILMS, *films]))
+
+
+def _check_start_point(library: Library, stages: Sequence[str], films: Sequence[str]) -> None:
+    """Raise now if a stage of ``stages`` cannot start from ``library`` (a value where the
+    transform diverges, or a derived aspect ratio outside its box)."""
+    for _, stage, specs, _ in _blocks(library, stages, films):
+        try:
+            to_theta(specs, current_values(library, specs))
+        except ParameterError as exc:
+            raise ParameterError(
+                f"stage {stage} cannot start from the start values: {exc}"
+            ) from None
 
 
 # --------------------------------------------------------------------------------------
@@ -268,6 +386,12 @@ def _table_rows(observations: Sequence[Observation]) -> list[str]:
     return sorted(rows)
 
 
+def _has_free(stage: str, library: Library, films: Sequence[str], exclude: Sequence[str]) -> bool:
+    """Whether the stage has a parameter that ``exclude`` does not fix."""
+    drop = set(exclude)
+    return any(s.name not in drop for s in parameter_specs(library, stage, films=films))
+
+
 def _specs_for(
     stage: str,
     library: Library,
@@ -289,11 +413,33 @@ def _specs_for(
     return specs
 
 
-def _least_squares(objective: Objective, x0: np.ndarray, loss: str, nfev: int):
+def _least_squares(
+    objective: Objective,
+    x0: np.ndarray,
+    loss: str,
+    nfev: int,
+    say: _Progress | None = None,
+    label: str = "",
+):
+    iteration = 0
+
+    def jacobian(theta: np.ndarray) -> np.ndarray:
+        nonlocal iteration
+        if say:
+            detail = objective.evaluate(theta)  # the point the optimiser has just evaluated
+            say(
+                f"{label} iteration {iteration}: chi2 {float(detail.values @ detail.values):.6g} "
+                f"(data {detail.chi2_data:.6g}, {detail.n_penalised} penalised), "
+                f"{objective.n_evaluations} evaluations and {objective.n_jacobians} Jacobians "
+                "simulated"
+            )
+        iteration += 1
+        return objective.jacobian(theta)
+
     return least_squares(
         objective,
         x0,
-        jac=objective.jacobian,
+        jac=jacobian,
         bounds=(objective.lower, objective.upper),
         method="trf",
         x_scale="jac",
@@ -324,14 +470,63 @@ def fit_stage(
     refine_iterations: int = REFINE_ITERATIONS,
     keep: int = KEEP,
     workers: int = 1,
+    progress: Callable[[str], None] | None = None,
+    start_given: Collection[str] = (),
 ) -> StageFit:
     """Fit stage A, B, C or D (spec D1 7.3, 7.4); see the module docstring.
 
     ``library`` holds the values of every other block (an overlay chain on a
     :class:`TrainingLibrary`). ``parameters`` restricts and ``exclude`` removes parameters of
     the stage. ``observations`` default to the training observations; the stage's subset of
-    spec D1 7.3 is taken from them.
+    spec D1 7.3 is taken from them. ``workers > 1`` uses one worker pool for the whole fit
+    (the enclosing one, if a pool is open). ``progress`` receives the progress lines.
+
+    ``start_given`` names parameters whose current value in ``library`` is a supplied start
+    value rather than a file value or an earlier fit (a warm start; it needs ``starts = 1``).
+    Those of this stage are recorded: ``start_sampler`` is ``"given"`` and ``start_given``
+    holds their values. The other names are ignored: they belong to other stages, where
+    they are fixed known values for this fit.
     """
+    with worker_pool(workers):
+        return _fit_stage(
+            stage,
+            library,
+            ctx,
+            starts=starts,
+            seed=seed,
+            films=films,
+            observations=observations,
+            simulator=simulator,
+            parameters=parameters,
+            exclude=exclude,
+            explore_iterations=explore_iterations,
+            refine_iterations=refine_iterations,
+            keep=keep,
+            workers=workers,
+            progress=progress,
+            start_given=start_given,
+        )
+
+
+def _fit_stage(
+    stage: str,
+    library: Library,
+    ctx: RunContext,
+    *,
+    starts: int,
+    seed: int,
+    films: Sequence[str],
+    observations: Sequence[Observation] | None,
+    simulator: Simulator | None,
+    parameters: Sequence[str] | None,
+    exclude: Sequence[str],
+    explore_iterations: int,
+    refine_iterations: int,
+    keep: int,
+    workers: int,
+    progress: Callable[[str], None] | None,
+    start_given: Collection[str],
+) -> StageFit:
     key = _key(stage)
     if key == "E":
         raise ValueError("stage E is the block-coordinate iteration: use run_stage or calibrate")
@@ -347,28 +542,41 @@ def fit_stage(
     if not obs:
         raise ValueError(f"stage {key}: no training observation for films {films}")
     specs = _specs_for(key, library, films, parameters, exclude)
+    given_names = {s.name for s in specs} & set(start_given)
+    if given_names and starts != 1:
+        raise ValueError("start_given needs starts = 1: a multi-start does not use the values")
+    say = _Progress.of(progress)
+    name = f"stage {key}" + (f" {', '.join(films)}" if key in ("B", "C") else "")
     objective = Objective(specs, obs, library, ctx, simulator=simulator, workers=workers)
     if starts == 1:
-        x_starts = to_theta(specs, current_values(library, specs))[None, :]
+        start_values = current_values(library, specs)
+        x_starts = to_theta(specs, start_values)[None, :]
     else:
+        start_values = {}
         x_starts = sample_starts(specs, starts, seed)
+    say(
+        f"{name}: {len(specs)} parameters, {len(obs)} observations, {starts} start(s), "
+        f"{workers} worker(s)"
+    )
     explored = []
-    for x0 in x_starts:
-        res = _least_squares(objective, x0, "soft_l1", explore)
+    for k, x0 in enumerate(x_starts):
+        label = f"{name} explore {k + 1}/{len(x_starts)}"
+        res = _least_squares(objective, x0, "soft_l1", explore, say, label)
         explored.append((_chi2(objective, res.x), res.x))
+        say(f"{label} done: chi2 {explored[-1][0]:.6g}, {res.nfev} evaluations")
     explored.sort(key=lambda item: item[0])
     refined = []
-    for _, x in explored[:keep]:
-        res = _least_squares(objective, x, "linear", refine)
+    for k, (_, x) in enumerate(explored[:keep]):
+        label = f"{name} refine {k + 1}/{min(keep, len(explored))}"
+        res = _least_squares(objective, x, "linear", refine, say, label)
         refined.append((_chi2(objective, res.x), res))
+        say(f"{label} done: chi2 {refined[-1][0]:.6g}, status {res.status}")
     refined.sort(key=lambda item: item[0])
     best = refined[0][1]
     detail = objective.evaluate(best.x)
     chi2_spread = refined[-1][0] - refined[0][0]
-    data_obj = Objective(
-        specs, obs, library, ctx, include_prior=False, simulator=simulator, workers=workers
-    )
-    jac = data_obj.jacobian(best.x)
+    # The twin shares the simulations: the Jacobian at the solution is already there.
+    jac = objective.data_only().jacobian(best.x)
     values = from_theta(specs, best.x)
     optimizer = {
         "method": "trf",
@@ -378,7 +586,7 @@ def fit_stage(
         "f_scale": 1.0,
         "final_loss": "linear",
         "starts": starts,
-        "start_sampler": "sobol" if starts > 1 else "current",
+        "start_sampler": "sobol" if starts > 1 else "given" if given_names else "current",
         "seed": seed,
         "explore_iterations": explore,
         "refine_iterations": refine,
@@ -390,6 +598,8 @@ def fit_stage(
         "status": int(best.status),
         "nfev": int(best.nfev),
     }
+    if given_names:
+        optimizer["start_given"] = {n: float(start_values[n]) for n in sorted(given_names)}
     record = StageRecord(
         name=_RECORD_NAMES[key],
         parameters=[s.name for s in specs],
@@ -441,16 +651,50 @@ def _polish(
     exclude: Sequence[str],
     max_rounds: int,
     options: dict[str, Any],
+    given: Collection[str] = (),
+) -> _Polish:
+    with worker_pool(options.get("workers", 1)):
+        return _polish_rounds(
+            library,
+            ctx,
+            films=films,
+            observations=observations,
+            simulator=simulator,
+            exclude=exclude,
+            max_rounds=max_rounds,
+            options=options,
+            given=given,
+        )
+
+
+def _polish_rounds(
+    library: Library,
+    ctx: RunContext,
+    *,
+    films: Sequence[str],
+    observations: Sequence[Observation],
+    simulator: Simulator | None,
+    exclude: Sequence[str],
+    max_rounds: int,
+    options: dict[str, Any],
+    given: Collection[str],
 ) -> _Polish:
     lib = library
+    pending = set(given)  # start values that no fit has replaced yet
+    say = _Progress.of(options.get("progress"))
+    options = {**options, "progress": say}
     previous: dict[str, StageFit] = {}
     first: dict[str, float] = {}
     converged = False
     rounds = 0
     chi2_old = math.nan
     for rounds in range(1, max_rounds + 1):
+        say(f"stage E round {rounds}/{max_rounds}")
         fits: dict[str, StageFit] = {}
+        # A block whose parameters are all fixed (stage F) has nothing to fit and is left out.
         for film in films:
+            if not _has_free("C", lib, [film], exclude):
+                continue
             fits[f"F:{film}"] = fit_stage(
                 "C",
                 lib,
@@ -460,20 +704,27 @@ def _polish(
                 observations=observations,
                 simulator=simulator,
                 exclude=exclude,
+                start_given=tuple(pending),
                 **options,
             )
             lib = fits[f"F:{film}"].library
-        fits["C"] = fit_stage(
-            "D",
-            lib,
-            ctx,
-            starts=1,
-            observations=observations,
-            simulator=simulator,
-            exclude=exclude,
-            **options,
-        )
-        lib = fits["C"].library
+            pending -= set(fits[f"F:{film}"].record.parameters)
+        if _has_free("D", lib, CALIBRATION_FILMS, exclude):
+            fits["C"] = fit_stage(
+                "D",
+                lib,
+                ctx,
+                starts=1,
+                observations=observations,
+                simulator=simulator,
+                exclude=exclude,
+                start_given=tuple(pending),
+                **options,
+            )
+            lib = fits["C"].library
+            pending -= set(fits["C"].record.parameters)
+        if not fits:
+            raise ValueError("stage E: every parameter is fixed, nothing is left to fit")
         if rounds == 1:
             first = {n: v for f in fits.values() for n, v in f.values.items()}
         # Each observation counted once: the D-76 curves are in both film and chemistry blocks.
@@ -532,7 +783,9 @@ def run_stage(
 
     ``options`` are the keyword options of :func:`fit_stage` (``films``, ``observations``,
     ``simulator``, ``parameters``, ``exclude``, ``explore_iterations``,
-    ``refine_iterations``, ``keep``, ``workers``); stage E also takes ``max_rounds``.
+    ``refine_iterations``, ``keep``, ``workers``, ``progress``, ``start_given``); stage E
+    also takes ``max_rounds``. For a warm start pass :func:`start_library` as ``library``,
+    ``starts=1`` and the names as ``start_given``.
     """
     if _key(stage) == "E":
         max_rounds = _positive_int("max_rounds", options.pop("max_rounds", E_MAX_ROUNDS))
@@ -542,6 +795,7 @@ def run_stage(
             observations = training_observations(training_root(library))
         simulator = options.pop("simulator", None)
         exclude = tuple(options.pop("exclude", ()))
+        given = tuple(options.pop("start_given", ()))
         return _polish(
             library,
             ctx,
@@ -551,6 +805,7 @@ def run_stage(
             exclude=exclude,
             max_rounds=max_rounds,
             options=options,
+            given=given,
         ).record
     return fit_stage(stage, library, ctx, starts=starts, seed=seed, **options).record
 
@@ -751,6 +1006,7 @@ def calibrate(
     simulator: Simulator | None = None,
     thresholds: dict[str, Any] | None = None,
     progress: Callable[[str], None] | None = None,
+    start: Mapping[str, float] | None = None,
 ) -> CalibrationRecord:
     """Run the staged calibration of spec D1 7.3 and return its record (spec D1 5.7).
 
@@ -758,6 +1014,27 @@ def calibrate(
     multi-start (``starts``) applies to the first fit of C and D, every other fit starts
     from the current values. ``thresholds`` (the 8.3 tables) are written at freezing and
     default to empty; ``split_registry_sha256`` is recorded now. Nothing is written to disk.
+    ``workers > 1`` runs the whole calibration on one worker pool. ``progress`` receives the
+    progress lines of the module docstring.
+
+    ``start`` is a warm start: parameter names to values (:func:`start_library` checks them
+    and raises :class:`ParameterError` for a name that is not registered or a value outside
+    its box). The values lie over ``library`` for the whole run, ``starts`` is ignored and no
+    multi-start is run. What a start value means depends on the stage that owns it:
+
+    * until that stage runs, it is a fixed known value for every other fit (a stage D value
+      while stage C runs);
+    * when that stage runs, it is the point the fit starts from, and the fitted value
+      replaces it for everything after (stage A's values are known values of B, C and D only
+      once A has been fitted, as without a warm start);
+    * if that stage is not in ``stages`` (or its film not in ``films``), it stays a fixed
+      known value to the end. It is then not a result of this run and is not in
+      ``parameters``: a note in the record names every such value, because writing the
+      record back does not write them.
+
+    The record says where each fit started: ``optimizer["start_sampler"]`` is ``"given"``
+    and ``optimizer["start_given"]`` holds the supplied values the fit started from; a note
+    carries the number of start values and their SHA-256.
     """
     if not isinstance(library, Library):
         raise TypeError(f"library must be a Library, got {type(library).__name__}")
@@ -771,46 +1048,123 @@ def calibrate(
     if unknown or not stages:
         raise ValueError(f"stages must be a non-empty subset of A-F, got {stages}")
     films = tuple(films)
+    lib: Library = library
+    notes: list[str] = []
+    pending: set[str] = set()  # start values that no fit has replaced yet
+    if start is not None:
+        lib = start_library(library, start, films=films)
+        _check_start_point(lib, stages, films)
+        pending = set(lib.overrides)
+        starts = 1
+        lines = "".join(f"{n} {lib.overrides[n]!r}\n" for n in sorted(pending))
+        notes.append(
+            f"warm start: {len(pending)} start values given (SHA-256 "
+            f"{hashlib.sha256(lines.encode('utf-8')).hexdigest()} of the sorted 'name value' "
+            "lines); every fit started from the current values and no multi-start was run "
+            "(spec D1 7.4)"
+        )
+    with worker_pool(workers):
+        return _calibrate(
+            lib,
+            ctx,
+            root=root,
+            run_id=run_id,
+            stages=stages,
+            starts=starts,
+            seed=seed,
+            films=films,
+            explore_iterations=explore_iterations,
+            refine_iterations=refine_iterations,
+            max_rounds=max_rounds,
+            bc_rounds=bc_rounds,
+            workers=workers,
+            profile_limits=profile_limits,
+            profile_points=profile_points,
+            observations=observations,
+            simulator=simulator,
+            thresholds=thresholds,
+            say=_Progress(progress),
+            pending=pending,
+            notes=notes,
+        )
+
+
+def _calibrate(
+    lib: Library,
+    ctx: RunContext,
+    *,
+    root: TrainingLibrary,
+    run_id: str,
+    stages: tuple[str, ...],
+    starts: int,
+    seed: int,
+    films: tuple[str, ...],
+    explore_iterations: int,
+    refine_iterations: int,
+    max_rounds: int,
+    bc_rounds: int,
+    workers: int,
+    profile_limits: tuple[int, int],
+    profile_points: int,
+    observations: Sequence[Observation] | None,
+    simulator: Simulator | None,
+    thresholds: dict[str, Any] | None,
+    say: _Progress,
+    pending: set[str],
+    notes: list[str],
+) -> CalibrationRecord:
     lo_profile, hi_profile = profile_limits
-    say = progress or (lambda _msg: None)
     if observations is None:
         observations = training_observations(root)
     options = {
         "explore_iterations": explore_iterations,
         "refine_iterations": refine_iterations,
         "workers": workers,
+        "progress": say,
     }
     common = {"observations": observations, "simulator": simulator, **options}
-    lib: Library = library
     records: list[StageRecord] = []
-    notes: list[str] = []
+
+    def fitted(fit: StageFit) -> Library:
+        records.append(fit.record)
+        pending.difference_update(fit.record.parameters)
+        return fit.library
 
     if "A" in stages:
         say("stage A")
-        fit = fit_stage("A", lib, ctx, starts=1, seed=seed, **common)
-        records.append(fit.record)
-        lib = fit.library
+        lib = fitted(fit_stage("A", lib, ctx, starts=1, seed=seed, start_given=pending, **common))
     first_c = True
     rounds = bc_rounds if "B" in stages else 1
     for r in range(rounds):
         if "B" in stages:
             say(f"stage B round {r + 1}")
-            fit = fit_stage("B", lib, ctx, starts=1, seed=seed, films=films, **common)
-            records.append(fit.record)
-            lib = fit.library
+            lib = fitted(
+                fit_stage(
+                    "B", lib, ctx, starts=1, seed=seed, films=films, start_given=pending, **common
+                )
+            )
         if "C" in stages:
             for film in films:
                 say(f"stage C {film} round {r + 1}")
                 n = starts if first_c else 1
-                fit = fit_stage("C", lib, ctx, starts=n, seed=seed, films=[film], **common)
-                records.append(fit.record)
-                lib = fit.library
+                lib = fitted(
+                    fit_stage(
+                        "C",
+                        lib,
+                        ctx,
+                        starts=n,
+                        seed=seed,
+                        films=[film],
+                        start_given=pending,
+                        **common,
+                    )
+                )
             first_c = False
     if "D" in stages:
         say("stage D")
-        fit = fit_stage("D", lib, ctx, starts=starts, seed=seed, **common)
-        records.append(fit.record)
-        lib = fit.library
+        lib = fitted(
+            fit_stage("D", lib, ctx, starts=starts, seed=seed, start_given=pending, **common)
+        )
     if "E" in stages:
         say("stage E")
         polish = _polish(
@@ -822,8 +1176,10 @@ def calibrate(
             exclude=(),
             max_rounds=max_rounds,
             options=options,
+            given=tuple(pending),
         )
         records.append(polish.record)
+        pending.difference_update(polish.record.parameters)
         lib = polish.library
         for fit_key, fit in polish.fits.items():
             if not fit_key.startswith("F:"):
@@ -944,6 +1300,12 @@ def calibrate(
             )
     else:
         parameters = _plain_results(records, lib, stages, films)
+    if pending:
+        held = "; ".join(f"{n} = {parameter_value(lib, n)!r}" for n in sorted(pending))
+        notes.append(
+            "warm start values that no stage of this run fitted, used as fixed known values "
+            f"and not written back with this record: {held}"
+        )
 
     return CalibrationRecord(
         schema_version=1,

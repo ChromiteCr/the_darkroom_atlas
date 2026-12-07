@@ -597,15 +597,19 @@ def _data_spec(
     if transform == "logit" and not (lower >= 0.0 and upper <= 1.0):
         raise DataError(f"{where}: a logit parameter needs bounds in [0, 1]")
     value = float(q.value)  # _quantity guarantees a single value
-    mu = _forward(transform, value)
+    centre, width = value, q.uncertainty
+    if prior == "normal" and q.prior_mean is not None:
+        # Written back by a calibration: value and uncertainty are the fitted ones.
+        centre, width = float(q.prior_mean), q.prior_sd
+    mu = _forward(transform, centre)
     if not math.isfinite(mu):
-        raise DataError(f"{where}: value {value} is where the {transform} transform diverges")
+        raise DataError(f"{where}: value {centre} is where the {transform} transform diverges")
     if prior == "normal":
-        if q.uncertainty is None or not q.uncertainty > 0.0:
+        if width is None or not width > 0.0:
             raise DataError(f"{where}: a normal prior needs a positive uncertainty")
         if transform != "linear":
             raise DataError(f"{where}: a normal prior is only supported with a linear transform")
-        tau = float(q.uncertainty)
+        tau = float(width)
     else:
         tau = math.inf  # a box prior has no width (spec D1 7.3 stage F)
     return ParameterSpec(name, q.unit, transform, lower, upper, prior, mu, tau, block, stage)
@@ -845,6 +849,21 @@ class LibraryOverlay(Library):
 
     def __repr__(self) -> str:
         return f"LibraryOverlay({self._base!r}, {len(self._overrides)} overrides)"
+
+    # The read-only views cannot be pickled; a worker process gets plain copies and wraps
+    # them again (the overlay crosses the process boundary inside a calibration objective).
+    def __getstate__(self) -> dict:
+        state = dict(self.__dict__)
+        state["_data"] = {k: dict(v) for k, v in self._data.items()}
+        state["_calibration"] = dict(self._calibration)
+        state["_overrides"] = dict(self._overrides)
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        self._data = {k: MappingProxyType(v) for k, v in state["_data"].items()}
+        self._calibration = MappingProxyType(state["_calibration"])
+        self._overrides = MappingProxyType(state["_overrides"])
 
     @property
     def base(self) -> Library:

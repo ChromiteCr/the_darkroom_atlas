@@ -3,6 +3,7 @@
 import math
 
 import pytest
+from calibration_state import calibration_run, check_written
 
 from darkroom_atlas.chemistry.solution import working_solution
 from darkroom_atlas.data.library import Library
@@ -60,7 +61,8 @@ DILUTIONS = {
     "rodinal": ["1+25", "1+50"],
 }
 
-# Initial bromide of the base solution in g/L (KBr or NaBr), from the reports.
+# Initial bromide of the base solution in g/L (KBr or NaBr), from the reports. Where the bromide
+# is a nuisance, this is its value until a calibration writes it back (spec D1 7.8).
 BROMIDE = {
     "d-76": None,
     "d-76-published": None,
@@ -123,14 +125,23 @@ def test_developer_components_are_known_and_in_g_per_l(library, species, bath_id
 
 @pytest.mark.parametrize("bath_id", sorted(DEVELOPERS))
 def test_developer_provenance(library, bath_id):
-    """assumed values carry a note, literature/datasheet values a ref; nothing is fitted
-    before the D1e calibration; msds-estimated amounts all have bounds."""
+    """assumed values carry a note, literature/datasheet values a ref; a calibration writes
+    back nothing but the amounts of the nuisances (spec D1 7.1, 7.8); msds-estimated amounts
+    all have bounds."""
     bath = library.bath(bath_id)
+    nuisance_amounts = {
+        f"components[{i}].amount"
+        for i, c in enumerate(bath.components)
+        if c.species in NUISANCE.get(bath_id, set())
+    }
     for loc, q in iter_quantities(bath):
-        assert q.source is not Source.FITTED, loc
-        if q.source is Source.ASSUMED:
+        if calibration_run(q) is not None:
+            assert loc in nuisance_amounts, f"{bath_id}: {loc}: only a nuisance is fitted"
+            check_written(library, q, f"{bath_id}: {loc}")
+        elif q.source is Source.ASSUMED:
             assert q.note, f"{bath_id}: {loc}: an assumed value needs a note"
         else:
+            assert q.source is not Source.FITTED, loc
             assert q.ref, f"{bath_id}: {loc}: a {q.source.value} value needs a ref"
     if bath.formula_confidence is FormulaConfidence.MSDS_ESTIMATED:
         for c in bath.components:
@@ -198,7 +209,11 @@ def test_developer_initial_bromide(library, bath_id):
     else:
         name, value = BROMIDE[bath_id]
         assert halides == {name}
-        assert amounts[name].value == pytest.approx(value)
+        if calibration_run(amounts[name]) is None:
+            assert amounts[name].value == pytest.approx(value)
+        else:
+            assert name in NUISANCE.get(bath_id, set())
+            check_written(library, amounts[name], f"{bath_id}: {name}")
 
 
 @pytest.mark.parametrize("bath_id", sorted(DEVELOPERS))
@@ -211,11 +226,23 @@ def test_every_standard_dilution_has_a_working_solution(library, species, bath_i
 
 
 def test_hc110_pre2019_alkali_meets_the_anchor(library, species):
-    """The KOH centre was chosen to give the CIS-61 dilution-A pH with D(I), delta eps = 0."""
-    sol = working_solution(
-        library.bath("hc-110-pre2019"), species, SIT, dilution="1+15", temperature_c=25.0
-    )
-    assert sol.ph == pytest.approx(8.9, abs=0.01)
+    """The KOH centre was chosen to give the CIS-61 dilution-A pH with D(I), delta eps = 0.
+
+    That holds for the amounts before any calibration. Stage A then fits the KOH amount against
+    the same anchor together with the activity coefficients (spec D1 7.1), so the written
+    amounts are checked as calibration results instead.
+    """
+    bath = library.bath("hc-110-pre2019")
+    written = {c.species: c.amount for c in bath.components if calibration_run(c.amount)}
+    if not written:
+        sol = working_solution(bath, species, SIT, dilution="1+15", temperature_c=25.0)
+        assert sol.ph == pytest.approx(8.9, abs=0.01)
+        return
+    assert set(written) <= NUISANCE["hc-110-pre2019"]
+    for name, amount in written.items():
+        check_written(library, amount, f"hc-110-pre2019: {name}")
+    sol = working_solution(bath, species, library.kinetics(), dilution="1+15", temperature_c=25.0)
+    assert math.isfinite(sol.ph) and 7.0 < sol.ph < 13.0
 
 
 def test_developer_files_pass_check_data(library):

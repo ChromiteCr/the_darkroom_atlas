@@ -27,8 +27,24 @@ def _one_line_error(result):
     ("command", "words"),
     [
         ("validate", ["--held-out", "--output"]),
-        ("calibrate", ["--run-id", "--stages", "--starts", "--max-iterations", "--workers"]),
+        (
+            "calibrate",
+            [
+                "--run-id",
+                "--stages",
+                "--starts",
+                "--workers",
+                "--start",
+                "--explore-iterations",
+                "--refine-iterations",
+                "--max-rounds",
+                "--profile-limits",
+                "--profile-points",
+            ],
+        ),
         ("micro", ["--process", "--net-density"]),
+        ("write-back", ["--run-id", "--data"]),
+        ("freeze", ["--run-id", "--data"]),
     ],
 )
 def test_help(cli, command, words):
@@ -64,6 +80,35 @@ def test_calibrate_unknown_stage(cli):
 def test_calibrate_bad_starts(cli):
     result = cli.invoke(app, ["calibrate", "--starts", "0"])
     _one_line_error(result)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--explore-iterations", "0"],
+        ["--refine-iterations", "0"],
+        ["--max-rounds", "0"],
+        ["--profile-limits", "4"],
+        ["--profile-limits", "a,b"],
+        ["--profile-points", "1"],
+    ],
+)
+def test_calibrate_bad_budget(cli, arguments):
+    result = cli.invoke(app, ["calibrate", *arguments])
+    assert arguments[0] in _one_line_error(result)
+
+
+@pytest.mark.parametrize("command", ["write-back", "freeze"])
+def test_record_commands_without_a_record(cli, tmp_path, command):
+    import shutil
+
+    from darkroom_atlas.data.library import Library
+
+    root = tmp_path / "data"
+    shutil.copytree(Library().root, root)
+    shutil.rmtree(root / "calibration", ignore_errors=True)
+    result = cli.invoke(app, [command, "--data", str(root)])
+    assert "no calibration record" in _one_line_error(result)
 
 
 def test_micro_unknown_material(cli, tmp_path):

@@ -129,6 +129,10 @@ def _quantity(old: Mapping[str, Any], edit: _Edit, record: CalibrationRecord) ->
     fitted = r.identifiable and not r.prior_dominated
     q = {k: v for k, v in old.items() if k not in ("fit",)}
     value = edit.value
+    if old.get("prior") == "normal" and "prior_mean" not in old and "uncertainty" in old:
+        # Keep the prior: value and uncertainty become the fitted ones below.
+        q["prior_mean"] = float(old["value"])
+        q["prior_sd"] = float(old["uncertainty"])
     q["value"] = float(value)
     notes = []
     if fitted:
@@ -180,7 +184,19 @@ def _quantity(old: Mapping[str, Any], edit: _Edit, record: CalibrationRecord) ->
                 "(spec D1 7.1: a one-sided penalty, not a hard bound)"
             )
     q["note"] = "; ".join(notes)
-    order = ("value", "unit", "source", "ref", "uncertainty", "bounds", "prior", "fit", "note")
+    order = (
+        "value",
+        "unit",
+        "source",
+        "ref",
+        "uncertainty",
+        "bounds",
+        "prior",
+        "prior_mean",
+        "prior_sd",
+        "fit",
+        "note",
+    )
     out = {k: q[k] for k in order if k in q}
     out.update({k: v for k, v in q.items() if k not in out})
     return out

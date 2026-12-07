@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 
 from darkroom_atlas.calibrate.parameters import (
     LibraryOverlay,
@@ -21,6 +22,7 @@ from darkroom_atlas.calibrate.parameters import (
 )
 from darkroom_atlas.data import DataError, Library
 from darkroom_atlas.data.models import iter_quantities
+from darkroom_atlas.data.provenance import Quantity, Source
 
 TX = "films/kodak/tri-x-400:emulsion"
 TM = "films/kodak/t-max-100:emulsion"
@@ -164,6 +166,33 @@ def _replace_in(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
+def _drop_key(path: Path, keys: list[str | int], key: str) -> None:
+    """Remove ``key`` from the mapping at ``keys`` of the YAML file ``path``."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    node = data
+    for step in keys:
+        node = node[step]
+    del node[key]
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _written(quantity: Quantity) -> bool:
+    """Whether a calibration has written ``quantity`` back (spec D1 7.8, 7.3 stage F): it is
+    fitted, or its note names the calibration that fixed or scaled it. The values pinned below
+    are those of the data files before any calibration."""
+    note = quantity.note or ""
+    return (
+        quantity.source is Source.FITTED or " in calibration " in note or " by calibration " in note
+    )
+
+
+def _shifted_theta(lib: Library, specs: list[ParameterSpec], step: float) -> np.ndarray:
+    """``theta`` of the current values moved by ``step`` and kept inside the box: a value that
+    a calibration wrote back may lie on its bound."""
+    lo, hi = theta_bounds(specs)
+    return np.clip(to_theta(specs, current_values(lib, specs)) + step, lo, hi)
+
+
 # ---- stage lists (spec D1 7.1, 7.3) --------------------------------------------------------
 
 
@@ -226,25 +255,37 @@ def test_spec_fields_from_data(lib: Library) -> None:
     specs = _by_name(parameter_specs(lib, "A") + parameter_specs(lib, "C"))
     specs.update(_by_name(parameter_specs(lib, "D")))
 
+    # Unit, transform, prior shape and box are the spec's. The prior centre is the transformed
+    # file value and a normal prior's width the file's `uncertainty`; the numbers of the spec
+    # are pinned while the file holds its pre-calibration value.
     tau0 = specs[f"{TX}.latent.tau0_median"]
+    tau0_q = lib.material("kodak/tri-x-400").layers[1].latent.tau0_median
     assert (tau0.unit, tau0.transform, tau0.prior) == ("s", "log10", "lognormal")
     assert (tau0.lower, tau0.upper) == (0.01, 2.0)
-    assert tau0.prior_mu == pytest.approx(math.log10(0.22), rel=1e-15)
+    assert tau0.prior_mu == pytest.approx(math.log10(tau0_q.value), rel=1e-15)
+    if not _written(tau0_q):
+        assert tau0_q.value == 0.22
     assert tau0.prior_tau == math.inf
     assert (tau0.block, tau0.stage) == ("F", "C")
 
     eps = specs[f"{KIN}:activity.delta_eps.sulfite"]
-    assert (eps.transform, eps.prior, eps.prior_mu, eps.prior_tau) == (
-        "linear",
-        "normal",
-        0.0,
-        0.15,
-    )
+    eps_q = lib.kinetics().activity.delta_eps["sulfite"]
+    assert (eps.transform, eps.prior) == ("linear", "normal")
+    # The prior survives a write-back (prior_mean, prior_sd), whatever the fitted value is.
+    assert (eps.prior_mu, eps.prior_tau) == (0.0, 0.15)
+    if not _written(eps_q):
+        assert (eps_q.value, eps_q.uncertainty, eps_q.prior_mean) == (0.0, 0.15, None)
+    else:
+        assert (eps_q.prior_mean, eps_q.prior_sd) == (0.0, 0.15)
     assert (eps.lower, eps.upper) == (-0.45, 0.45)
 
     # Spec D1 2.4.11 gives the metol activation energy a normal prior and no box.
     ea = specs[f"{KIN}:agents.metol.activation_energy"]
-    assert (ea.prior, ea.prior_mu, ea.prior_tau) == ("normal", 61.8, 10.0)
+    ea_q = lib.kinetics().agents["metol"].activation_energy
+    assert ea.prior == "normal"
+    assert (ea.prior_mu, ea.prior_tau) == (61.8, 10.0)
+    if _written(ea_q):
+        assert (ea_q.prior_mean, ea_q.prior_sd) == (61.8, 10.0)
     assert (ea.lower, ea.upper) == (-math.inf, math.inf)
 
     efficiency = specs[f"{TX}.latent.efficiency"]
@@ -272,7 +313,9 @@ def test_spec_fields_from_data(lib: Library) -> None:
     grain = lib.material("kodak/t-max-100").layers[1].grain
     ratio = grain.mean_diameter.value / grain.thickness.value
     assert ar.prior_mu == pytest.approx(math.log10(ratio), rel=1e-15)
-    assert ratio == pytest.approx(math.sqrt(8 * 19), rel=1e-12)
+    assert 8.0 <= ratio <= 19.0
+    if not (_written(grain.mean_diameter) or _written(grain.thickness)):
+        assert ratio == pytest.approx(math.sqrt(8 * 19), rel=1e-12)
 
 
 def test_every_lognormal_prior_is_log10(lib: Library) -> None:
@@ -284,7 +327,7 @@ def test_every_lognormal_prior_is_log10(lib: Library) -> None:
 def test_missing_prior_raises_naming_file_and_field(tmp_path: Path) -> None:
     root = _copy_library(tmp_path)
     film = root / "films" / "kodak" / "tri-x-400.yaml"
-    _replace_in(film, "bounds: [0.01, 2.0], prior: lognormal,", "bounds: [0.01, 2.0],")
+    _drop_key(film, ["layers", 1, "latent", "tau0_median"], "prior")
     library = Library(root)
     with pytest.raises(DataError, match=r"tri-x-400\.yaml: emulsion\.latent\.tau0_median.*prior"):
         parameter_specs(library, "C")
@@ -294,11 +337,7 @@ def test_missing_prior_raises_naming_file_and_field(tmp_path: Path) -> None:
 def test_missing_bounds_raises_naming_file_and_field(tmp_path: Path) -> None:
     root = _copy_library(tmp_path)
     kinetics = root / "chemistry" / "kinetics.yaml"
-    _replace_in(
-        kinetics,
-        'bounds: [1.0e-6, 1.0e-2], prior: lognormal, note: "PLACEHOLDER (log centre of the bounds); KIN 2.2"}\n  c_sat',
-        'prior: lognormal, note: "x"}\n  c_sat',
-    )
+    _drop_key(kinetics, ["solvent", "k_diss"], "bounds")
     with pytest.raises(DataError, match=r"kinetics\.yaml: solvent\.k_diss.*bounds"):
         parameter_specs(Library(root), "D")
 
@@ -403,14 +442,16 @@ def _quantities(model: object) -> dict[str, object]:
 def test_override_changes_exactly_the_target(lib: Library) -> None:
     before = _data_hashes(lib.root)
     name = f"{TX}.latent.tau0_median"
-    overlay = LibraryOverlay(lib, {name: 0.5})
+    file_value = lib.material("kodak/tri-x-400").layers[1].latent.tau0_median.value
+    new = 0.5 if file_value != 0.5 else 0.6
+    overlay = LibraryOverlay(lib, {name: new})
     base_q = _quantities(lib.material("kodak/tri-x-400"))
     over_q = _quantities(overlay.material("kodak/tri-x-400"))
     changed = {p for p in base_q if base_q[p] != over_q[p]}
     assert changed == {"layers[1].latent.tau0_median"}
-    assert over_q["layers[1].latent.tau0_median"] == 0.5
-    assert parameter_value(overlay, name) == 0.5
-    assert parameter_value(lib, name) == 0.22
+    assert over_q["layers[1].latent.tau0_median"] == new
+    assert parameter_value(overlay, name) == new
+    assert parameter_value(lib, name) == file_value
     # Other files are the base's.
     assert overlay.material("kodak/t-max-100") == lib.material("kodak/t-max-100")
     assert overlay.kinetics() == lib.kinetics()
@@ -444,14 +485,14 @@ def test_override_kinetics_and_bath(lib: Library) -> None:
     changed = {p for p, v in _quantities(bath0).items() if _quantities(bath)[p] != v}
     assert changed == {"components[4].amount"}
     assert bath.components[4].species == "dimezone-s"
-    assert lib.kinetics().agents["metol"].k_et.value == 0.05
+    assert lib.kinetics() == kin0  # the base library still gives the file's values
     assert _data_hashes(lib.root) == before
 
 
 def test_overlay_from_theta(lib: Library) -> None:
     specs = parameter_specs(lib, "E")
     values = current_values(lib, specs)
-    theta = to_theta(specs, values) + 0.01
+    theta = _shifted_theta(lib, specs, 0.01)
     overlay = LibraryOverlay(lib, from_theta(specs, theta))
     assert current_values(overlay, specs) == pytest.approx(from_theta(specs, theta), rel=1e-15)
     assert current_values(lib, specs) == values
@@ -460,19 +501,25 @@ def test_overlay_from_theta(lib: Library) -> None:
 def test_aspect_ratio_sets_mean_diameter(lib: Library) -> None:
     ar = "calibration:kodak/t-max-100/aspect_ratio"
     t_g = f"{TM}.grain.thickness"
+    base = lib.material("kodak/t-max-100").layers[1].grain
     overlay = LibraryOverlay(lib, {ar: 18.0, t_g: 0.15})
     grain = overlay.material("kodak/t-max-100").layers[1].grain
     assert grain.thickness.value == 0.15
     assert grain.mean_diameter.value == pytest.approx(18.0 * 0.15, rel=1e-15)
-    # 2.7 um lies outside the [0.6, 1.5] penalty box, which is not a hard bound (spec D1 7.1).
-    assert grain.mean_diameter.bounds == (0.6, 1.5)
+    # 2.7 um lies outside the [0.6, 1.5] penalty box, which is not a hard bound (spec D1 7.1):
+    # the overlay sets the value and leaves the file's bounds as they are.
+    assert grain.mean_diameter.bounds == base.mean_diameter.bounds
     assert parameter_value(overlay, ar) == 18.0
     # Base thickness when only AR is given.
     grain = LibraryOverlay(lib, {ar: 10.0}).material("kodak/t-max-100").layers[1].grain
-    assert grain.mean_diameter.value == pytest.approx(1.2, rel=1e-15)
-    base = lib.material("kodak/t-max-100").layers[1].grain
-    assert base.mean_diameter.value == 1.4794593607125541
-    assert parameter_value(lib, ar) == pytest.approx(math.sqrt(152), rel=1e-12)
+    assert grain.mean_diameter.value == pytest.approx(10.0 * base.thickness.value, rel=1e-15)
+    # Without an overlay the aspect ratio is that of the file's diameter and thickness.
+    ratio = base.mean_diameter.value / base.thickness.value
+    assert parameter_value(lib, ar) == pytest.approx(ratio, rel=1e-15)
+    if not (_written(base.mean_diameter) or _written(base.thickness)):
+        assert base.mean_diameter.bounds == (0.6, 1.5)
+        assert (base.mean_diameter.value, base.thickness.value) == (1.4794593607125541, 0.12)
+        assert ratio == pytest.approx(math.sqrt(152), rel=1e-12)
 
 
 def test_aspect_ratio_conflicts_with_mean_diameter(lib: Library) -> None:
@@ -522,7 +569,7 @@ def test_s_abs_values_read_back_unscaled(lib: Library) -> None:
 
 def test_current_values_round_trip_through_a_fresh_overlay(lib: Library) -> None:
     specs = parameter_specs(lib, "B") + parameter_specs(lib, "C")
-    theta = to_theta(specs, current_values(lib, specs)) + 0.02
+    theta = _shifted_theta(lib, specs, 0.02)
     overlay = LibraryOverlay(lib, from_theta(specs, theta))
     again = LibraryOverlay(lib, current_values(overlay, specs))
     for film in ("kodak/tri-x-400", "kodak/t-max-100"):
@@ -631,13 +678,16 @@ def test_overlay_sets_the_base_densities(lib: Library) -> None:
     """The base parameters of stage C reach the readout through Material.base_density."""
     clear = "films/kodak/tri-x-400:base.clear_density"
     grey = "films/kodak/tri-x-400:base.formats.135.grey_density"
+    base = lib.material("kodak/tri-x-400")
     overlay = LibraryOverlay(lib, {clear: 0.06, grey: 0.15})
     film = overlay.material("kodak/tri-x-400")
     assert film.base_density("120") == 0.06
     assert film.base_density("135") == pytest.approx(0.21, rel=1e-15)
     assert parameter_value(overlay, clear) == 0.06 and parameter_value(overlay, grey) == 0.15
-    base = lib.material("kodak/tri-x-400")
-    assert base.base_density("135") == pytest.approx(0.175, rel=1e-15)  # the file is untouched
+    assert lib.material("kodak/tri-x-400") == base  # the file is untouched
+    layer = base.layers[2]
+    if not (_written(layer.clear_density) or _written(layer.formats["135"].grey_density)):
+        assert base.base_density("135") == pytest.approx(0.175, rel=1e-15)
 
 
 def test_overlay_delegates_every_read_to_base(lib: Library) -> None:

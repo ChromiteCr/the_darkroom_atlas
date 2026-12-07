@@ -72,6 +72,7 @@ __all__ = [
     "PROFILE_DISCRETISATION",
     "BulkTrajectory",
     "CellHistories",
+    "DevelopmentDiverged",
     "EnsembleResult",
     "FilmColumnModel",
     "Lateral",
@@ -80,6 +81,17 @@ __all__ = [
     "film_column_model",
     "run_ensemble",
 ]
+
+
+class DevelopmentDiverged(FloatingPointError):
+    """A column step left the range the chemistry can represent.
+
+    The fixed step table never rejects a step (spec D1 3.3), so at an extreme parameter point
+    (a calibration start far from any developer that works) a step can overshoot until the pH
+    solve or the block factorisation has no answer. The message names the time of that step.
+    Callers that scan parameters (the calibration objective) treat it as a failed simulation.
+    """
+
 
 CHEM_CELL_UM = 24.0
 """Chemistry cell edge of the image profile, um (spec D1 3.1, 3.8)."""
@@ -1788,7 +1800,12 @@ def _integrate(
         if method == "fixed":
             if lateral is not None:
                 _lateral_half(st, state, lateral, inner_sl, 0.5 * h, t0 + 0.25 * h, n_act)
-            out = _c_step(st, state, kernels, t0, h, stage0, stage1, n_act, False)
+            try:
+                out = _c_step(st, state, kernels, t0, h, stage0, stage1, n_act, False)
+            except (ValueError, RuntimeError, FloatingPointError) as exc:
+                raise DevelopmentDiverged(
+                    f"development diverged in the step from {t0:.6g} s to {t1:.6g} s: {exc}"
+                ) from exc
             state = out.state
             if lateral is not None:
                 _lateral_half(st, state, lateral, inner_sl, 0.5 * h, t0 + 0.75 * h, n_act)
@@ -1810,7 +1827,12 @@ def _integrate(
                 trial = state.copy()
                 if lateral is not None:
                     _lateral_half(st, trial, lateral, inner_sl, 0.5 * hs, t + 0.25 * hs, n_act)
-                out = _c_step(st, trial, kernels, t, hs, b0, b1, n_act, True)
+                try:
+                    out = _c_step(st, trial, kernels, t, hs, b0, b1, n_act, True)
+                except (ValueError, RuntimeError, FloatingPointError) as exc:
+                    raise DevelopmentDiverged(
+                        f"development diverged in the step from {t:.6g} s to {t + hs:.6g} s: {exc}"
+                    ) from exc
                 new = out.state
                 if lateral is not None:
                     _lateral_half(st, new, lateral, inner_sl, 0.5 * hs, t + 0.75 * hs, n_act)

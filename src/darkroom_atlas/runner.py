@@ -10,18 +10,23 @@ D1 (spec D1 4.5, 4.7): the scene light of a model other than ``ideal`` is low-ra
 coefficients are the image itself); the run gets one scratch directory, a fresh subdirectory
 of ``scratch_dir`` (default: the system temporary directory) holding its memory-mapped
 fields, which is deleted at the end unless ``keep_scratch``; the number of worker processes
-follows the memory budget (:func:`~darkroom_atlas.blocks.workers_for_budget`).
+follows the memory budget (:func:`~darkroom_atlas.blocks.workers_for_budget`); development
+lowers it to what the model's own memory need allows and refuses a budget that cannot hold one
+block. What the development step reported (``state.meta["develop"]``: steps, prepass passes
+and convergence, memory estimate) is written to the manifest's ``diagnostics``.
 
 Output files are named ``<input stem>__<material>__<process>.png`` (``/`` in ids becomes
 ``-``); the manifest has the same name with ``.run.json`` instead of ``.png``.
 """
 
+import math
 import shutil
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -257,6 +262,7 @@ def _run(
         ),
         calibration_runs=_calibration_runs(library) if mechanistic else [],
         workers=ctx.workers,
+        diagnostics=_diagnostics(state),
     )
     manifest.write(manifest_path(out_path))
     return out_path, manifest
@@ -370,6 +376,30 @@ def _model_settings(state, ctx: RunContext) -> dict:
         "develop_block_cells": dstep.BLOCK_CELLS,
         "develop_halo_um": develop.get("halo_um"),
     }
+
+
+def _diagnostics(state) -> dict:
+    """What the steps reported about the run, as JSON data: ``{"develop": {...}}`` or ``{}``."""
+    develop = state.meta.get("develop")
+    return {} if not develop else {"develop": _json_safe(develop)}
+
+
+def _json_safe(value: Any) -> Any:
+    """``value`` as JSON data; a non-finite number becomes its ``repr`` so that a diagnostic
+    can never keep the manifest of a finished run from being written."""
+    if isinstance(value, Mapping):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, np.ndarray):
+        return _json_safe(value.tolist())
+    if isinstance(value, np.generic):
+        return _json_safe(value.item())
+    if isinstance(value, bool | int | str) or value is None:
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else repr(value)
+    return str(value)
 
 
 def _calibration_runs(library: Library) -> list[str]:

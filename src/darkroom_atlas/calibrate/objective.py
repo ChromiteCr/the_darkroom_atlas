@@ -31,22 +31,34 @@ transform units (7.4). Each column re-simulates only the observations that read 
 dense result bit for bit when the simulator is a pure function of its inputs. Near the upper
 bound the step is taken downwards.
 
+With ``workers > 1`` every simulation runs in a pool of spawned processes (single-threaded
+BLAS, spec D1 3.6). :func:`worker_pool` opens one :class:`WorkerPool` for a whole fit: the
+workers keep their caches between calls. A call is split into the simulator's ``groups``
+(observations that share one strip stay together) and the tasks are handed out longest first,
+by the time each group took last time. The values are put back by observation index, so the
+result does not depend on which worker ran what, and equals the serial result bit for bit
+when a group's values do not depend on the other groups of the call.
+
 The objective reads reference data only through a
 :class:`~darkroom_atlas.validate.splits.TrainingLibrary` (7.7): any other library under the
 overlay chain, or an observation with a non-training source, raises ``LeakageError``.
 """
 
 import dataclasses
+import itertools
 import math
 import multiprocessing
 import os
+import pickle
 import re
+import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -61,7 +73,7 @@ from darkroom_atlas.calibrate.parameters import (
     parameter_value,
     theta_bounds,
 )
-from darkroom_atlas.data.library import Library
+from darkroom_atlas.data.library import DataError, Library
 from darkroom_atlas.pipeline import RunContext
 from darkroom_atlas.validate.conditions import Condition
 from darkroom_atlas.validate.reference import (
@@ -82,16 +94,22 @@ __all__ = [
     "ResidualDetail",
     "SensitometerSimulator",
     "Simulator",
+    "WorkerPool",
+    "active_pool",
     "layer_absorptance_550",
     "residuals",
     "residuals_detail",
     "stage_observations",
     "training_root",
+    "worker_pool",
 ]
 
 Simulator = Callable[[Sequence[Observation], RunContext], list[np.ndarray]]
 """``simulator(observations, ctx) -> simulated values`` (one array per observation, shaped
-like ``observation.y``), with the parameters read through ``ctx.library``."""
+like ``observation.y``), with the parameters read through ``ctx.library``. A simulator may
+also have ``groups(observations) -> [[index, ...], ...]``: a partition of the observations
+into sets whose values do not depend on the rest of the call. A pool then runs one call per
+group; without ``groups`` a call is never split."""
 
 DIFF_STEP = 1e-3
 """Finite-difference step in transform units (spec D1 7.4)."""
@@ -112,6 +130,9 @@ _RECIPROCITY_CRITERIA = (0.10, 0.80)  # net visual densities of spec D1 6.8
 _SPECTRAL_STEP_NM = 5.0  # spec D1 6.9 step 4: the shape maximum is taken every 5 nm
 _SPECTRAL_CRITERION = re.compile(r"-d(\d+(?:\.\d+)?)\.csv$")
 _STRIP_KINDS = frozenset({"density", "ci", "table_ci"})
+_POINT_CACHE = 8  # recent points whose simulated values are kept
+_COLUMN_CACHE = 4  # recent points whose Jacobian column simulations are kept
+_WORKER_STATES = 4  # objectives a worker process keeps
 
 
 # --------------------------------------------------------------------------------------
@@ -192,14 +213,22 @@ def _ph_dilution(obs: Observation) -> str:
     return rest.split("#")[1].partition("/")[2]
 
 
+_AGENT_FIELD = "agents."
+
+
 def _parameter_scope(name: str) -> tuple[str, str | None]:
-    """``("all" | "film" | "bath" | "delta_cc", id)`` of the observations ``name`` reaches."""
+    """``("all" | "film" | "bath" | "agent" | "delta_cc", id)`` of the observations ``name``
+    reaches. ``"agent"`` is a constant of one kinetic class of developing agents
+    (``chemistry/kinetics:agents.<class>.<field>``): it reaches the baths that contain an
+    agent of that class and no other bath."""
     if name.startswith(CALIBRATION_PREFIX):
         rest = name[len(CALIBRATION_PREFIX) :]
         film, _, _ = rest.rpartition("/")
         return ("film", film) if film else ("delta_cc", None)
-    file_id = name.partition(":")[0]
+    file_id, _, field = name.partition(":")
     if file_id == KINETICS_FILE_ID:
+        if field.startswith(_AGENT_FIELD):
+            return "agent", field[len(_AGENT_FIELD) :].partition(".")[0]
         return "all", None
     head, _, rest = file_id.partition("/")
     if head in ("films", "papers"):
@@ -209,10 +238,50 @@ def _parameter_scope(name: str) -> tuple[str, str | None]:
     return "all", None
 
 
-def _reads(obs: Observation, scope: tuple[str, str | None]) -> bool:
+def _agent_classes(library: Library) -> Callable[[str], frozenset[str] | None]:
+    """``bath id -> kinetic classes of its developing agents`` (``None`` if it cannot be told).
+
+    The classes are those of the components the bath dissolves to, whatever their amounts, so
+    a nuisance amount at zero does not hide its agent.
+    """
+    known: dict[str, frozenset[str] | None] = {}
+
+    def classes(bath_id: str) -> frozenset[str] | None:
+        if bath_id not in known:
+            try:
+                bath = library.bath(bath_id)
+                species = library.species()
+                solution = _lazy("darkroom_atlas.chemistry.solution", "working_solution")(
+                    bath,
+                    species,
+                    library.kinetics(),
+                    dilution=bath.standard_dilutions[0],
+                    temperature_c=20.0,
+                )
+                agents = (species[c].developing_agent for c in solution.component_ids)
+                known[bath_id] = frozenset(a.kinetic_class for a in agents if a is not None)
+            except (DataError, LookupError, ValueError, OSError):
+                known[bath_id] = None
+        return known[bath_id]
+
+    return classes
+
+
+def _reads(
+    obs: Observation,
+    scope: tuple[str, str | None],
+    classes: Callable[[str], frozenset[str] | None] | None = None,
+) -> bool:
     kind, ident = scope
     if kind == "all":
         return True
+    if kind == "agent":
+        if obs.kind == "ph":
+            bath = _ph_bath(obs)
+        else:
+            bath = obs.condition.developer if obs.condition is not None else None
+        found = classes(bath) if classes is not None and bath is not None else None
+        return True if found is None else ident in found
     if obs.kind == "ph":
         if kind == "bath":
             return _ph_bath(obs) == ident
@@ -294,23 +363,51 @@ class SensitometerSimulator:
                 recip.setdefault(_reciprocity_key(obs.condition), []).append(i)
             elif obs.kind == "mtf":
                 fn = self._fn("mtf", "darkroom_atlas.validate.metrics", "mtf_effective_exposure")
-                values = fn(obs.condition, obs.x, ctx, method="small_signal")
-                out[i] = np.asarray(values, dtype=np.float64).reshape(obs.y.shape)
+                with _diverged_as_nan(observations, [i], out):
+                    values = fn(obs.condition, obs.x, ctx, method="small_signal")
+                    out[i] = np.asarray(values, dtype=np.float64).reshape(obs.y.shape)
             elif obs.kind == "granularity":
                 fn = self._fn("granularity", "darkroom_atlas.validate.metrics", "rms_granularity")
-                result = fn(obs.condition, ctx, net_density=float(obs.x[0]), sample=False)
-                out[i] = np.full(obs.y.shape, float(result.expected_rms))
+                with _diverged_as_nan(observations, [i], out):
+                    result = fn(obs.condition, ctx, net_density=float(obs.x[0]), sample=False)
+                    out[i] = np.full(obs.y.shape, float(result.expected_rms))
             elif obs.kind == "ph":
                 out[i] = np.full(obs.y.shape, self._ph(obs, ctx))
             else:
                 raise ValueError(f"{obs.item_id}: kind {obs.kind!r} is not simulated")
         for key in sorted(strips, key=_sort_key):
-            self._strip_group(observations, strips[key], key, ctx, out)
+            members = strips[key]
+            with _diverged_as_nan(observations, members, out):
+                self._strip_group(observations, members, key, ctx, out)
         for key in sorted(spectral, key=_sort_key):
-            self._spectral_group(observations, spectral[key], ctx, out)
+            members = spectral[key]
+            with _diverged_as_nan(observations, members, out):
+                self._spectral_group(observations, members, ctx, out)
         for key in sorted(recip, key=_sort_key):
-            self._reciprocity_group(observations, recip[key], ctx, out)
+            members = recip[key]
+            with _diverged_as_nan(observations, members, out):
+                self._reciprocity_group(observations, members, ctx, out)
         return [np.asarray(v, dtype=np.float64) for v in out]
+
+    def groups(self, observations: Sequence[Observation]) -> list[list[int]]:
+        """Indices of ``observations`` that one call must simulate together.
+
+        The sets :meth:`__call__` itself forms: one strip per condition, one spectral call
+        per condition, one reciprocity call per film and condition, and every other
+        observation alone. In the order each set first appears.
+        """
+        keyed: dict[tuple[str, Any], list[int]] = {}
+        for i, obs in enumerate(observations):
+            if obs.kind in _STRIP_KINDS:
+                key: tuple[str, Any] = ("strip", _strip_key(obs.condition))
+            elif obs.kind == "spectral":
+                key = ("spectral", _strip_key(obs.condition))
+            elif obs.kind == "reciprocity":
+                key = ("reciprocity", _reciprocity_key(obs.condition))
+            else:
+                key = ("single", i)
+            keyed.setdefault(key, []).append(i)
+        return list(keyed.values())
 
     def _ph(self, obs: Observation, ctx: RunContext) -> float:
         bath_id, dilution, temperature = _ph_bath(obs), _ph_dilution(obs), float(obs.x[0])
@@ -451,6 +548,213 @@ def _penalty_films(specs: Sequence[ParameterSpec]) -> list[str]:
     return sorted(films)
 
 
+@contextmanager
+def _diverged_as_nan(
+    observations: Sequence[Observation], members: Sequence[int], out: list
+) -> Iterator[None]:
+    """A development that diverged at this parameter point gives NaN for its observations, so
+    the objective penalises the point (``PENALTY_DEVIATION``) and the optimiser steps back."""
+    try:
+        yield
+    except _lazy("darkroom_atlas.develop.ensemble", "DevelopmentDiverged"):
+        for i in members:
+            out[i] = np.full(observations[i].y.shape, math.nan)
+
+
+# --------------------------------------------------------------------------------------
+# Worker pool
+# --------------------------------------------------------------------------------------
+
+
+@contextmanager
+def _single_threaded_blas() -> Iterator[None]:
+    from darkroom_atlas.blocks import worker_environment
+
+    values = worker_environment()  # spec D1 3.6: workers start with single-threaded BLAS
+    saved = {k: os.environ.get(k) for k in values}
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+_WORKER: "OrderedDict[int, Objective]" = OrderedDict()  # in a worker: token -> objective
+
+
+def _pool_task(
+    token: int, state: bytes | None, theta: np.ndarray, which: tuple[int, ...]
+) -> tuple[list[np.ndarray], float] | None:
+    """Simulate observations ``which`` at ``theta`` in a worker: ``(values, seconds)``.
+
+    ``state`` is the pickled objective; a worker keeps the last few it has seen. ``None``
+    comes back when the worker does not hold the objective and ``state`` was not sent.
+    """
+    objective = _WORKER.get(token)
+    if objective is None:
+        if state is None:
+            return None
+        objective = pickle.loads(state)
+        _WORKER[token] = objective
+        while len(_WORKER) > _WORKER_STATES:
+            _WORKER.popitem(last=False)
+    started = time.perf_counter()
+    values = objective._simulate(theta, which)
+    return values, time.perf_counter() - started
+
+
+class WorkerPool:
+    """A pool of spawned worker processes that lives across objectives (spec D1 3.6, 7.4).
+
+    The processes start on first use, with single-threaded BLAS, and keep their caches (the
+    data models, the latent-image tables) until :meth:`close`. Use :func:`worker_pool` to
+    open one for a whole fit; as a context manager the pool closes on exit, error or not.
+    """
+
+    def __init__(self, workers: int) -> None:
+        if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+            raise ValueError(f"workers must be an integer >= 1, got {workers!r}")
+        self.workers = workers
+        self.closed = False
+        self._executor: ProcessPoolExecutor | None = None
+        self._sent: set[int] = set()  # objectives whose state went out with the first tasks
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Stop the workers; queued tasks are dropped, running ones finish first."""
+        self.closed = True
+        executor, self._executor = self._executor, None
+        if executor is not None:
+            executor.shutdown(wait=True, cancel_futures=True)
+
+    def run(
+        self,
+        token: int,
+        payload: Callable[[], bytes],
+        tasks: Sequence[tuple[np.ndarray, tuple[int, ...]]],
+    ) -> list[tuple[list[np.ndarray], float]]:
+        """Run ``(theta, observation indices)`` tasks of the objective ``token``.
+
+        Tasks are queued in the order given and taken by whichever worker is free; the
+        results come back in the order of ``tasks``. ``payload()`` is the pickled objective:
+        it goes out with the first ``workers`` tasks of a new objective, and again with any
+        task that reached a worker without it. An exception in a task is raised here after
+        the tasks still queued are cancelled.
+        """
+        if self.closed:
+            raise RuntimeError("the worker pool is closed")
+        if self._executor is None:
+            self._executor = ProcessPoolExecutor(
+                max_workers=self.workers, mp_context=multiprocessing.get_context("spawn")
+            )
+        executor = self._executor
+        attach = 0 if token in self._sent else self.workers
+        self._sent.add(token)
+        results: list[Any] = [None] * len(tasks)
+        pending: dict[Any, int] = {}
+        try:
+            # Workers start inside submit(), so the environment covers every submit.
+            with _single_threaded_blas():
+                for i, (theta, which) in enumerate(tasks):
+                    state = payload() if i < attach else None
+                    pending[executor.submit(_pool_task, token, state, theta, which)] = i
+                while pending:
+                    done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        i = pending.pop(future)
+                        result = future.result()
+                        if result is None:
+                            theta, which = tasks[i]
+                            again = executor.submit(_pool_task, token, payload(), theta, which)
+                            pending[again] = i
+                        else:
+                            results[i] = result
+        except BaseException:
+            for future in pending:
+                future.cancel()
+            raise
+        return results
+
+
+_ACTIVE: list[WorkerPool] = []
+
+
+def active_pool() -> WorkerPool | None:
+    """The pool opened by the enclosing :func:`worker_pool`, if any."""
+    return _ACTIVE[-1] if _ACTIVE else None
+
+
+@contextmanager
+def worker_pool(workers: int) -> Iterator[WorkerPool | None]:
+    """One :class:`WorkerPool` for every objective evaluated inside the ``with`` block.
+
+    ``workers <= 1`` opens nothing. Inside another ``worker_pool`` block the pool already
+    open is used and left open (its own size stands). Otherwise a pool of ``workers``
+    processes is opened and closed on exit, error or not. An objective with ``workers > 1``
+    uses the open pool; one with ``workers == 1`` stays in this process.
+    """
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise ValueError(f"workers must be an integer >= 1, got {workers!r}")
+    current = active_pool()
+    if workers <= 1 or current is not None:
+        yield current
+        return
+    pool = WorkerPool(workers)
+    _ACTIVE.append(pool)
+    try:
+        yield pool
+    finally:
+        _ACTIVE.remove(pool)
+        pool.close()
+
+
+def _longest_first(costs: Sequence[float]) -> list[int]:
+    """Task indices by falling cost; equal costs keep their order."""
+    return sorted(range(len(costs)), key=lambda i: (-costs[i], i))
+
+
+_TOKENS = itertools.count(1)
+
+
+class _Simulations:
+    """What an objective and its data-only twin share: the simulated values of recent points
+    and Jacobian columns, the time each group took, and the pool state."""
+
+    def __init__(self) -> None:
+        self.token = next(_TOKENS)
+        self.payload: bytes | None = None
+        self.points: OrderedDict[bytes, tuple[np.ndarray, ...]] = OrderedDict()
+        self.columns: OrderedDict[tuple[bytes, bool], list[list[np.ndarray]]] = OrderedDict()
+        self.groups: dict[tuple[int, ...], list[tuple[int, ...]]] = {}
+        self.seconds: dict[tuple[int, ...], float] = {}
+        self.pool: WorkerPool | None = None
+        self.n_evaluations = 0
+        self.n_jacobians = 0
+
+
+def _recall(cache: OrderedDict, key: Any) -> Any:
+    value = cache.get(key)
+    if value is not None:
+        cache.move_to_end(key)
+    return value
+
+
+def _remember(cache: OrderedDict, key: Any, value: Any, limit: int) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > limit:
+        cache.popitem(last=False)
+
+
 # --------------------------------------------------------------------------------------
 # Objective
 # --------------------------------------------------------------------------------------
@@ -531,8 +835,15 @@ class Objective:
     """Residuals of ``observations`` over ``specs`` (spec D1 7.2, 7.4).
 
     ``library`` is the fixed point the overlay of each evaluation sits on (its chain must end
-    in a :class:`TrainingLibrary`). ``workers > 1`` computes Jacobian columns in that many
-    spawned processes (the simulator must then be picklable).
+    in a :class:`TrainingLibrary`). ``workers > 1`` runs every simulation, base points and
+    Jacobian columns, in worker processes (the simulator must then be picklable): in the pool
+    of the enclosing :func:`worker_pool`, or else in a pool of ``workers`` processes that the
+    objective opens on first use and keeps until :meth:`close` or until it is collected.
+
+    The simulated values of the last few points and Jacobians are kept, so a point that the
+    optimiser returns to, and the Jacobian of :meth:`data_only` at a point this objective has
+    differentiated, cost no simulation. This assumes what the sparse Jacobian already does:
+    the simulator is a pure function of its inputs.
     """
 
     def __init__(
@@ -581,10 +892,13 @@ class Objective:
         self._films = _penalty_films(self.specs) if include_prior else []
         self._tabular = [f for f in self._films if self._is_tabular(f)]
         scopes = [_parameter_scope(s.name) for s in self.specs]
+        classes = _agent_classes(self.library)
         self._depends = [
-            np.array([_reads(o, scope) for o in self.observations], dtype=bool) for scope in scopes
+            np.array([_reads(o, scope, classes) for o in self.observations], dtype=bool)
+            for scope in scopes
         ]
-        self._cache: tuple[bytes, ResidualDetail] | None = None
+        self._details: OrderedDict[bytes, ResidualDetail] = OrderedDict()
+        self._sims = _Simulations()
         self._layout()
 
     # ---- layout ---------------------------------------------------------------------------
@@ -687,20 +1001,134 @@ class Objective:
         )
 
     def evaluate(self, theta: np.ndarray) -> ResidualDetail:
-        """Residuals at ``theta`` with their bookkeeping (cached for the last ``theta``)."""
+        """Residuals at ``theta`` with their bookkeeping (kept for the last few points).
+
+        Do not write into the arrays of the result: they are the cached ones.
+        """
         theta = np.ascontiguousarray(theta, dtype=np.float64)
         if theta.shape != (len(self.specs),):
             raise ValueError(f"theta must have shape ({len(self.specs)},), got {theta.shape}")
         key = theta.tobytes()
-        if self._cache is not None and self._cache[0] == key:
-            return self._cache[1]
-        sims = self._simulate(theta, range(len(self.observations)))
-        detail = self._assemble(theta, sims)
-        self._cache = (key, detail)
+        detail = _recall(self._details, key)
+        if detail is None:
+            sims = _recall(self._sims.points, key)
+            if sims is None:
+                everything = tuple(range(len(self.observations)))
+                sims = tuple(self._simulate_requests([(theta, everything)])[0])
+                self._sims.n_evaluations += 1
+                _remember(self._sims.points, key, sims, _POINT_CACHE)
+            detail = self._assemble(theta, sims)
+            _remember(self._details, key, detail, _POINT_CACHE)
         return detail
 
     def __call__(self, theta: np.ndarray) -> np.ndarray:
-        return self.evaluate(theta).values
+        # A copy: scipy scales the residuals of a robust loss in place.
+        return self.evaluate(theta).values.copy()
+
+    def data_only(self) -> "Objective":
+        """This objective without prior and penalty rows (spec D1 7.5).
+
+        The twin shares the simulated values and the pool of this objective, so its residuals
+        and Jacobian at a point this objective has already simulated cost nothing.
+        """
+        twin = Objective(
+            self.specs,
+            self.observations,
+            self.library,
+            self.ctx,
+            include_prior=False,
+            simulator=self.simulator,
+            workers=self.workers,
+        )
+        twin._memo = self._memo
+        twin._sims = self._sims
+        return twin
+
+    @property
+    def n_evaluations(self) -> int:
+        """Points simulated so far (cache hits not counted; shared with the twin)."""
+        return self._sims.n_evaluations
+
+    @property
+    def n_jacobians(self) -> int:
+        """Jacobians simulated so far (cache hits not counted; shared with the twin)."""
+        return self._sims.n_jacobians
+
+    def close(self) -> None:
+        """Close the pool this objective opened for itself, if any."""
+        pool, self._sims.pool = self._sims.pool, None
+        if pool is not None:
+            pool.close()
+
+    # ---- pooled simulation ----------------------------------------------------------------
+
+    def _groups(self, which: tuple[int, ...]) -> list[tuple[int, ...]]:
+        """``which`` split into the simulator's groups (one group without ``groups``)."""
+        found = self._sims.groups.get(which)
+        if found is None:
+            grouper = getattr(self.simulator, "groups", None)
+            if grouper is None or not which:
+                found = [which] if which else []
+            else:
+                parts = [list(part) for part in grouper([self.observations[k] for k in which])]
+                if sorted(i for part in parts for i in part) != list(range(len(which))):
+                    raise ValueError("the simulator's groups are not a partition of the call")
+                found = [tuple(which[i] for i in part) for part in parts]
+            self._sims.groups[which] = found
+        return found
+
+    def _static_cost(self, group: tuple[int, ...]) -> float:
+        """Relative cost of a group before it has been timed (orders the first tasks only)."""
+        kinds = {self.observations[k].kind for k in group}
+        if kinds <= {"ph"}:
+            return 1e-3 * len(group)
+        if kinds <= _STRIP_KINDS:
+            return 1.0
+        if kinds == {"reciprocity"}:
+            return 2.0 * len(group)  # one strip and one latent table per exposure time
+        return float(len(group))
+
+    def _payload(self) -> bytes:
+        if self._sims.payload is None:
+            state = Objective.__new__(Objective)
+            state.__dict__.update(self.__dict__)
+            state.workers = 1
+            state._details = OrderedDict()
+            state._sims = _Simulations()
+            self._sims.payload = pickle.dumps(state, protocol=pickle.HIGHEST_PROTOCOL)
+        return self._sims.payload
+
+    def _own_pool(self) -> WorkerPool:
+        pool = active_pool()
+        if pool is None:
+            if self._sims.pool is None or self._sims.pool.closed:
+                self._sims.pool = WorkerPool(self.workers)
+            pool = self._sims.pool
+        return pool
+
+    def _simulate_requests(
+        self, requests: Sequence[tuple[np.ndarray, tuple[int, ...]]]
+    ) -> list[list[np.ndarray]]:
+        """Simulated values of each ``(theta, observation indices)`` request, in order.
+
+        One worker: one simulator call per request, in this process. Otherwise one task per
+        group of each request, queued longest first by the time the group took last time.
+        """
+        if self.workers <= 1:
+            return [self._simulate(theta, which) for theta, which in requests]
+        tasks = [(r, g) for r, (_, which) in enumerate(requests) for g in self._groups(which)]
+        if not tasks:
+            return [[] for _ in requests]
+        seconds = self._sims.seconds
+        order = _longest_first([seconds.get(g, self._static_cost(g)) for _, g in tasks])
+        queued = [(requests[tasks[t][0]][0], tasks[t][1]) for t in order]
+        results = self._own_pool().run(self._sims.token, self._payload, queued)
+        found: list[dict[int, np.ndarray]] = [{} for _ in requests]
+        for t, (values, took) in zip(order, results, strict=True):
+            r, group = tasks[t]
+            seconds[group] = took
+            found[r].update(zip(group, values, strict=True))
+        return [[found[r][k] for k in which] for r, (_, which) in enumerate(requests)]
 
     # ---- Jacobian -------------------------------------------------------------------------
 
@@ -710,91 +1138,34 @@ class Objective:
         moved[j] = theta[j] + h
         return moved
 
-    def _column_sims(
-        self, base: ResidualDetail, moved: np.ndarray, j: int, *, sparse: bool
-    ) -> list[np.ndarray]:
-        which = (
-            [int(k) for k in np.flatnonzero(self._depends[j])]
-            if sparse
-            else list(range(len(self.observations)))
-        )
-        fresh = self._simulate(moved, which)
-        sims = list(base.simulated)
-        for k, s in zip(which, fresh, strict=True):
-            sims[k] = s
-        return sims
-
     def jacobian(self, theta: np.ndarray, *, sparse: bool = True) -> np.ndarray:
         """Two-point Jacobian of :meth:`__call__` (spec D1 7.4), shape (rows, parameters)."""
         theta = np.ascontiguousarray(theta, dtype=np.float64)
         base = self.evaluate(theta)
         n = len(self.specs)
         moved = [self._step(theta, j) for j in range(n)]
-        if self.workers > 1 and n > 1:
-            sims = _parallel_columns(self, base, moved, sparse, self.workers)
-        else:
-            sims = [self._column_sims(base, moved[j], j, sparse=sparse) for j in range(n)]
+        key = (theta.tobytes(), bool(sparse))
+        sims = _recall(self._sims.columns, key)
+        if sims is None:
+            everything = tuple(range(len(self.observations)))
+            which = [
+                tuple(int(k) for k in np.flatnonzero(self._depends[j])) if sparse else everything
+                for j in range(n)
+            ]
+            fresh = self._simulate_requests(list(zip(moved, which, strict=True)))
+            sims = []
+            for j in range(n):
+                column = list(base.simulated)
+                for k, values in zip(which[j], fresh[j], strict=True):
+                    column[k] = values
+                sims.append(column)
+            self._sims.n_jacobians += 1
+            _remember(self._sims.columns, key, sims, _COLUMN_CACHE)
         jac = np.empty((base.values.size, n))
         for j in range(n):
             r = self._assemble(moved[j], sims[j]).values
             jac[:, j] = (r - base.values) / (moved[j][j] - theta[j])
         return jac
-
-
-_WORKER: dict[str, Any] = {}
-
-
-def _init_worker(objective: Objective, base: ResidualDetail) -> None:
-    _WORKER["objective"] = objective
-    _WORKER["base"] = base
-
-
-def _worker_column(args: tuple[np.ndarray, int, bool]) -> list[np.ndarray]:
-    moved, j, sparse = args
-    objective: Objective = _WORKER["objective"]
-    return objective._column_sims(_WORKER["base"], moved, j, sparse=sparse)
-
-
-@contextmanager
-def _single_threaded_blas() -> Iterator[None]:
-    from darkroom_atlas.blocks import worker_environment
-
-    values = worker_environment()  # spec D1 3.6: workers start with single-threaded BLAS
-    saved = {k: os.environ.get(k) for k in values}
-    os.environ.update(values)
-    try:
-        yield
-    finally:
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-
-
-def _parallel_columns(
-    objective: Objective,
-    base: ResidualDetail,
-    moved: Sequence[np.ndarray],
-    sparse: bool,
-    workers: int,
-) -> list[list[np.ndarray]]:
-    state = Objective.__new__(Objective)
-    state.__dict__.update(objective.__dict__)
-    state.workers = 1
-    state._cache = None
-    context = multiprocessing.get_context("spawn")
-    tasks = [(m, j, sparse) for j, m in enumerate(moved)]
-    with (
-        _single_threaded_blas(),
-        ProcessPoolExecutor(
-            max_workers=min(workers, len(tasks)),
-            mp_context=context,
-            initializer=_init_worker,
-            initargs=(state, base),
-        ) as pool,
-    ):
-        return list(pool.map(_worker_column, tasks))
 
 
 # --------------------------------------------------------------------------------------

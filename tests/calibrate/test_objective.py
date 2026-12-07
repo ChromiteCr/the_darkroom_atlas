@@ -16,6 +16,7 @@ from darkroom_atlas.calibrate.objective import (
     Objective,
     ResidualDetail,
     SensitometerSimulator,
+    _agent_classes,
     layer_absorptance_550,
     residuals,
     residuals_detail,
@@ -46,15 +47,30 @@ def _layer(library, material_id):
     return layer
 
 
+_CLASSES: dict[str, tuple[str, ...]] = {}
+
+
+def _classes(developer):
+    """Kinetic classes of the developing agents of a packaged bath (fixed by the data)."""
+    if developer not in _CLASSES:
+        _CLASSES[developer] = tuple(sorted(_agent_classes(Library())(developer)))
+    return _CLASSES[developer]
+
+
 def fake_strip(condition, ctx, *, log_h=None):
-    """A smooth toe-and-line strip whose speed, contrast and fog follow the film and developer."""
+    """A smooth toe-and-line strip whose speed, contrast and fog follow the film and developer.
+
+    Its rate follows ``k_et`` of the agents the developer contains, as the real chain does: a
+    constant of an agent that a bath lacks does not reach that bath.
+    """
     lib = ctx.library
     layer = _layer(lib, condition.material_id)
     eta = float(layer.latent.efficiency.value)
     cp = float(layer.development.covering_power.value)
     sl = float(layer.grain.sigma_log.value)
     fog = 0.2 + 100.0 * float(layer.development.fog_hazard_ratio.value)
-    k_et = float(lib.kinetics().agents["metol"].k_et.value)
+    agents = lib.kinetics().agents
+    k_et = float(np.mean([agents[c].k_et.value for c in _classes(condition.developer)]))
     bath = lib.bath(condition.developer)
     strength = sum(float(c.amount.value) for c in bath.components) / 100.0
     rate = 20.0 * k_et * strength * math.exp(0.07 * (condition.temperature_c - 20.0))
@@ -290,6 +306,53 @@ def test_residuals_always_finite(training, observations, ctx) -> None:
     np.testing.assert_allclose(detail.values[:n], 0.5 / xtol[0].sigma, rtol=1e-15)
 
 
+def test_diverged_development_is_penalised_not_raised(training, observations, ctx) -> None:
+    """A development that diverges at a parameter point (an unstable fixed step far from any
+    working developer) is a failed simulation of that strip: its rows take the penalty and the
+    other strips are unaffected. Any other error still stops the evaluation."""
+    from darkroom_atlas.develop.ensemble import DevelopmentDiverged
+
+    specs = parameter_specs(training, "D")
+
+    def diverging(condition, ctx, *, log_h=None):
+        if condition.developer == "xtol":
+            raise DevelopmentDiverged("development diverged in the step from 3 s to 6 s")
+        return fake_strip(condition, ctx, log_h=log_h)
+
+    def broken(condition, ctx, *, log_h=None):
+        raise ValueError("not a numerical failure")
+
+    obs = [o for o in stage_observations(observations, "D") if o.kind == "ci"]
+    xtol = [o for o in obs if o.condition.developer == "xtol"][:1]
+    other = [o for o in obs if o.condition.developer == "d-76"][:1]
+    theta = _theta(training, specs)
+    kw = {"include_prior": False}
+    detail = residuals_detail(
+        theta,
+        specs,
+        xtol + other,
+        training,
+        ctx,
+        simulator=dataclasses.replace(FAKE, strip=diverging),
+        **kw,
+    )
+    clean = residuals_detail(theta, specs, other, training, ctx, simulator=FAKE, **kw)
+    n = xtol[0].y.size
+    assert detail.n_penalised == n and np.all(np.isnan(detail.simulated[0]))
+    np.testing.assert_allclose(detail.values[:n], 0.5 / xtol[0].sigma, rtol=1e-15)
+    np.testing.assert_array_equal(detail.values[n:], clean.values)
+    with pytest.raises(ValueError, match="not a numerical failure"):
+        residuals_detail(
+            theta,
+            specs,
+            other,
+            training,
+            ctx,
+            simulator=dataclasses.replace(FAKE, strip=broken),
+            **kw,
+        )
+
+
 @pytest.mark.parametrize("stage", ["C", "D"])
 def test_residuals_always_finite_at_sobol_starts(training, observations, ctx, stage) -> None:
     """Spec D1 10 (``test_residuals_always_finite``): finite at the 8 Sobol starts of 7.4."""
@@ -390,6 +453,58 @@ def test_sparse_jacobian_matches_dense(training, observations, ctx) -> None:
     tx_cols = [j for j, s in enumerate(specs) if s.name.startswith(TX_E)]
     assert tm_rows and tx_cols
     assert np.all(sparse[np.ix_(tm_rows, tx_cols)] == 0.0)
+
+
+def test_agent_constants_reach_only_baths_with_that_agent(training, observations, ctx) -> None:
+    """Spec D1 7.4 sparsity: ``agents.<class>.*`` reaches the developers that contain an agent
+    of that class (and their pH anchors); every other kinetics constant reaches all."""
+    classes = {
+        "d-76": {"metol", "hydroquinone"},
+        "d-76-published": {"metol", "hydroquinone"},  # a pH anchor only
+        "t-max-dev": {"hydroquinone", "pyrazolidone"},
+        "xtol": {"pyrazolidone", "ascorbate"},
+        "hc-110-pre2019": {"hydroquinone", "pyrazolidone"},
+    }
+    found = _agent_classes(training)
+    assert found("no-such-bath") is None  # unknown: treated as reached
+    specs = parameter_specs(training, "D")
+    obs = stage_observations(observations, "D")
+    objective = Objective(specs, obs, training, ctx, simulator=FAKE)
+
+    def bath_of(o):
+        if o.condition is not None:
+            return o.condition.developer
+        return o.item_id.removeprefix("bath:").partition("#")[0]
+
+    assert {bath: set(found(bath)) for bath in {bath_of(o) for o in obs}} == classes
+    seen = set()
+    for spec, depends in zip(objective.specs, objective._depends, strict=True):
+        _, _, field = spec.name.partition(":")
+        if not spec.name.startswith("chemistry/kinetics:"):
+            continue
+        if field.startswith("agents."):
+            agent = field.split(".")[1]
+            seen.add(agent)
+            expected = [agent in classes[bath_of(o)] for o in obs]
+            assert depends.tolist() == expected, spec.name
+            assert any(expected) and not all(expected), spec.name
+        else:
+            assert depends.all(), spec.name
+    assert seen == {"metol", "hydroquinone", "pyrazolidone", "ascorbate"}
+    # The sparse Jacobian equals the dense one for the stand-in, which follows the same rule
+    # (one contrast-index curve per developer and the four k_et keep this cheap).
+    first: dict[str, Observation] = {}
+    for o in obs:
+        if o.kind == "ci":
+            first.setdefault(o.condition.developer, o)
+    assert len(first) == 4
+    k_et = [s for s in specs if s.name.endswith(".k_et")]
+    assert len(k_et) == 4
+    small = Objective(k_et, list(first.values()), training, ctx, simulator=FAKE)
+    theta = _theta(training, k_et)
+    sparse = small.jacobian(theta)
+    np.testing.assert_array_equal(sparse, small.jacobian(theta, sparse=False))
+    assert np.count_nonzero(np.any(sparse != 0.0, axis=0)) == 4  # every k_et moves something
 
 
 def test_jacobian_matches_central_difference(training, observations, ctx) -> None:

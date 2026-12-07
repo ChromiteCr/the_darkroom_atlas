@@ -160,7 +160,7 @@ def data_copy(tmp_path):
 
 
 def _pin_freeze(monkeypatch, *, commit="c" * 40, clean=True, metrics="ab" * 32):
-    monkeypatch.setattr(report, "_git_state", lambda: (commit, clean))
+    monkeypatch.setattr(report, "_git_state", lambda ignore=None: (commit, clean))
     # other people edit validate/metrics.py while the suite runs: pin its hash
     monkeypatch.setattr(report, "metrics_code_sha256", lambda: metrics)
 
@@ -249,3 +249,147 @@ def test_held_out_evaluates_once_and_marks_record(tmp_path, monkeypatch, data_co
         report.validation_report(tm, ctx, tmp_path / "r2", held_out=True)
     report.validation_report(tm, ctx, tmp_path / "r3", held_out=True, after_unblinding=True)
     assert "解盲后" in (tmp_path / "r3" / "report.md").read_text(encoding="utf-8")
+
+
+def _parameter(name, value):
+    from darkroom_atlas.data.models import ParameterResult
+
+    return ParameterResult(
+        name=name,
+        value=value,
+        unit="1",
+        transform="linear",
+        sigma_transformed=0.1,
+        interval=None,
+        method="covariance",
+        at_bound=False,
+        identifiable=True,
+    )
+
+
+def _git_answers(status, *, head="c" * 40, diff=""):
+    """A stand-in for ``report._git`` in a checkout whose top is ``/repo``."""
+
+    def git(*args):
+        if args[:2] == ("rev-parse", "HEAD"):
+            return head + "\n"
+        if args[:2] == ("rev-parse", "--show-toplevel"):
+            return "/repo\n"
+        if args[0] == "status":
+            return status
+        if args[0] == "diff":
+            return diff
+        raise AssertionError(args)
+
+    return git
+
+
+@pytest.mark.parametrize(
+    ("status", "clean"),
+    [
+        ("", True),
+        (" M data/calibration/t1.yaml\n", True),
+        ("?? data/calibration/t1.yaml\n", True),
+        (" M data/calibration/t1.yaml\n M src/x.py\n", False),
+        ("?? data/calibration/other.yaml\n", False),
+    ],
+)
+def test_git_state_leaves_the_record_out(monkeypatch, status, clean):
+    from pathlib import Path
+
+    monkeypatch.setattr(report, "_git", _git_answers(status))
+    record = Path("/repo/data/calibration/t1.yaml")
+    assert report._git_state(record) == ("c" * 40, clean)
+    assert report._git_state() == ("c" * 40, status == "")
+
+
+def test_changed_since_leaves_the_record_out(monkeypatch):
+    from pathlib import Path
+
+    record = Path("/repo/data/calibration/t1.yaml")
+    monkeypatch.setattr(report, "_git", _git_answers("", diff="data/calibration/t1.yaml\n"))
+    assert report._changed_since("c" * 40, record) == []
+    assert report._changed_since("c" * 40) == ["data/calibration/t1.yaml"]
+    monkeypatch.setattr(report, "_git", lambda *args: None)
+    assert report._changed_since("c" * 40, record) is None
+
+
+@pytest.mark.parametrize(("changed", "refused"), [([], False), (["src/x.py"], True), (None, True)])
+def test_check_freeze_accepts_a_later_commit_of_the_record_alone(monkeypatch, changed, refused):
+    """After the freeze only the record may be committed: nothing else may differ."""
+    from darkroom_atlas.validate.splits import registry_sha256
+
+    _pin_freeze(monkeypatch, commit="d" * 40)
+    monkeypatch.setattr(report, "_changed_since", lambda commit, ignore=None: changed)
+    rec = _frozen_record(split_registry_sha256=registry_sha256())
+    if refused:
+        with pytest.raises(report.FreezeError, match="commit dddddddddd differs"):
+            report._check_freeze(rec, after_unblinding=False)
+    else:
+        assert report._check_freeze(rec, after_unblinding=False) is rec
+
+
+def test_freeze_record_writes_thresholds_hashes_and_commit(monkeypatch, data_copy):
+    from darkroom_atlas.validate.splits import registry_sha256
+
+    _pin_freeze(monkeypatch, commit="e" * 40)
+    open_record = _frozen_record(
+        frozen=False, thresholds={}, split_registry_sha256=None, metrics_code_sha256=None
+    )
+    report.write_record(data_copy, open_record)
+    frozen = report.freeze_record(data_copy)
+    assert frozen == data_copy.calibration_record("t1")
+    assert frozen.frozen and frozen.git_commit == "e" * 40
+    assert frozen.thresholds == report.thresholds_payload()
+    assert frozen.split_registry_sha256 == registry_sha256()
+    assert frozen.metrics_code_sha256 == "ab" * 32
+    # the frozen record passes the check of the held-out evaluation at the same commit
+    assert report._check_freeze(frozen, after_unblinding=False) is frozen
+    with pytest.raises(report.FreezeError, match="already frozen"):
+        report.freeze_record(data_copy, "t1")
+
+
+@pytest.mark.parametrize(
+    ("pin", "over", "match"),
+    [
+        ({"clean": False}, {}, "clean and committed"),
+        ({"commit": None}, {}, "clean and committed"),
+        (
+            {},
+            {"parameters": [("chemistry/kinetics:barriers.u_gel", 1.234)]},
+            "not in the data files",
+        ),
+    ],
+)
+def test_freeze_record_refusals_leave_the_record_open(monkeypatch, data_copy, pin, over, match):
+    _pin_freeze(monkeypatch, **pin)
+    over = dict(over)
+    over["parameters"] = [_parameter(n, v) for n, v in over.get("parameters", [])]
+    open_record = _frozen_record(
+        frozen=False, thresholds={}, split_registry_sha256=None, metrics_code_sha256=None, **over
+    )
+    report.write_record(data_copy, open_record)
+    with pytest.raises(report.FreezeError, match=match):
+        report.freeze_record(data_copy)
+    assert data_copy.calibration_record("t1") == open_record
+
+
+def test_freeze_record_needs_a_record(data_copy):
+    with pytest.raises(report.FreezeError, match="no calibration record"):
+        report.freeze_record(data_copy)
+
+
+def test_freeze_record_accepts_written_values(monkeypatch, data_copy):
+    from darkroom_atlas.calibrate.parameters import parameter_value
+
+    _pin_freeze(monkeypatch)
+    name = "chemistry/kinetics:barriers.u_gel"
+    open_record = _frozen_record(
+        frozen=False,
+        thresholds={},
+        split_registry_sha256=None,
+        metrics_code_sha256=None,
+        parameters=[_parameter(name, parameter_value(data_copy, name))],
+    )
+    report.write_record(data_copy, open_record)
+    assert report.freeze_record(data_copy).frozen

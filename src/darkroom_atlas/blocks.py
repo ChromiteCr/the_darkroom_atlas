@@ -20,7 +20,9 @@ at the frame origin, independent of the pixel pitch (spec §3.1, §3.6):
 :func:`cell_count` gives the cells along one frame axis, :func:`owned_pixels` the pixels a
 block of cells owns (those whose centres lie in it, so every pixel belongs to exactly one
 block) and :func:`overlapping_pixels` the pixels that overlap a range of cells.
-:func:`workers_for_budget` turns the memory budget into a worker count (spec §4.6).
+:func:`workers_for_budget` turns the memory budget into a worker count (spec §4.6): with the
+caller's estimate of one worker's peak memory the peaks of all processes stay within the
+budget, and a budget that cannot hold one worker raises :class:`MemoryBudgetError`.
 """
 
 import math
@@ -41,6 +43,7 @@ __all__ = [
     "MAIN_PROCESS_GB",
     "WORKER_GB",
     "Block",
+    "MemoryBudgetError",
     "block_grid",
     "cell_count",
     "overlapping_pixels",
@@ -58,7 +61,12 @@ MAIN_PROCESS_GB = 1.5
 """Memory kept back for the main process in the worker formula, GB (spec §4.6)."""
 
 WORKER_GB = 0.5
-"""Memory of one development worker process, GB (spec §4.6)."""
+"""Memory of one worker process when the caller gives no estimate, GB (spec §4.6)."""
+
+
+class MemoryBudgetError(ValueError):
+    """The memory budget cannot hold the main process and one worker."""
+
 
 # Relative slack when counting cells, so a frame length that is a whole number of cells up
 # to rounding (pitch from long edge / pixels) does not get an extra cell.
@@ -196,13 +204,23 @@ def run_blocks[T](
 
 
 def workers_for_budget(
-    memory_budget_gb: float, requested: int | None = None, *, cpu_count: int | None = None
+    memory_budget_gb: float,
+    requested: int | None = None,
+    *,
+    cpu_count: int | None = None,
+    worker_gb: float | None = None,
+    main_gb: float | None = None,
 ) -> int:
     """Number of worker processes for a memory budget (spec §4.6).
 
-    ``min(cpu_count, max(1, floor((budget - MAIN_PROCESS_GB) / WORKER_GB)))``, 9 for the
-    default 6 GB. A ``requested`` count is used when smaller, with a ``RuntimeWarning`` when
-    it exceeds the budget's count. ``cpu_count`` defaults to ``os.cpu_count()``.
+    ``min(cpu_count, floor((budget - main_gb) / worker_gb))``. ``worker_gb`` is the peak
+    memory of one worker for the model at hand and ``main_gb`` (default
+    :data:`MAIN_PROCESS_GB`) what the main process keeps, so the peaks of all processes sum to
+    at most the budget; a budget below ``main_gb + worker_gb`` raises
+    :class:`MemoryBudgetError`. Without ``worker_gb`` the fixed :data:`WORKER_GB` is used and
+    the count is at least 1 (9 for the default 6 GB). A ``requested`` count is used when
+    smaller, with a ``RuntimeWarning`` when it exceeds the budget's count. ``cpu_count``
+    defaults to ``os.cpu_count()``. The count only schedules work: results do not depend on it.
     """
     if (
         isinstance(memory_budget_gb, bool)
@@ -217,8 +235,21 @@ def workers_for_budget(
         cpus = os.cpu_count() or 1
     else:
         cpus = _int_at_least("cpu_count", cpu_count, 1)
+    main = MAIN_PROCESS_GB if main_gb is None else main_gb
+    if isinstance(main, bool) or not isinstance(main, (int, float)) or not 0.0 <= main < math.inf:
+        raise ValueError(f"main_gb must be a finite number >= 0, got {main_gb!r}")
+    per_worker = WORKER_GB if worker_gb is None else _length("worker_gb", worker_gb)
     # Small epsilon so an exact multiple (6 GB -> 9) is not lost to binary rounding.
-    budget = max(1, math.floor((memory_budget_gb - MAIN_PROCESS_GB) / WORKER_GB + 1e-9))
+    budget = math.floor((memory_budget_gb - main) / per_worker + 1e-9)
+    if worker_gb is None:
+        budget = max(1, budget)
+    elif budget < 1:
+        raise MemoryBudgetError(
+            f"the memory budget of {memory_budget_gb:g} GB cannot hold one worker: a worker "
+            f"needs about {per_worker:.1f} GB and the main process {main:g} GB; raise the "
+            f"budget to at least {math.ceil(round((main + per_worker) * 10.0, 6)) / 10.0:.1f} GB "
+            "(--memory-gb)"
+        )
     allowed = min(cpus, budget)
     if requested is None:
         return allowed
@@ -226,7 +257,7 @@ def workers_for_budget(
     if requested > budget:
         warnings.warn(
             f"{requested} workers exceed the {memory_budget_gb:g} GB memory budget "
-            f"({budget} workers of {WORKER_GB} GB each); using {min(requested, allowed)}",
+            f"({budget} workers of {per_worker:.2g} GB each); using {min(requested, allowed)}",
             RuntimeWarning,
             stacklevel=2,
         )

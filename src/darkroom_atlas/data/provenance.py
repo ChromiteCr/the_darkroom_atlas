@@ -185,7 +185,9 @@ class Quantity(FrozenModel):
     Calibration fields (spec D1 5.1): ``bounds`` is the prior box ``[lo, hi]`` in the same
     unit, and every value must lie inside it; ``prior`` names the prior shape (a
     ``lognormal`` prior needs positive bounds); ``fit`` is present exactly when ``source``
-    is ``fitted``.
+    is ``fitted``. A normal prior is centred on ``value`` with width ``uncertainty`` until a
+    calibration is written back; from then on ``prior_mean`` and ``prior_sd`` (same unit) hold
+    the centre and the width, because ``value`` and ``uncertainty`` are the fitted ones.
     """
 
     value: float | list[float]
@@ -196,6 +198,8 @@ class Quantity(FrozenModel):
     note: str | None = None
     bounds: tuple[float, float] | None = None
     prior: Literal["uniform", "normal", "lognormal"] | None = None
+    prior_mean: float | None = Field(default=None, allow_inf_nan=False)
+    prior_sd: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
     fit: FitRecord | None = None
 
     @field_validator("bounds", mode="before")
@@ -233,6 +237,10 @@ class Quantity(FrozenModel):
             raise ValueError(
                 f"fit is only allowed when source is 'fitted', not {self.source.value!r}"
             )
+        if (self.prior_mean is None) != (self.prior_sd is None):
+            raise ValueError("prior_mean and prior_sd must be given together")
+        if self.prior_mean is not None and self.prior != "normal":
+            raise ValueError("prior_mean and prior_sd belong to a normal prior")
         if self.bounds is not None:
             lo, hi = self.bounds
             values = self.value if isinstance(self.value, list) else [self.value]

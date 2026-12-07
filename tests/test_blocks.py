@@ -9,6 +9,7 @@ import pytest
 from darkroom_atlas.blocks import (
     CHEMISTRY_CELL_UM,
     Block,
+    MemoryBudgetError,
     block_grid,
     cell_count,
     overlapping_pixels,
@@ -240,3 +241,29 @@ def test_workers_for_budget():
             workers_for_budget(bad)
     with pytest.raises(ValueError):
         workers_for_budget(6.0, 0)
+
+
+def test_workers_for_budget_model_aware():
+    # With the model's own estimate the peaks of all processes stay within the budget.
+    assert workers_for_budget(6.0, cpu_count=64, worker_gb=2.0) == 2
+    assert workers_for_budget(6.0, cpu_count=64, worker_gb=4.5) == 1
+    assert workers_for_budget(6.0, cpu_count=64, worker_gb=0.25) == 18
+    assert workers_for_budget(6.0, cpu_count=4, worker_gb=0.25) == 4
+    assert workers_for_budget(6.0, 3, cpu_count=64, worker_gb=0.25) == 3
+    assert workers_for_budget(6.0, cpu_count=64, worker_gb=2.0, main_gb=0.0) == 3
+    with pytest.warns(RuntimeWarning, match="exceed"):
+        assert workers_for_budget(6.0, 4, cpu_count=64, worker_gb=2.0) == 2
+    for budget, worker in ((3.0, 0.7), (6.0, 1.3), (16.0, 8.3)):
+        n = workers_for_budget(budget, cpu_count=64, worker_gb=worker)
+        assert n >= 1 and 1.5 + n * worker <= budget
+    # A budget that cannot hold one worker is refused, never silently exceeded.
+    with pytest.raises(MemoryBudgetError, match=r"at least 9\.8 GB"):
+        workers_for_budget(6.0, cpu_count=64, worker_gb=8.3)
+    with pytest.raises(MemoryBudgetError):
+        workers_for_budget(6.0, 1, cpu_count=64, worker_gb=8.3)
+    assert issubclass(MemoryBudgetError, ValueError)
+    for bad in (0.0, -1.0, float("inf"), True):
+        with pytest.raises(ValueError):
+            workers_for_budget(6.0, worker_gb=bad)
+    with pytest.raises(ValueError):
+        workers_for_budget(6.0, worker_gb=1.0, main_gb=-1.0)

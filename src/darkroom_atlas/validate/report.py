@@ -37,7 +37,9 @@ __all__ = [
     "THRESHOLDS",
     "FreezeError",
     "MetricRow",
+    "freeze_record",
     "metrics_code_sha256",
+    "record_path",
     "thresholds_payload",
     "thresholds_sha256",
     "validation_report",
@@ -796,31 +798,60 @@ def _time_ratio_tmax_dev(train_obs: Sequence[Any], cond: Any) -> float:
 # --------------------------------------------------------------------------------------
 
 
-def _git_state() -> tuple[str | None, bool]:
-    """``(HEAD commit, work tree clean)`` of the checkout; ``(None, False)`` if unavailable."""
+def _git(*args: str) -> str | None:
+    """Standard output of ``git <args>`` in this checkout; ``None`` if git fails."""
     here = Path(__file__).resolve().parent
     try:
-        head = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=here,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        status = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=here,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
+        done = subprocess.run(
+            ["git", *args], cwd=here, capture_output=True, text=True, timeout=60, check=False
         )
     except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _repo_path(path: Path | None) -> str | None:
+    """``path`` relative to the top of this checkout (POSIX); ``None`` if it lies outside."""
+    top = _git("rev-parse", "--show-toplevel")
+    if path is None or top is None:
+        return None
+    try:
+        return Path(path).resolve().relative_to(Path(top.strip()).resolve()).as_posix()
+    except ValueError:
+        return None
+
+
+def _git_state(ignore: Path | None = None) -> tuple[str | None, bool]:
+    """``(HEAD commit, work tree clean)`` of the checkout; ``(None, False)`` if unavailable.
+
+    ``ignore`` is one file that does not count: the calibration record itself, which is
+    rewritten by the freeze and by the held-out evaluation and so cannot be part of the
+    commit it names.
+    """
+    head = _git("rev-parse", "HEAD")
+    status = _git("status", "--porcelain", "--untracked-files=all")
+    if head is None or status is None:
         return None, False
-    if head.returncode != 0 or status.returncode != 0:
-        return None, False
-    return head.stdout.strip(), status.stdout.strip() == ""
+    skip = _repo_path(ignore)
+    dirty = [line[3:].strip().strip('"') for line in status.splitlines() if line.strip()]
+    return head.strip(), all(name == skip for name in dirty)
+
+
+def _changed_since(commit: str, ignore: Path | None = None) -> list[str] | None:
+    """Tracked files that differ between ``commit`` and HEAD, without ``ignore``.
+
+    ``None`` when git cannot compare the two (an unknown commit, for instance).
+    """
+    names = _git("diff", "--name-only", commit, "HEAD")
+    if names is None:
+        return None
+    skip = _repo_path(ignore)
+    return [n for n in (line.strip() for line in names.splitlines()) if n and n != skip]
+
+
+def record_path(library: Library, run_id: str) -> Path:
+    """Where the calibration record ``run_id`` of ``library`` is stored."""
+    return Path(library.root) / "calibration" / f"{run_id}.yaml"
 
 
 def _latest_record(library: Library, run_id: str | None) -> CalibrationRecord | None:
@@ -836,7 +867,9 @@ def _latest_record(library: Library, run_id: str | None) -> CalibrationRecord | 
     return max(records, key=lambda r: r.created_utc)
 
 
-def _check_freeze(record: CalibrationRecord | None, *, after_unblinding: bool) -> CalibrationRecord:
+def _check_freeze(
+    record: CalibrationRecord | None, *, after_unblinding: bool, path: Path | None = None
+) -> CalibrationRecord:
     from darkroom_atlas.validate.splits import registry_sha256
 
     if record is None or not record.frozen:
@@ -855,19 +888,87 @@ def _check_freeze(record: CalibrationRecord | None, *, after_unblinding: bool) -
         problems.append(
             "metrics_code_sha256 differs from validate/metrics.py, reference.py, splits.py"
         )
-    commit, clean = _git_state()
+    # The record names the commit it was frozen at and is itself rewritten after that commit
+    # (by the freeze, then by this evaluation), so the record file is left out of both checks.
+    commit, clean = _git_state(path)
     if commit is None:
         problems.append("git state unavailable")
     else:
         if not clean:
             problems.append("work tree is not clean")
-        if record.git_commit != commit:
+        if record.git_commit != commit and _changed_since(str(record.git_commit), path) != []:
             problems.append(
                 f"commit {commit[:10]} differs from the record's {str(record.git_commit)[:10]}"
             )
     if problems:
         raise FreezeError("held-out evaluation refused (spec 8.4 step 4): " + "; ".join(problems))
     return record
+
+
+def _unwritten(record: CalibrationRecord, library: Library) -> list[str]:
+    """Parameters of ``record`` whose value in the data files is not the record's value."""
+    from darkroom_atlas.calibrate.parameters import CALIBRATION_PREFIX, parameter_value
+
+    scaled = {
+        r.name[len(CALIBRATION_PREFIX) :].rpartition("/")[0]
+        for r in record.parameters
+        if r.name.startswith(CALIBRATION_PREFIX) and r.name.endswith("/s_abs")
+    }
+    out = []
+    for r in record.parameters:
+        if r.name.startswith(CALIBRATION_PREFIX):
+            continue  # written as derived values (spec D1 7.1)
+        film = r.name.partition(":")[0].removeprefix("films/")
+        if film in scaled and (r.name.endswith(".alpha0") or r.name.endswith(".amplitude")):
+            continue  # s_abs is folded into these
+        if not math.isclose(parameter_value(library, r.name), r.value, rel_tol=1e-9, abs_tol=1e-12):
+            out.append(r.name)
+    return out
+
+
+def freeze_record(library: Library, run_id: str | None = None) -> CalibrationRecord:
+    """Freeze a calibration record (spec D1 8.4 step 3) and write it; return the frozen record.
+
+    The work tree must be clean and committed, the record must have no penalised residual and
+    its values must be the ones in the data files (written back, spec D1 7.8). The frozen record
+    holds the 8.3 thresholds and pair-metric table, the hashes of the split registry and of the
+    metric code, and the commit it was frozen at. The owner's confirmation of the thresholds
+    (8.4 step 2) and the cross-mode test (step 1) come before this call and are not checked here.
+    """
+    from darkroom_atlas.validate.splits import registry_sha256
+
+    record = _latest_record(library, run_id)
+    if record is None:
+        raise FreezeError("freeze refused: no calibration record")
+    if record.frozen:
+        raise FreezeError(f"freeze refused: record {record.run_id!r} is already frozen")
+    penalised = sum(stage.n_penalised for stage in record.stages)
+    if penalised:
+        raise FreezeError(
+            f"freeze refused: record {record.run_id!r} has {penalised} penalised residual(s) "
+            "(spec D1 7.2)"
+        )
+    unwritten = _unwritten(record, library)
+    if unwritten:
+        raise FreezeError(
+            f"freeze refused: {len(unwritten)} value(s) of record {record.run_id!r} are not in "
+            f"the data files (write the record back first), e.g. {unwritten[0]}"
+        )
+    commit, clean = _git_state()
+    if commit is None or not clean:
+        raise FreezeError("freeze refused: the work tree must be clean and committed (spec 8.4)")
+    frozen = record.model_copy(
+        update={
+            "git_commit": commit,
+            "thresholds": thresholds_payload(),
+            "split_registry_sha256": registry_sha256(),
+            "metrics_code_sha256": metrics_code_sha256(),
+            "frozen": True,
+        }
+    )
+    frozen = CalibrationRecord.model_validate(frozen.model_dump())
+    write_record(library, frozen)
+    return frozen
 
 
 def write_record(library: Library, record: CalibrationRecord) -> Path:
@@ -1032,7 +1133,8 @@ def validation_report(
             raise ValueError(f"{material_id!r} has no held-out pairs to evaluate")
     record = _latest_record(library, run_id)
     if held_out:
-        record = _check_freeze(record, after_unblinding=after_unblinding)
+        path = record_path(library, record.run_id) if record is not None else None
+        record = _check_freeze(record, after_unblinding=after_unblinding, path=path)
     selected = [k for k in pairs_all if pairs is None or k[1] in pairs or f"{k[0]}/{k[1]}" in pairs]
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
