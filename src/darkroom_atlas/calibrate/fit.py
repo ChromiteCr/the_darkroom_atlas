@@ -1,0 +1,929 @@
+"""Staged calibration fit (spec D1 7.3, 7.4, 7.5, 7.8).
+
+:func:`run_stage` fits one stage of spec D1 7.3 with ``scipy.optimize.least_squares`` (TRF,
+``x_scale="jac"``, the objective's own sparse Jacobian) and returns its
+:class:`~darkroom_atlas.data.models.StageRecord`; :func:`fit_stage` returns the same fit with
+its values and Jacobian. Multi-start (7.4): ``starts`` scrambled Sobol points (seed ``seed``)
+in the prior box, each explored for ``explore_iterations`` evaluations with ``soft_l1``
+(``f_scale = 1``); the best ``keep`` continue for ``refine_iterations`` with the linear loss,
+so chi2 keeps its meaning. With ``starts = 1`` the fit starts from the library's current
+values. Starts are sampled in each parameter's own unit inside a finite box (kept a fraction
+1e-6 off bounds where the transform diverges), or uniformly in ``prior_mu +- k tau`` where a
+bound is infinite (``k`` = :data:`START_PRIOR_HALF_WIDTH`), then transformed. A spread of the
+refined chi2 above 3.84 is only flagged (``global_search_needed``): differential evolution is
+outside the budget (7.4) and is never started here.
+
+:func:`calibrate` runs A, B and C alternated (``bc_rounds``), C per film, D, then E (block
+coordinates: C per film and D in turn until every change is below 0.1 sigma and the chi2
+change below 1e-3, at most ``max_rounds``), then F (7.5): per block the data-only weighted
+SVD, covariance ``s2 (J^T W J)^-1`` with ``s2 = chi2 / (N_eff - p)`` (7.8), prior dominance
+and profile likelihoods for the weakest parameters; loose, practically flat or prior-dominated
+parameters are fixed at their stage E values and E is re-run without them. ``StageRecord.chi2``
+is the data chi2 (no prior or penalty rows), the one s2 uses.
+
+Keyword options (``starts``, ``explore_iterations``, ``refine_iterations``, ``max_rounds``,
+``stages``, ``films``, ``workers``, ``profile_limits``) cut the run down for a laptop.
+"""
+
+import hashlib
+import math
+import subprocess
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.stats import qmc
+
+from darkroom_atlas.calibrate.identifiability import (
+    ProfileResult,
+    loose_parameters,
+    prior_dominated,
+    profile_likelihood,
+    weighted_svd,
+)
+from darkroom_atlas.calibrate.objective import (
+    Objective,
+    Simulator,
+    stage_observations,
+    training_root,
+)
+from darkroom_atlas.calibrate.parameters import (
+    CALIBRATION_FILMS,
+    CALIBRATION_PREFIX,
+    LibraryOverlay,
+    ParameterSpec,
+    current_values,
+    from_theta,
+    parameter_specs,
+    theta_bounds,
+    to_theta,
+)
+from darkroom_atlas.data.library import Library
+from darkroom_atlas.data.models import CalibrationRecord, ParameterResult, StageRecord
+from darkroom_atlas.manifest import FileRef
+from darkroom_atlas.pipeline import RunContext
+from darkroom_atlas.validate.reference import PH_PREFIX, Observation, training_observations
+from darkroom_atlas.validate.splits import TrainingLibrary, registry_sha256
+
+__all__ = [
+    "MODEL_VERSION",
+    "START_PRIOR_HALF_WIDTH",
+    "StageFit",
+    "calibrate",
+    "fit_stage",
+    "run_stage",
+    "sample_starts",
+]
+
+MODEL_VERSION = "D1e"
+"""Model version written into the calibration and fit records (spec D1 5.1)."""
+START_PRIOR_HALF_WIDTH = 2.0
+"""Half-width in prior taus of the start box of a parameter without finite bounds (a choice;
+spec D1 7.4 only names the prior box)."""
+EXPLORE_ITERATIONS = 10  # spec D1 7.4: 10 soft_l1 iterations per start
+REFINE_ITERATIONS = 20  # spec D1 7.4: at most 20 more for the best two
+KEEP = 2  # spec D1 7.4: the best two starts continue
+GLOBAL_CHI2_SPREAD = 3.84  # spec D1 7.4: start chi2 spread that calls for a global search
+E_MAX_ROUNDS = 5  # spec D1 7.3 stage E
+E_PARAMETER_TOLERANCE = 0.1  # spec D1 7.3: changes below 0.1 sigma
+E_CHI2_TOLERANCE = 1e-3  # spec D1 7.3: relative chi2 change below 1e-3
+BC_ROUNDS = 2  # spec D1 7.3 stage B: B and C alternate twice
+PROFILE_LIMITS = (4, 6)  # spec D1 7.5: at most 4 chemistry and 6 per film block
+COVERAGE_95 = 1.959963984540054  # two-sided 95 % normal quantile (spec D1 7.8 intervals)
+_INTERIOR = 1e-6  # fraction of the box kept off a bound where the transform diverges
+
+_RECORD_NAMES = {
+    "A": "A_activity",
+    "B": "B_spectral",
+    "C": "C_film",
+    "D": "D_chemistry",
+    "E": "E_polish",
+}
+_ALIASES = {v: k for k, v in _RECORD_NAMES.items()}
+
+
+def _key(stage: str) -> str:
+    key = _ALIASES.get(stage, stage)
+    if key not in _RECORD_NAMES:
+        raise ValueError(f"unknown stage {stage!r}; expected one of A-E or {list(_ALIASES)}")
+    return key
+
+
+def _positive_int(name: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} must be an integer >= 1, got {value!r}")
+    return value
+
+
+# --------------------------------------------------------------------------------------
+# Starts
+# --------------------------------------------------------------------------------------
+
+
+def sample_starts(specs: Sequence[ParameterSpec], n: int, seed: int = 0) -> np.ndarray:
+    """``n`` start vectors (transform space), Sobol in the prior box (spec D1 7.4)."""
+    _positive_int("n", n)
+    u = qmc.Sobol(d=len(specs), scramble=True, seed=seed).random(n)
+    u = np.clip(u, _INTERIOR, 1.0 - _INTERIOR)
+    starts = np.empty((n, len(specs)))
+    for j, s in enumerate(specs):
+        lo, hi = s.lower, s.upper
+        if not (math.isfinite(lo) and math.isfinite(hi)):
+            if s.transform != "linear" or not math.isfinite(s.prior_tau):
+                raise ValueError(f"{s.name}: no finite box to sample starts in")
+            half = START_PRIOR_HALF_WIDTH * s.prior_tau
+            lo, hi = max(lo, s.prior_mu - half), min(hi, s.prior_mu + half)
+        values = lo + u[:, j] * (hi - lo)
+        starts[:, j] = [to_theta([s], {s.name: float(v)})[0] for v in values]
+    return starts
+
+
+# --------------------------------------------------------------------------------------
+# One stage
+# --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, eq=False)
+class StageFit:
+    """A fitted stage: its record, values, data Jacobian and covariance (spec D1 7.8)."""
+
+    record: StageRecord
+    specs: tuple[ParameterSpec, ...]
+    theta: np.ndarray
+    values: dict[str, float]
+    library: Library
+    jacobian: np.ndarray  # weighted data rows (include_prior=False), transform space
+    active_mask: np.ndarray
+    chi2: float
+    n_effective: float
+
+    @property
+    def s2(self) -> float:
+        """``chi2 / (N_eff - p)``; 1 when N_eff <= p (spec D1 7.8)."""
+        dof = self.n_effective - len(self.specs)
+        return self.chi2 / dof if dof > 0.0 and self.chi2 > 0.0 else 1.0
+
+    def sigma(self) -> np.ndarray:
+        """One standard deviation per parameter in transform space (inf when unconstrained)."""
+        return _sigma(self.jacobian, self.s2)
+
+
+def _sigma(jac: np.ndarray, s2: float) -> np.ndarray:
+    p = jac.shape[1]
+    if jac.shape[0] == 0:
+        return np.full(p, math.inf)
+    s, v = weighted_svd(jac, np.ones(jac.shape[0]))
+    loose = loose_parameters(s, v)
+    cov = np.linalg.pinv(jac.T @ jac)
+    out = np.sqrt(np.maximum(s2 * np.diag(cov), 0.0))
+    out[loose] = math.inf
+    return out
+
+
+def _file_ref(path: Path, root: Path) -> FileRef:
+    return FileRef(
+        path=path.relative_to(root).as_posix(), sha256=hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+
+
+def _data_files(observations: Sequence[Observation], library: Library) -> list[FileRef]:
+    root = library.root
+    paths: set[Path] = set()
+    for o in observations:
+        if o.item_id.startswith(PH_PREFIX):
+            bath = o.item_id[len(PH_PREFIX) :].partition("#")[0]
+            paths.add(library.path_of("bath", bath))
+            continue
+        for item in o.item_id.split(" + "):
+            paths.add(root / "reference" / item.partition("#")[0])
+    return [_file_ref(p, root) for p in sorted(paths) if p.is_file()]
+
+
+def _table_rows(observations: Sequence[Observation]) -> list[str]:
+    rows = {
+        item
+        for o in observations
+        if not o.item_id.startswith(PH_PREFIX)
+        for item in o.item_id.split(" + ")
+        if "#" in item
+    }
+    return sorted(rows)
+
+
+def _specs_for(
+    stage: str,
+    library: Library,
+    films: Sequence[str],
+    parameters: Sequence[str] | None,
+    exclude: Sequence[str],
+) -> list[ParameterSpec]:
+    specs = parameter_specs(library, stage, films=films)
+    if parameters is not None:
+        wanted = set(parameters)
+        unknown = wanted - {s.name for s in specs}
+        if unknown:
+            raise ValueError(f"parameters not in stage {stage}: {sorted(unknown)}")
+        specs = [s for s in specs if s.name in wanted]
+    drop = set(exclude)
+    specs = [s for s in specs if s.name not in drop]
+    if not specs:
+        raise ValueError(f"stage {stage}: no parameter left to fit")
+    return specs
+
+
+def _least_squares(objective: Objective, x0: np.ndarray, loss: str, nfev: int):
+    return least_squares(
+        objective,
+        x0,
+        jac=objective.jacobian,
+        bounds=(objective.lower, objective.upper),
+        method="trf",
+        x_scale="jac",
+        loss=loss,
+        f_scale=1.0,
+        max_nfev=nfev,
+    )
+
+
+def _chi2(objective: Objective, theta: np.ndarray) -> float:
+    r = objective(theta)
+    return float(np.sum(r * r))
+
+
+def fit_stage(
+    stage: str,
+    library: Library,
+    ctx: RunContext,
+    *,
+    starts: int = 8,
+    seed: int = 0,
+    films: Sequence[str] = CALIBRATION_FILMS,
+    observations: Sequence[Observation] | None = None,
+    simulator: Simulator | None = None,
+    parameters: Sequence[str] | None = None,
+    exclude: Sequence[str] = (),
+    explore_iterations: int = EXPLORE_ITERATIONS,
+    refine_iterations: int = REFINE_ITERATIONS,
+    keep: int = KEEP,
+    workers: int = 1,
+) -> StageFit:
+    """Fit stage A, B, C or D (spec D1 7.3, 7.4); see the module docstring.
+
+    ``library`` holds the values of every other block (an overlay chain on a
+    :class:`TrainingLibrary`). ``parameters`` restricts and ``exclude`` removes parameters of
+    the stage. ``observations`` default to the training observations; the stage's subset of
+    spec D1 7.3 is taken from them.
+    """
+    key = _key(stage)
+    if key == "E":
+        raise ValueError("stage E is the block-coordinate iteration: use run_stage or calibrate")
+    starts = _positive_int("starts", starts)
+    explore = _positive_int("explore_iterations", explore_iterations)
+    refine = _positive_int("refine_iterations", refine_iterations)
+    keep = _positive_int("keep", keep)
+    root = training_root(library)
+    if observations is None:
+        observations = training_observations(root)
+    films = tuple(films)
+    obs = stage_observations(observations, key, films=films)
+    if not obs:
+        raise ValueError(f"stage {key}: no training observation for films {films}")
+    specs = _specs_for(key, library, films, parameters, exclude)
+    objective = Objective(specs, obs, library, ctx, simulator=simulator, workers=workers)
+    if starts == 1:
+        x_starts = to_theta(specs, current_values(library, specs))[None, :]
+    else:
+        x_starts = sample_starts(specs, starts, seed)
+    explored = []
+    for x0 in x_starts:
+        res = _least_squares(objective, x0, "soft_l1", explore)
+        explored.append((_chi2(objective, res.x), res.x))
+    explored.sort(key=lambda item: item[0])
+    refined = []
+    for _, x in explored[:keep]:
+        res = _least_squares(objective, x, "linear", refine)
+        refined.append((_chi2(objective, res.x), res))
+    refined.sort(key=lambda item: item[0])
+    best = refined[0][1]
+    detail = objective.evaluate(best.x)
+    chi2_spread = refined[-1][0] - refined[0][0]
+    data_obj = Objective(
+        specs, obs, library, ctx, include_prior=False, simulator=simulator, workers=workers
+    )
+    jac = data_obj.jacobian(best.x)
+    values = from_theta(specs, best.x)
+    optimizer = {
+        "method": "trf",
+        "x_scale": "jac",
+        "diff_step": 1e-3,
+        "explore_loss": "soft_l1",
+        "f_scale": 1.0,
+        "final_loss": "linear",
+        "starts": starts,
+        "start_sampler": "sobol" if starts > 1 else "current",
+        "seed": seed,
+        "explore_iterations": explore,
+        "refine_iterations": refine,
+        "keep": keep,
+        "films": list(films) if key in ("B", "C") else [],
+        "explored_chi2": [float(c) for c, _ in explored],
+        "refined_chi2": [float(c) for c, _ in refined],
+        "global_search_needed": bool(chi2_spread > GLOBAL_CHI2_SPREAD),
+        "status": int(best.status),
+        "nfev": int(best.nfev),
+    }
+    record = StageRecord(
+        name=_RECORD_NAMES[key],
+        parameters=[s.name for s in specs],
+        data_files=_data_files(obs, root),
+        table_rows=_table_rows(obs),
+        optimizer=optimizer,
+        chi2=detail.chi2_data,
+        n_observations=int(np.sum(detail.row_kind == "data")),
+        n_effective=objective.n_effective,
+        n_parameters=len(specs),
+        n_penalised=detail.n_penalised,
+        converged=bool(best.status > 0),
+    )
+    return StageFit(
+        record=record,
+        specs=tuple(specs),
+        theta=np.array(best.x),
+        values=values,
+        library=LibraryOverlay(library, values),
+        jacobian=jac,
+        active_mask=np.array(best.active_mask),
+        chi2=detail.chi2_data,
+        n_effective=objective.n_effective,
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Stage E: block coordinates
+# --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, eq=False)
+class _Polish:
+    record: StageRecord
+    library: Library
+    fits: dict[str, StageFit]
+    first_round: dict[str, float]
+    rounds: int
+
+
+def _polish(
+    library: Library,
+    ctx: RunContext,
+    *,
+    films: Sequence[str],
+    observations: Sequence[Observation],
+    simulator: Simulator | None,
+    exclude: Sequence[str],
+    max_rounds: int,
+    options: dict[str, Any],
+) -> _Polish:
+    lib = library
+    previous: dict[str, StageFit] = {}
+    first: dict[str, float] = {}
+    converged = False
+    rounds = 0
+    chi2_old = math.nan
+    for rounds in range(1, max_rounds + 1):
+        fits: dict[str, StageFit] = {}
+        for film in films:
+            fits[f"F:{film}"] = fit_stage(
+                "C",
+                lib,
+                ctx,
+                starts=1,
+                films=[film],
+                observations=observations,
+                simulator=simulator,
+                exclude=exclude,
+                **options,
+            )
+            lib = fits[f"F:{film}"].library
+        fits["C"] = fit_stage(
+            "D",
+            lib,
+            ctx,
+            starts=1,
+            observations=observations,
+            simulator=simulator,
+            exclude=exclude,
+            **options,
+        )
+        lib = fits["C"].library
+        if rounds == 1:
+            first = {n: v for f in fits.values() for n, v in f.values.items()}
+        chi2 = sum(f.chi2 for f in fits.values())
+        small = True
+        if previous:
+            for key, fit in fits.items():
+                old = previous[key]
+                sigma = fit.sigma()
+                change = np.abs(fit.theta - old.theta)
+                ok = ~np.isfinite(sigma) | (change < E_PARAMETER_TOLERANCE * sigma)
+                small = small and bool(np.all(ok))
+            rel = abs(chi2 - chi2_old) / chi2 if chi2 > 0.0 else 0.0
+            converged = small and rel < E_CHI2_TOLERANCE
+        previous, chi2_old = fits, chi2
+        if converged:
+            break
+    all_fits = list(previous.values())
+    files = {(r.path, r.sha256) for f in all_fits for r in f.record.data_files}
+    record = StageRecord(
+        name="E_polish",
+        parameters=[n for f in all_fits for n in f.record.parameters],
+        data_files=[FileRef(path=p, sha256=h) for p, h in sorted(files)],
+        table_rows=sorted({r for f in all_fits for r in f.record.table_rows}),
+        optimizer={
+            "method": "block_coordinate",
+            "blocks": list(previous),
+            "rounds": rounds,
+            "max_rounds": max_rounds,
+            "parameter_tolerance_sigma": E_PARAMETER_TOLERANCE,
+            "chi2_tolerance": E_CHI2_TOLERANCE,
+        },
+        chi2=sum(f.chi2 for f in all_fits),
+        n_observations=sum(f.record.n_observations for f in all_fits),
+        n_effective=sum(f.n_effective for f in all_fits),
+        n_parameters=sum(f.record.n_parameters for f in all_fits),
+        n_penalised=sum(f.record.n_penalised for f in all_fits),
+        converged=converged,
+    )
+    return _Polish(record, lib, previous, first, rounds)
+
+
+def run_stage(
+    stage: str,
+    library: TrainingLibrary,
+    ctx: RunContext,
+    *,
+    starts: int = 8,
+    seed: int = 0,
+    **options: Any,
+) -> StageRecord:
+    """Fit one stage of spec D1 7.3 and return its record.
+
+    ``options`` are the keyword options of :func:`fit_stage` (``films``, ``observations``,
+    ``simulator``, ``parameters``, ``exclude``, ``explore_iterations``,
+    ``refine_iterations``, ``keep``, ``workers``); stage E also takes ``max_rounds``.
+    """
+    if _key(stage) == "E":
+        max_rounds = _positive_int("max_rounds", options.pop("max_rounds", E_MAX_ROUNDS))
+        films = tuple(options.pop("films", CALIBRATION_FILMS))
+        observations = options.pop("observations", None)
+        if observations is None:
+            observations = training_observations(training_root(library))
+        simulator = options.pop("simulator", None)
+        exclude = tuple(options.pop("exclude", ()))
+        return _polish(
+            library,
+            ctx,
+            films=films,
+            observations=observations,
+            simulator=simulator,
+            exclude=exclude,
+            max_rounds=max_rounds,
+            options=options,
+        ).record
+    return fit_stage(stage, library, ctx, starts=starts, seed=seed, **options).record
+
+
+# --------------------------------------------------------------------------------------
+# Stage F and the whole calibration
+# --------------------------------------------------------------------------------------
+
+
+@dataclass
+class _BlockResult:
+    key: str
+    specs: list[ParameterSpec]
+    theta: np.ndarray
+    singular_values: np.ndarray
+    loose: np.ndarray
+    sigma: np.ndarray
+    sigma_data: np.ndarray
+    s2: float
+    chi2: float
+    n_effective: float
+    n_observations: int
+    n_penalised: int
+    weakest: np.ndarray  # |component| of each parameter on the weakest direction
+
+
+def _film_of(spec: ParameterSpec) -> str:
+    if spec.name.startswith(CALIBRATION_PREFIX):
+        return spec.name[len(CALIBRATION_PREFIX) :].rpartition("/")[0]
+    return "/".join(spec.name.partition(":")[0].split("/")[1:])
+
+
+def _blocks(
+    library: Library, stages: Sequence[str], films: Sequence[str]
+) -> list[tuple[str, str, list[ParameterSpec], tuple[str, ...]]]:
+    """``(block key, stage, specs, films)`` of every fitted block."""
+    out = []
+    if "A" in stages:
+        out.append(("A", "A", parameter_specs(library, "A"), ()))
+    for film in films:
+        if "B" in stages:
+            out.append((f"B:{film}", "B", parameter_specs(library, "B", films=[film]), (film,)))
+        if "C" in stages or "E" in stages:
+            out.append((f"F:{film}", "C", parameter_specs(library, "C", films=[film]), (film,)))
+    if "D" in stages or "E" in stages:
+        out.append(("C", "D", parameter_specs(library, "D"), ()))
+    return out
+
+
+def _analyse(
+    key: str,
+    stage: str,
+    specs: list[ParameterSpec],
+    films: tuple[str, ...],
+    library: Library,
+    ctx: RunContext,
+    observations: Sequence[Observation],
+    simulator: Simulator | None,
+    workers: int,
+) -> _BlockResult:
+    obs = stage_observations(observations, stage, films=films or CALIBRATION_FILMS)
+    objective = Objective(
+        specs, obs, library, ctx, include_prior=False, simulator=simulator, workers=workers
+    )
+    theta = to_theta(specs, current_values(library, specs))
+    detail = objective.evaluate(theta)
+    jac = objective.jacobian(theta)
+    s, v = weighted_svd(jac, np.ones(jac.shape[0]))  # rows are already sqrt(w)/sigma weighted
+    loose = loose_parameters(s, v)
+    dof = objective.n_effective - len(specs)
+    chi2 = detail.chi2_data
+    s2 = chi2 / dof if dof > 0.0 and chi2 > 0.0 else 1.0
+    cov = np.linalg.pinv(jac.T @ jac)
+    sigma_data = np.sqrt(np.maximum(np.diag(cov), 0.0))
+    sigma_data[loose] = math.inf
+    return _BlockResult(
+        key=key,
+        specs=specs,
+        theta=theta,
+        singular_values=s,
+        loose=loose,
+        sigma=np.sqrt(s2) * sigma_data,
+        sigma_data=sigma_data,
+        s2=s2,
+        chi2=chi2,
+        n_effective=objective.n_effective,
+        n_observations=int(np.sum(detail.row_kind == "data")),
+        n_penalised=detail.n_penalised,
+        weakest=np.abs(v[:, int(np.argmin(s))]),
+    )
+
+
+def _box_sigma(spec: ParameterSpec) -> float:
+    lo, hi = (float(b[0]) for b in theta_bounds([spec]))
+    return (hi - lo) / math.sqrt(12.0) if math.isfinite(hi - lo) else 0.0
+
+
+def _interval(spec: ParameterSpec, theta: float, sigma: float) -> tuple[float, float] | None:
+    if not math.isfinite(sigma):
+        return None
+    lo_t, hi_t = (float(b[0]) for b in theta_bounds([spec]))
+    a = min(max(theta - COVERAGE_95 * sigma, lo_t), hi_t)
+    b = min(max(theta + COVERAGE_95 * sigma, lo_t), hi_t)
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return None
+    va = from_theta([spec], np.array([a]))[spec.name]
+    vb = from_theta([spec], np.array([b]))[spec.name]
+    return (min(va, vb), max(va, vb))
+
+
+def _at_bound(spec: ParameterSpec, value: float) -> bool:
+    tol = 1e-9
+    return any(
+        math.isfinite(b) and abs(value - b) <= tol * max(1.0, abs(b))
+        for b in (spec.lower, spec.upper)
+    )
+
+
+def _results(
+    blocks: Sequence[_BlockResult],
+    profiles: dict[str, ProfileResult],
+    library: Library,
+) -> list[ParameterResult]:
+    out = []
+    for block in blocks:
+        for j, spec in enumerate(block.specs):
+            value = float(current_values(library, [spec])[spec.name])
+            sigma = float(block.sigma[j])
+            dominated = prior_dominated(spec, float(block.sigma_data[j]))
+            profile = profiles.get(spec.name)
+            identifiable = not bool(block.loose[j]) and (profile is None or profile.identifiable)
+            if profile is not None and profile.interval is not None and identifiable:
+                method, interval = "profile", profile.interval
+            elif math.isfinite(sigma):
+                method, interval = "covariance", _interval(spec, float(block.theta[j]), sigma)
+            else:
+                method, interval = "prior", None
+                sigma = spec.prior_tau if math.isfinite(spec.prior_tau) else _box_sigma(spec)
+            out.append(
+                ParameterResult(
+                    name=spec.name,
+                    value=value,
+                    unit=spec.unit,
+                    transform=spec.transform,
+                    sigma_transformed=sigma,
+                    interval=interval,
+                    method=method,
+                    conditional_on_other_block=True,
+                    at_bound=_at_bound(spec, value),
+                    identifiable=identifiable,
+                    prior_dominated=dominated,
+                )
+            )
+    return out
+
+
+def _git_commit() -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    commit = out.stdout.strip()
+    return commit or None
+
+
+def training_set_sha256(observations: Sequence[Observation], library: Library) -> str:
+    """Joint SHA-256 of the training data files (``path sha256`` lines, sorted; 5.1)."""
+    refs = _data_files(observations, library)
+    text = "".join(f"{r.path} {r.sha256}\n" for r in refs)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def calibrate(
+    library: TrainingLibrary,
+    ctx: RunContext,
+    *,
+    run_id: str,
+    stages: Sequence[str] = ("A", "B", "C", "D", "E", "F"),
+    starts: int = 8,
+    seed: int = 0,
+    films: Sequence[str] = CALIBRATION_FILMS,
+    explore_iterations: int = EXPLORE_ITERATIONS,
+    refine_iterations: int = REFINE_ITERATIONS,
+    max_rounds: int = E_MAX_ROUNDS,
+    bc_rounds: int = BC_ROUNDS,
+    workers: int = 1,
+    profile_limits: tuple[int, int] = PROFILE_LIMITS,
+    profile_points: int = 8,
+    observations: Sequence[Observation] | None = None,
+    simulator: Simulator | None = None,
+    thresholds: dict[str, Any] | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> CalibrationRecord:
+    """Run the staged calibration of spec D1 7.3 and return its record (spec D1 5.7).
+
+    ``ctx.profile`` must be ``"calibration"``. ``stages`` selects stages (in 7.3 order);
+    multi-start (``starts``) applies to the first fit of C and D, every other fit starts
+    from the current values. ``thresholds`` (the 8.3 tables) are written at freezing and
+    default to empty; ``split_registry_sha256`` is recorded now. Nothing is written to disk.
+    """
+    if not isinstance(library, Library):
+        raise TypeError(f"library must be a Library, got {type(library).__name__}")
+    root = training_root(library)
+    if ctx.profile != "calibration":
+        raise ValueError(f"calibrate needs ctx.profile 'calibration', got {ctx.profile!r}")
+    if not isinstance(run_id, str) or not run_id:
+        raise ValueError("run_id must be a non-empty string")
+    stages = tuple(stages)
+    unknown = set(stages) - {"A", "B", "C", "D", "E", "F"}
+    if unknown or not stages:
+        raise ValueError(f"stages must be a non-empty subset of A-F, got {stages}")
+    films = tuple(films)
+    lo_profile, hi_profile = profile_limits
+    say = progress or (lambda _msg: None)
+    if observations is None:
+        observations = training_observations(root)
+    options = {
+        "explore_iterations": explore_iterations,
+        "refine_iterations": refine_iterations,
+        "workers": workers,
+    }
+    common = {"observations": observations, "simulator": simulator, **options}
+    lib: Library = library
+    records: list[StageRecord] = []
+    notes: list[str] = []
+
+    if "A" in stages:
+        say("stage A")
+        fit = fit_stage("A", lib, ctx, starts=1, seed=seed, **common)
+        records.append(fit.record)
+        lib = fit.library
+    first_c = True
+    rounds = bc_rounds if "B" in stages else 1
+    for r in range(rounds):
+        if "B" in stages:
+            say(f"stage B round {r + 1}")
+            fit = fit_stage("B", lib, ctx, starts=1, seed=seed, films=films, **common)
+            records.append(fit.record)
+            lib = fit.library
+        if "C" in stages:
+            for film in films:
+                say(f"stage C {film} round {r + 1}")
+                n = starts if first_c else 1
+                fit = fit_stage("C", lib, ctx, starts=n, seed=seed, films=[film], **common)
+                records.append(fit.record)
+                lib = fit.library
+            first_c = False
+    if "D" in stages:
+        say("stage D")
+        fit = fit_stage("D", lib, ctx, starts=starts, seed=seed, **common)
+        records.append(fit.record)
+        lib = fit.library
+    if "E" in stages:
+        say("stage E")
+        polish = _polish(
+            lib,
+            ctx,
+            films=films,
+            observations=observations,
+            simulator=simulator,
+            exclude=(),
+            max_rounds=max_rounds,
+            options=options,
+        )
+        records.append(polish.record)
+        lib = polish.library
+        for fit_key, fit in polish.fits.items():
+            if not fit_key.startswith("F:"):
+                continue
+            sigma = fit.sigma()
+            for j, spec in enumerate(fit.specs):
+                shift = fit.theta[j] - to_theta([spec], {spec.name: polish.first_round[spec.name]})
+                if math.isfinite(sigma[j]) and sigma[j] > 0.0:
+                    notes.append(
+                        f"stage E film drift {spec.name}: {float(shift[0]) / sigma[j]:+.3f} "
+                        "sigma from round 1 to the final round (spec D1 7.3)"
+                    )
+
+    parameters: list[ParameterResult] = []
+    singular: dict[str, list[float]] = {}
+    if "F" in stages:
+        say("stage F")
+        blocks_def = _blocks(lib, stages, films)
+        blocks = [
+            _analyse(k, st, sp, fl, lib, ctx, observations, simulator, workers)
+            for k, st, sp, fl in blocks_def
+        ]
+        profiles: dict[str, ProfileResult] = {}
+        for block in blocks:
+            limit = lo_profile if block.key == "C" else hi_profile if block.key[:2] == "F:" else 0
+            order = np.argsort(-block.weakest, kind="stable")
+            for j in order[:limit]:
+                spec = block.specs[int(j)]
+                say(f"profile {spec.name}")
+                stage = "D" if block.key == "C" else "C"
+                fl = () if block.key == "C" else (block.key[2:],)
+                profiles[spec.name] = profile_likelihood(
+                    spec,
+                    block.specs,
+                    lib,
+                    ctx,
+                    points=profile_points,
+                    observations=stage_observations(
+                        observations, stage, films=fl or CALIBRATION_FILMS
+                    ),
+                    simulator=simulator,
+                    s2=block.s2,
+                    max_nfev=refine_iterations,
+                    workers=workers,
+                )
+        fixed: set[str] = set()
+        for block in blocks:
+            for j, spec in enumerate(block.specs):
+                p = profiles.get(spec.name)
+                if (
+                    block.loose[j]
+                    or (p is not None and not p.identifiable)
+                    or prior_dominated(spec, float(block.sigma_data[j]))
+                ):
+                    fixed.add(spec.name)
+        redo = bool(fixed) and "E" in stages
+        if redo:
+            say("stage E again without the fixed parameters")
+            polish = _polish(
+                lib,
+                ctx,
+                films=films,
+                observations=observations,
+                simulator=simulator,
+                exclude=tuple(sorted(fixed)),
+                max_rounds=max_rounds,
+                options=options,
+            )
+            records.append(polish.record)
+            lib = polish.library
+            refreshed = {
+                k: _analyse(k, st, sp, fl, lib, ctx, observations, simulator, workers)
+                for k, st, sp, fl in blocks_def
+            }
+            for block in blocks:
+                new = refreshed[block.key]
+                keep = np.array([s.name not in fixed for s in block.specs])
+                block.sigma = np.where(keep, new.sigma, block.sigma)
+                block.theta = np.where(keep, new.theta, block.theta)
+        parameters = _results(blocks, profiles, lib)
+        for block in blocks:
+            values = [float(v) for v in block.singular_values]
+            singular[block.key] = values
+        records.append(
+            StageRecord(
+                name="F_identifiability",
+                parameters=sorted(fixed),
+                data_files=[],
+                table_rows=[],
+                optimizer={
+                    "loose": sorted(
+                        s.name for b in blocks for s, lo in zip(b.specs, b.loose, strict=True) if lo
+                    ),
+                    "profiled": sorted(profiles),
+                    "prior_dominated": sorted(
+                        s.name
+                        for b in blocks
+                        for s, sd in zip(b.specs, b.sigma_data, strict=True)
+                        if prior_dominated(s, float(sd))
+                    ),
+                    "s2": {b.key: float(b.s2) for b in blocks},
+                    "redo_E": redo,
+                },
+                chi2=sum(b.chi2 for b in blocks),
+                n_observations=sum(b.n_observations for b in blocks),
+                n_effective=sum(b.n_effective for b in blocks),
+                n_parameters=sum(len(b.specs) for b in blocks),
+                n_penalised=sum(b.n_penalised for b in blocks),
+                converged=True,
+            )
+        )
+        for name in sorted(fixed):
+            value = current_values(lib, [s for b in blocks for s in b.specs if s.name == name])
+            notes.append(
+                f"{name}: not identifiable or prior dominated in calibration {run_id}; fixed at "
+                f"the stage E value {value[name]!r} (spec D1 7.3 stage F)"
+            )
+    else:
+        parameters = _plain_results(records, lib, stages, films)
+
+    return CalibrationRecord(
+        schema_version=1,
+        run_id=run_id,
+        created_utc=datetime.now(UTC),
+        model_version=MODEL_VERSION,
+        git_commit=_git_commit(),
+        profile="calibration",
+        stages=records,
+        parameters=parameters,
+        singular_values=singular,
+        training_set_sha256=training_set_sha256(observations, root),
+        thresholds=dict(thresholds or {}),
+        split_registry_sha256=registry_sha256(),
+        notes=notes,
+    )
+
+
+def _plain_results(
+    records: Sequence[StageRecord], library: Library, stages: Sequence[str], films: Sequence[str]
+) -> list[ParameterResult]:
+    """Prior-method results for every fitted parameter when stage F did not run."""
+    fitted = {n for r in records for n in r.parameters}
+    out = []
+    for _, _, specs, _ in _blocks(library, stages, films):
+        for spec in specs:
+            if spec.name not in fitted:
+                continue
+            value = float(current_values(library, [spec])[spec.name])
+            sigma = spec.prior_tau if math.isfinite(spec.prior_tau) else _box_sigma(spec)
+            out.append(
+                ParameterResult(
+                    name=spec.name,
+                    value=value,
+                    unit=spec.unit,
+                    transform=spec.transform,
+                    sigma_transformed=sigma,
+                    interval=None,
+                    method="prior",
+                    at_bound=_at_bound(spec, value),
+                    identifiable=False,
+                )
+            )
+    return out

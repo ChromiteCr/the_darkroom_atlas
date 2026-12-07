@@ -45,6 +45,7 @@ from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -471,7 +472,15 @@ class _MemoLibrary(LibraryOverlay):
     def __getstate__(self) -> dict[str, Any]:
         state = dict(self.__dict__)
         state["_models"], state["_species"], state["_curves"] = {}, None, {}
+        for key, value in state.items():  # mapping proxies do not pickle
+            if isinstance(value, MappingProxyType):
+                state[key] = dict(value)
         return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        for key in ("_calibration", "_overrides"):
+            state[key] = MappingProxyType(state[key])
+        self.__dict__.update(state)
 
     def _raw_model(self, kind: str, id_: str | None) -> Any:
         key = (kind, id_)
