@@ -429,11 +429,11 @@ def _solve_log_scale(
     """log10 of the exposure scale giving each net visual density in ``targets``.
 
     ``unit_photons`` is one light ``(B,)`` (result ``(C,)``) or ``U`` lights ``(U, B)``
-    (result ``(U, C)``), each solved in its own development runs so that a light's result
-    does not depend on the others. A strip over ``wedge`` (plus a zero patch) gives the
-    PCHIP crossing and its slope; then exactly :data:`SECANT_ITERATIONS` secant updates on
-    one column per target plus a zero patch (spec 6.6 step 1, 7.4). NaN where the strip
-    does not bracket a target.
+    (result ``(U, C)``). A strip over ``wedge`` (plus a zero patch) gives the PCHIP crossing
+    and its slope; then exactly :data:`SECANT_ITERATIONS` secant updates on one column plus
+    a zero patch (spec 6.6 step 1, 7.4). Each light and each target is solved in its own
+    development runs (1 cm2 per column), so a result does not depend on the other lights or
+    targets requested. NaN where the strip does not bracket a target.
     """
     tg = np.asarray(targets, dtype=np.float64)
     units = np.asarray(unit_photons, dtype=np.float64)
@@ -442,27 +442,26 @@ def _solve_log_scale(
     ev, es = _exposures(film, (10.0**wedge)[:, None] * units[None, :])
     d = develop(ev, es, None, STEP_AREA_CM2 * ev.shape[0])
     net = d[:-1] - d[-1]
-    start = [_crossing(wedge, net, float(t)) for t in tg]
-    x = np.array([s[0] for s in start])
-    slope = np.array([s[1] for s in start])
-    ok = np.isfinite(x) & np.isfinite(slope) & (slope > 0.0)
-    if np.any(ok):
-        x_prev = f_prev = None
-        for _ in range(SECANT_ITERATIONS):
-            xe = np.where(ok, x, 0.0)
-            ev, es = _exposures(film, (10.0**xe)[:, None] * units[None, :])
-            d = develop(ev, es, None, STEP_AREA_CM2 * ev.shape[0])
-            f = (d[:-1] - d[-1]) - tg
-            if x_prev is None:
-                step = f / np.where(ok, slope, 1.0)
+    out = np.full(tg.shape, math.nan)
+    for i, t in enumerate(tg):
+        x, slope = _crossing(wedge, net, float(t))
+        if not (math.isfinite(x) and math.isfinite(slope) and slope > 0.0):
+            continue
+        x_prev = f_prev = math.nan
+        for k in range(SECANT_ITERATIONS):
+            ev, es = _exposures(film, 10.0**x * units[None, :])
+            d = develop(ev, es, None, 2.0 * STEP_AREA_CM2)
+            f = float(d[0] - d[1]) - float(t)
+            if k == 0:
+                step = f / slope
             else:
                 df = f - f_prev
-                safe = np.isfinite(df) & (df != 0.0)
-                step = np.where(safe, f * (x - x_prev) / np.where(safe, df, 1.0), 0.0)
-            step = np.where(np.isfinite(step), step, 0.0)
+                step = f * (x - x_prev) / df if math.isfinite(df) and df != 0.0 else 0.0
+            step = step if math.isfinite(step) else 0.0
             x_prev, f_prev = x, f
             x = x - step
-    return np.where(ok, x, math.nan)
+        out[i] = x
+    return out
 
 
 def _exposures(film: _Film, photons: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

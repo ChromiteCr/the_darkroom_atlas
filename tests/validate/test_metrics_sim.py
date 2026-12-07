@@ -183,7 +183,35 @@ def test_mtf_independent_of_other_frequencies(d76, ctx):
     two = vm._mtf(
         film, develop, photons, np.array([10.0, 40.0]), method="small_signal", modulation=0.4
     )
-    np.testing.assert_allclose(two[0], one[0], rtol=0, atol=1e-9)
+    # All pairs share one 1 cm2 tank; each +-eps pair's mean uptake carries an O(eps^2 M^2)
+    # term, so the result depends on the other frequencies at ~1e-11 relative (not exactly).
+    np.testing.assert_allclose(two[0], one[0], rtol=0, atol=1e-6)
+
+
+@pytest.mark.slow
+def test_mtf_small_signal_vs_periodic(d76, ctx):
+    """Spec 6.7: calibration-profile small signal against the reference-profile m = 0.4
+    periodic strip, within 3 percentage points up to 30 c/mm (at a reachable mean density)."""
+    freqs = [5.0, 10.0, 30.0]
+    small = vm.mtf_effective_exposure(d76, freqs, ctx, mean_net_density=LOW_NET)
+    ref = dataclasses.replace(ctx, profile="reference")
+    periodic = vm.mtf_effective_exposure(
+        d76, freqs, ref, method="periodic", modulation=0.4, mean_net_density=LOW_NET
+    )
+    print("small signal", small, "periodic", periodic)
+    assert np.all(np.isfinite(small)) and np.all(np.isfinite(periodic))
+    np.testing.assert_allclose(periodic, small, rtol=0, atol=3.0)
+
+
+def test_exposure_solve_target_independent(d76, ctx):
+    film = vs._film(d76, ctx)
+    develop = vs._default_develop(film, d76, ctx)
+    unit = vs.photons_per_lux_s(d76.illuminant, ctx.grid)
+    wedge = vs.wedge_log_h()
+    both = vs._solve_log_scale(develop, film, unit, wedge, (0.5 * LOW_NET, LOW_NET))
+    one = vs._solve_log_scale(develop, film, unit, wedge, (LOW_NET,))
+    assert np.all(np.isfinite(both))
+    assert both[1] == one[0]
 
 
 def test_mtf_rejects_bad_input(d76, ctx):
@@ -238,6 +266,7 @@ def test_reciprocity_rejects_bad_input(d76, ctx):
 # ---------------------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_spectral_sensitivity_follows_dye_bands(d76, ctx):
     bands = [450.0, 500.0, 550.0, 600.0, 650.0, 700.0]
     got = vm.spectral_sensitivity(

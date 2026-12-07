@@ -551,7 +551,7 @@ def energy_exposure_erg_cm2(photons_um2: float | np.ndarray, wavelength_nm: floa
 _LOG10_E = math.log10(math.e)
 _GRANULARITY_SCALE = 1000.0  # spec 6.6 step 4: G = 1000 std(D_ap)
 TRUNCATION_WARNING = 1e-3
-"""Truncated-pixel fraction above which the sampled granularity is biased high (spec 6.6)."""
+"""Truncated-pixel fraction above which the sampled granularity is biased (spec 6.6)."""
 _COVERAGE_SUPERSAMPLE = 16  # midpoint samples per pixel axis for aperture coverage (choice)
 
 MTF_EPSILON = 1e-3
@@ -570,8 +570,9 @@ _CI_SNAPSHOT_S = 15.0
 _CI_SERIES_FACTOR = 1.5
 
 # Implementation choice: the narrow-band search wedge of spec 6.9, log10 photons/um^2 from
-# -4 to 6 in steps of 0.25 (1 lux*s of the sensitometric light is about 4 photons/um^2, so
-# it covers the default lux wedge at the most sensitive band plus five decades).
+# -4 to 6 in steps of 0.25. 1 lux*s of the sensitometric light is about 1.4e4 photons/um^2
+# in total and at most about 220 in one 5 nm band, so the default lux wedge [-4, 1.1] maps to
+# about [-1.7, 3.4] per band; this wedge brackets it by about 2.3 decades below and 2.6 above.
 SPECTRAL_WEDGE = (-4.0, 6.0, 0.25)
 
 
@@ -741,7 +742,7 @@ def rms_granularity(
     if meta["truncated_fraction"] > TRUNCATION_WARNING:
         warnings.warn(
             f"rms_granularity: truncated pixel fraction {meta['truncated_fraction']:.2e} > "
-            f"{TRUNCATION_WARNING}; G_rms is biased high (spec 6.6)",
+            f"{TRUNCATION_WARNING}; G_rms is biased (spec 6.6)",
             stacklevel=2,
         )
     return GranularityResult(
@@ -809,7 +810,8 @@ def _mtf(
         _MTF_CURVE_STEP,
     )
     ev, es = _sen._exposures(film, (10.0**span)[:, None] * photons[None, :])
-    curve_d = develop(ev[:-1], es[:-1], None, _sen.STEP_AREA_CM2 * span.size)
+    # The same film area as the periodic strip it inverts (spec 6.7 step 4: same simulation).
+    curve_d = develop(ev[:-1], es[:-1], None, _sen.STEP_AREA_CM2)
     if not (np.all(np.isfinite(curve_d)) and np.all(np.diff(curve_d) > 0.0)):
         return np.full(nu.shape, math.nan)
     inverse = PchipInterpolator(curve_d, span, extrapolate=False)
