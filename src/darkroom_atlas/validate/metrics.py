@@ -1,4 +1,8 @@
-"""Sensitometric metrics on characteristic curves (spec D1 sections 6.3-6.5, 6.9, 6.10).
+"""Sensitometric metrics (spec D1 sections 6.3-6.10).
+
+The pure curve metrics (6.3-6.5, 6.10) work on characteristic curves; the simulation metrics
+(:func:`rms_granularity` 6.6, :func:`mtf_effective_exposure` 6.7, :func:`reciprocity` 6.8,
+:func:`spectral_sensitivity` 6.9) expose and develop through the virtual sensitometer.
 
 Curves are ``density(log_h)`` with ``log_h`` in log10(lux*s), strictly increasing; every
 metric interpolates them with one monotone PCHIP (spec 6.3 step 1).
@@ -16,8 +20,10 @@ curve's leftmost log H (:func:`d_min_star`). Comparisons with Kodak CI(t) curves
 tables, and prediction-only conditions, use the unexposed patch of the strip.
 """
 
+import dataclasses
 import math
-from collections.abc import Callable
+import warnings
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -26,11 +32,24 @@ from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
 
 from darkroom_atlas._frozen import readonly_array
+from darkroom_atlas.develop.ensemble import Lateral
+from darkroom_atlas.grain.statistical import grain_meta, grain_statistics
+from darkroom_atlas.optics.expose import depth_weights
+from darkroom_atlas.optics.halation import halation_fraction, halation_otf
+from darkroom_atlas.optics.psf import scatter_otf
+from darkroom_atlas.pipeline import RunContext
+from darkroom_atlas.readout.densitometer import density_frame
+from darkroom_atlas.readout.products import visual_product
+from darkroom_atlas.state import EmulsionState, FrameGeometry
 from darkroom_atlas.units import photon_energy_j
+from darkroom_atlas.validate import sensitometer as _sen
+from darkroom_atlas.validate.conditions import Condition
 from darkroom_atlas.validate.sensitometer import StripResult
 
 __all__ = [
+    "GranularityResult",
     "MetricValue",
+    "ReciprocityResult",
     "SpeedResult",
     "average_gradient",
     "average_gradient_detail",
@@ -43,6 +62,10 @@ __all__ = [
     "energy_exposure_erg_cm2",
     "iso_bin",
     "iso_speed",
+    "mtf_effective_exposure",
+    "reciprocity",
+    "rms_granularity",
+    "spectral_sensitivity",
     "speed_point",
     "time_to_ci",
     "time_to_ci_detail",
@@ -517,3 +540,443 @@ def energy_exposure_erg_cm2(photons_um2: float | np.ndarray, wavelength_nm: floa
     n = np.asarray(photons_um2, dtype=np.float64)
     energy = n * photon_energy_j(wavelength_nm) * _ERG_PER_J * _UM2_PER_CM2
     return float(energy) if np.ndim(energy) == 0 else np.asarray(energy, dtype=np.float64)
+
+
+# ---------------------------------------------------------------------------------------
+# Simulation metrics (spec 6.6-6.9)
+# ---------------------------------------------------------------------------------------
+
+# Spec 6.6 step 2: the Siedentopf/delta-method factor log10(e) = 0.4343 turns sigma_T / T
+# into sigma_D; granularity is reported as 1000 sigma_D (OPT 5.2).
+_LOG10_E = math.log10(math.e)
+_GRANULARITY_SCALE = 1000.0  # spec 6.6 step 4: G = 1000 std(D_ap)
+TRUNCATION_WARNING = 1e-3
+"""Truncated-pixel fraction above which the sampled granularity is biased high (spec 6.6)."""
+_COVERAGE_SUPERSAMPLE = 16  # midpoint samples per pixel axis for aperture coverage (choice)
+
+MTF_EPSILON = 1e-3
+"""Small-signal modulation of the column pairs (spec 6.7)."""
+MTF_PERIOD_COLUMNS = 32
+"""Columns per spatial period of the periodic strip (spec 6.7 step 1)."""
+# Implementation choice: the large-area curve that inverts the periodic strip spans the
+# strip's exposure range plus this margin (log H) on each side, in steps of _MTF_CURVE_STEP.
+_MTF_CURVE_MARGIN = 0.1
+_MTF_CURVE_STEP = 0.025
+
+RECIPROCITY_REFERENCE_S = 0.01
+"""Reference exposure time t_ref (spec 6.8)."""
+# Spec 6.10: CI(t) from snapshots every 15 s up to 1.5 times the development time.
+_CI_SNAPSHOT_S = 15.0
+_CI_SERIES_FACTOR = 1.5
+
+# Implementation choice: the narrow-band search wedge of spec 6.9, log10 photons/um^2 from
+# -4 to 6 in steps of 0.25 (1 lux*s of the sensitometric light is about 4 photons/um^2, so
+# it covers the default lux wedge at the most sensitive band plus five decades).
+SPECTRAL_WEDGE = (-4.0, 6.0, 0.25)
+
+
+@dataclass(frozen=True)
+class GranularityResult:
+    """RMS granularity of a uniform patch (spec 6.6).
+
+    ``rms`` is the sampled ``1000 std(D_ap)`` (report only) with its ``standard_error``;
+    ``expected_rms`` is the delta-method ``G_exp`` (the calibration residual);
+    ``net_density`` is the patch's mean net visual density above the zero patch.
+    ``b_ap`` and ``truncated_fraction`` are reported with ``rms`` (NaN when not sampled).
+    """
+
+    rms: float
+    standard_error: float
+    expected_rms: float
+    net_density: float
+    n_apertures: int
+    b_ap: float = math.nan
+    truncated_fraction: float = math.nan
+
+
+@dataclass(frozen=True, eq=False)
+class ReciprocityResult:
+    """Reciprocity of a condition (spec 6.8); arrays are read-only.
+
+    ``stops`` ``(n_times, n_criteria)`` is ``log2(H(t) / H(t_ref))``;
+    ``adjusted_time_ratio`` ``(n_times, n_criteria)`` is ``log10(t_adj_sim / t_adj_kodak)``
+    (NaN without a Kodak adjusted time); ``development_change_percent`` ``(n_times,)`` the
+    development-time change that restores the reference CI.
+    """
+
+    times_s: np.ndarray
+    stops: np.ndarray
+    adjusted_time_ratio: np.ndarray
+    development_change_percent: np.ndarray
+
+    def __post_init__(self) -> None:
+        for name in ("times_s", "stops", "adjusted_time_ratio", "development_change_percent"):
+            object.__setattr__(self, name, readonly_array(getattr(self, name), np.float64))
+
+
+def _positive_number(name: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float | np.floating):
+        raise ValueError(f"{name} must be a positive number, got {value!r}")  # noqa: TRY004
+    v = float(value)
+    if not (math.isfinite(v) and v > 0.0):
+        raise ValueError(f"{name} must be positive and finite, got {value!r}")
+    return v
+
+
+def _positive_vector(name: str, values: object) -> np.ndarray:
+    try:
+        v = np.asarray(values, dtype=np.float64)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a sequence of positive numbers") from None
+    if v.ndim != 1 or v.size < 1 or not np.all(np.isfinite(v)) or np.any(v <= 0.0):
+        raise ValueError(f"{name} must be a non-empty 1-D sequence of positive numbers")
+    return v
+
+
+def _setup(condition: Condition, ctx: RunContext):
+    _sen._check(condition, ctx)
+    film = _sen._film(condition, ctx)
+    return film, _sen._default_develop(film, condition, ctx)
+
+
+# --- 6.6 RMS granularity -----------------------------------------------------------------
+
+
+def _coverage(cy: float, cx: float, radius: float, pitch: float, n: int):
+    """Pixel window and area-coverage weights of a circle centred at ``(cy, cx)`` um."""
+    r0, r1 = max(0, math.floor((cy - radius) / pitch)), min(n, math.ceil((cy + radius) / pitch))
+    c0, c1 = max(0, math.floor((cx - radius) / pitch)), min(n, math.ceil((cx + radius) / pitch))
+    s = _COVERAGE_SUPERSAMPLE
+    sub = (np.arange(s) + 0.5) / s
+    ys = ((np.arange(r0, r1)[:, None] + sub[None, :]) * pitch - cy).ravel()
+    xs = ((np.arange(c0, c1)[:, None] + sub[None, :]) * pitch - cx).ravel()
+    inside = (ys[:, None] ** 2 + xs[None, :] ** 2 <= radius * radius).astype(np.float64)
+    w = inside.reshape(r1 - r0, s, c1 - c0, s).mean(axis=(1, 3))
+    return slice(r0, r1), slice(c0, c1), w
+
+
+def _uniform_patch(state: EmulsionState, n: int, pitch: float) -> EmulsionState:
+    """Column 0 of a developed strip state laid over an ``n x n`` frame of ``pitch`` um."""
+    fields = {}
+    for key, arr in state.fields.items():
+        one = np.array(arr[:1, :1], dtype=arr.dtype)
+        one.flags.writeable = False
+        fields[key] = np.broadcast_to(one, (n, n, *arr.shape[2:]))
+    return EmulsionState(
+        state.material,
+        FrameGeometry((n, n), pitch),
+        state.grid,
+        state.seed,
+        fields=fields,
+        meta=state.meta,
+    )
+
+
+def rms_granularity(
+    condition: Condition,
+    ctx: RunContext,
+    *,
+    net_density: float = 1.0,
+    aperture_um: float = 48.0,
+    patch_um: float = 3200.0,
+    pitch_um: float = 4.0,
+    sample: bool = True,
+) -> GranularityResult:
+    """RMS granularity ``1000 sigma_D`` of a uniform patch at ``net_density`` (spec 6.6).
+
+    The exposure comes from the strip and 4 fixed secant iterations; one developed column
+    (stop, fix, wash applied) fills a ``patch_um`` square at ``pitch_um``. Statistical grain
+    mode, ``aperture_um`` circular apertures on a non-overlapping square grid of the same
+    pitch, area-coverage weights, visual density. ``sample=False`` skips the sampled
+    readout (``rms``, ``standard_error`` NaN). NaN values when the strip does not reach
+    ``net_density``. Deterministic for a given ``ctx.seed``.
+    """
+    net_density = _positive_number("net_density", net_density)
+    aperture_um = _positive_number("aperture_um", aperture_um)
+    patch_um = _positive_number("patch_um", patch_um)
+    pitch_um = _positive_number("pitch_um", pitch_um)
+    if not isinstance(sample, bool):
+        raise TypeError(f"sample must be True or False, got {sample!r}")
+    if aperture_um > patch_um:
+        raise ValueError(f"aperture_um {aperture_um} exceeds patch_um {patch_um}")
+    if aperture_um < 2.0 * pitch_um:
+        raise ValueError(f"aperture_um {aperture_um} must span at least two pixels of {pitch_um}")
+    film, develop = _setup(condition, ctx)
+    n = math.floor(patch_um / pitch_um + 1e-9)
+    n_side = math.floor(n * pitch_um / aperture_um + 1e-9)
+    n_ap = n_side * n_side
+    unit = _sen.photons_per_lux_s(condition.illuminant, ctx.grid)
+    (x,) = _sen._solve_log_scale(develop, film, unit, _sen.wedge_log_h(), (net_density,))
+    if not math.isfinite(x):
+        return GranularityResult(math.nan, math.nan, math.nan, math.nan, n_ap)
+    ev, es = _sen._exposures(film, (10.0**x * unit)[None, :])
+    (strip,) = _sen._developed(film, condition, ctx, ev, es, (condition.times_s[-1],))
+    vis, _ = _sen._read(strip)
+    net = float(vis[0] - vis[1])
+    patch = _uniform_patch(strip, n, pitch_um)
+
+    centres = (np.arange(n_side) + 0.5) * aperture_um
+    windows = [
+        _coverage(cy, cx, 0.5 * aperture_um, pitch_um, n) for cy in centres for cx in centres
+    ]
+    stats = grain_statistics(patch, slice(0, 1), slice(0, 1))
+    t_mean = float(stats.mean_t[0, 0])
+    var_pix = float(stats.var_pixel[0, 0])
+    ratio = np.array([math.sqrt(float(np.sum(w * w))) / float(np.sum(w)) for *_, w in windows])
+    expected = (
+        _GRANULARITY_SCALE * _LOG10_E * math.sqrt(var_pix) * float(np.mean(ratio)) / t_mean
+        if t_mean > 0.0
+        else math.nan
+    )
+    if not sample:
+        return GranularityResult(math.nan, math.nan, expected, net, n_ap)
+
+    density, block = density_frame(patch, visual_product(ctx.grid), grain=True)
+    t_pix = 10.0**-density
+    t_ap = np.array([float(np.sum(w * t_pix[r, c])) / float(np.sum(w)) for r, c, w in windows])
+    with np.errstate(divide="ignore"):
+        d_ap = -np.log10(t_ap)
+    rms = _GRANULARITY_SCALE * float(np.std(d_ap))
+    meta = grain_meta(block, aperture_um)  # warns when b_ap > 0.05 (spec 6.6)
+    if meta["truncated_fraction"] > TRUNCATION_WARNING:
+        warnings.warn(
+            f"rms_granularity: truncated pixel fraction {meta['truncated_fraction']:.2e} > "
+            f"{TRUNCATION_WARNING}; G_rms is biased high (spec 6.6)",
+            stacklevel=2,
+        )
+    return GranularityResult(
+        rms=rms,
+        standard_error=rms / math.sqrt(2.0 * (n_ap - 1)) if n_ap > 1 else math.nan,
+        expected_rms=expected,
+        net_density=net,
+        n_apertures=n_ap,
+        b_ap=float(meta["b_ap"]),
+        truncated_fraction=float(meta["truncated_fraction"]),
+    )
+
+
+# --- 6.7 MTF -----------------------------------------------------------------------------
+
+
+def optical_transfer(film, photons: np.ndarray, nu_per_um: np.ndarray):
+    """``(M, e0)``: the descriptor modulation ``M_X,z(nu)`` ``(F, 2 n_z)`` of spec 2.1.4
+    (``(W+ N P^ + W- N H^) / (W+ N + W- N f_H)``) and the uniform descriptors ``e0``
+    ``(2 n_z,)`` of light ``photons`` ``(B,)``; columns ``z`` are ``X = V``, ``n_z + z``
+    ``X = S``."""
+    plus, minus = depth_weights(film.stack, film.response)
+    a = np.einsum("b,bm->m", photons, plus, optimize=False)
+    r = np.einsum("b,bm->m", photons, minus, optimize=False)
+    stack = film.stack
+    p_hat = scatter_otf(nu_per_um, stack.psf_weight, stack.psf_length_um)
+    h_hat = halation_otf(nu_per_um, stack.base)
+    e0 = a + halation_fraction(stack.base) * r
+    e_nu = a[None, :] * p_hat[:, None] + r[None, :] * h_hat[:, None]
+    safe = np.where(e0 > 0.0, e0, 1.0)
+    return np.where(e0 > 0.0, e_nu / safe, 1.0), e0
+
+
+def _mtf(
+    film,
+    develop: "_sen.Develop",
+    photons: np.ndarray,
+    frequencies_c_mm: np.ndarray,
+    *,
+    method: str,
+    modulation: float,
+    periods: int = 1,
+) -> np.ndarray:
+    """MTF (percent) of light ``photons`` ``(B,)`` (the mean exposure H0) at each frequency."""
+    nu = frequencies_c_mm / 1000.0  # c/mm -> c/um
+    m_x, e0 = optical_transfer(film, photons, nu)
+    n_z = film.response.n_z
+    if method == "small_signal":
+        eps = MTF_EPSILON
+        mods = np.concatenate([np.ones((1, e0.size)), m_x])  # pair 0: nu -> 0
+        cols = np.empty((2 * mods.shape[0], e0.size))
+        cols[0::2] = e0 * (1.0 + eps * mods)
+        cols[1::2] = e0 * (1.0 - eps * mods)
+        k = np.concatenate([[0.0], 2.0 * math.pi * nu])
+        lateral = Lateral((cols.shape[0], 1), 1.0, "pair", k)
+        d = develop(cols[:, :n_z], cols[:, n_z:], lateral, _sen.STEP_AREA_CM2 * cols.shape[0])
+        diff = d[0::2] - d[1::2]
+        return 100.0 * diff[1:] / diff[0]
+    m = modulation
+    span = np.arange(
+        math.log10(1.0 - m) - _MTF_CURVE_MARGIN,
+        math.log10(1.0 + m) + _MTF_CURVE_MARGIN + 0.5 * _MTF_CURVE_STEP,
+        _MTF_CURVE_STEP,
+    )
+    ev, es = _sen._exposures(film, (10.0**span)[:, None] * photons[None, :])
+    curve_d = develop(ev[:-1], es[:-1], None, _sen.STEP_AREA_CM2 * span.size)
+    if not (np.all(np.isfinite(curve_d)) and np.all(np.diff(curve_d) > 0.0)):
+        return np.full(nu.shape, math.nan)
+    inverse = PchipInterpolator(curve_d, span, extrapolate=False)
+    n = MTF_PERIOD_COLUMNS * periods
+    phase = 2.0 * math.pi * periods * (np.arange(n) + 0.5) / n
+    out = np.empty(nu.shape)
+    for i in range(nu.size):
+        cols = e0[None, :] * (1.0 + m * m_x[i][None, :] * np.cos(phase)[:, None])
+        spacing = 1.0 / (nu[i] * MTF_PERIOD_COLUMNS)  # Delta x = Lambda / 32
+        lateral = Lateral((1, n), spacing, "periodic")
+        d = develop(cols[:, :n_z], cols[:, n_z:], lateral, _sen.STEP_AREA_CM2)
+        h_eff = 10.0 ** inverse(d)
+        a0 = float(np.mean(h_eff))
+        a1 = 2.0 * abs(complex(np.sum(h_eff * np.exp(-1j * phase)))) / n
+        out[i] = 100.0 * (a1 / a0) / m
+    return out
+
+
+def mtf_effective_exposure(
+    condition: Condition,
+    frequencies_c_mm: Sequence[float],
+    ctx: RunContext,
+    *,
+    method: Literal["small_signal", "periodic"] = "small_signal",
+    modulation: float = 0.4,
+    mean_net_density: float = 1.0,
+) -> np.ndarray:
+    """MTF (percent) by the effective-exposure method (spec 6.7), developed at the last time.
+
+    ``small_signal``: column pairs ``e (1 +- eps M_X,z(nu))``, ``eps = 1e-3``, lateral
+    diffusion on the difference mode only, plus a ``nu -> 0`` pair; ``modulation`` is
+    ignored. ``periodic``: a 32-column periodic strip per frequency, exposure
+    ``H0 (1 + m cos)``, read back through the large-area curve of the same condition.
+    ``H0`` gives ``mean_net_density`` (strip then 4 fixed secant iterations); all NaN when
+    it is not reached. Uses ``ctx.profile``.
+    """
+    freqs = _positive_vector("frequencies_c_mm", frequencies_c_mm)
+    if method not in ("small_signal", "periodic"):
+        raise ValueError(f"method must be 'small_signal' or 'periodic', got {method!r}")
+    modulation = _positive_number("modulation", modulation)
+    if modulation >= 1.0:
+        raise ValueError(f"modulation must be below 1, got {modulation}")
+    mean_net_density = _positive_number("mean_net_density", mean_net_density)
+    film, develop = _setup(condition, ctx)
+    unit = _sen.photons_per_lux_s(condition.illuminant, ctx.grid)
+    (x,) = _sen._solve_log_scale(develop, film, unit, _sen.wedge_log_h(), (mean_net_density,))
+    if not math.isfinite(x):
+        return readonly_array(np.full(freqs.shape, math.nan), np.float64)
+    out = _mtf(film, develop, 10.0**x * unit, freqs, method=method, modulation=modulation)
+    return readonly_array(out, np.float64)
+
+
+# --- 6.8 Reciprocity ---------------------------------------------------------------------
+
+
+def _log_h_at(condition: Condition, ctx: RunContext, time_s: float, criteria) -> np.ndarray:
+    """log10 H (lux*s) reaching each net density of ``criteria`` at exposure time ``time_s``."""
+    cond = dataclasses.replace(condition, exposure_time_s=float(time_s))
+    film, develop = _setup(cond, ctx)
+    unit = _sen.photons_per_lux_s(cond.illuminant, ctx.grid)
+    return _sen._solve_log_scale(develop, film, unit, _sen.wedge_log_h(), tuple(criteria))
+
+
+def _ci_series(condition: Condition, ctx: RunContext, exposure_time_s: float):
+    t_dev = condition.times_s[-1]
+    n = math.floor(_CI_SERIES_FACTOR * t_dev / _CI_SNAPSHOT_S + 1e-9)
+    times = tuple(sorted({*(_CI_SNAPSHOT_S * np.arange(1, n + 1)).tolist(), t_dev}))
+    cond = dataclasses.replace(condition, exposure_time_s=float(exposure_time_s), times_s=times)
+    s = _sen.sensitometric_strip(cond, ctx)
+    ci = np.array(
+        [contrast_index(s.log_h, s.visual[i], s.base_fog_visual[i]) for i in range(len(times))]
+    )
+    return np.array(times), ci
+
+
+def reciprocity(
+    condition: Condition,
+    times_s: Sequence[float],
+    ctx: RunContext,
+    *,
+    criteria: Sequence[float] = (0.10, 0.80),
+    kodak_adjusted_s: Sequence[float] | None = None,
+) -> ReciprocityResult:
+    """Reciprocity of ``condition`` at exposure times ``times_s`` (spec 6.8).
+
+    Stops: ``log2(H(t) / H(t_ref))``, ``t_ref = 1/100 s``, ``H`` the exposure reaching each
+    net visual density of ``criteria`` at the condition's last development time. Adjusted
+    time (only where ``kodak_adjusted_s``, one per time, is finite): at illuminance
+    ``H(t_ref) / t`` the time reaching the criterion, by 4 fixed secant iterations in log t,
+    compared as ``log10(t_adj_sim / t_adj_kodak)``. Development change: the time at which
+    CI(t) (zero-patch D_min, snapshots every 15 s to 1.5 times the development time)
+    reaches the reference CI, as a percent change of the development time.
+    """
+    times = _positive_vector("times_s", times_s)
+    crit = _positive_vector("criteria", criteria)
+    _sen._check(condition, ctx)
+    kodak = np.full(times.shape, math.nan)
+    if kodak_adjusted_s is not None:
+        kodak = np.asarray(kodak_adjusted_s, dtype=np.float64)
+        if kodak.shape != times.shape or np.any(kodak <= 0.0):
+            raise ValueError("kodak_adjusted_s must hold one positive time (or NaN) per time")
+    ref = _log_h_at(condition, ctx, RECIPROCITY_REFERENCE_S, crit)
+    log_h = np.array([_log_h_at(condition, ctx, float(t), crit) for t in times])
+    stops = (log_h - ref[None, :]) / math.log10(2.0)
+
+    adjusted = np.full(log_h.shape, math.nan)
+    for i, j in zip(*np.nonzero(np.isfinite(kodak[:, None]) & np.isfinite(log_h)), strict=True):
+        log_i = ref[j] - math.log10(times[i])  # log10 illuminance H(t_ref) / t_ind
+
+        def g(u: float, j: int = j, log_i: float = log_i) -> float:
+            return float(_log_h_at(condition, ctx, 10.0**u, crit[j : j + 1])[0]) - u - log_i
+
+        u_prev, g_prev = math.log10(times[i]), float(log_h[i, j] - ref[j])
+        u = u_prev + g_prev  # first step: scale the time by the exposure factor
+        for _ in range(_sen.SECANT_ITERATIONS):
+            gu = g(u)
+            if not (math.isfinite(gu) and gu != g_prev):
+                break
+            u, u_prev, g_prev = u - gu * (u - u_prev) / (gu - g_prev), u, gu
+        adjusted[i, j] = u - math.log10(kodak[i]) if math.isfinite(u) else math.nan
+
+    t_dev = condition.times_s[-1]
+    t_ref_series, ci_ref_series = _ci_series(condition, ctx, RECIPROCITY_REFERENCE_S)
+    ci_ref = float(ci_at_times(t_ref_series, ci_ref_series, np.array([t_dev]))[0])
+    change = np.full(times.shape, math.nan)
+    if math.isfinite(ci_ref):
+        for i, t in enumerate(times):
+            series, ci = _ci_series(condition, ctx, float(t))
+            t_star = time_to_ci(series, ci, ci_ref)
+            change[i] = 100.0 * (t_star / t_dev - 1.0)
+    return ReciprocityResult(times, stops, adjusted, change)
+
+
+# --- 6.9 Spectral sensitivity ------------------------------------------------------------
+
+
+def spectral_sensitivity(
+    condition: Condition,
+    ctx: RunContext,
+    *,
+    exposure_time_s: float,
+    criteria: Sequence[float] = (0.3, 1.0),
+    bands_nm: Sequence[float] | None = None,
+) -> np.ndarray:
+    """``log S = -log10 E_b`` (log10 cm2/erg) ``(n_bands, n_criteria)`` (spec 6.9).
+
+    One narrow-band exposure per grid band (all photons in that band) for
+    ``exposure_time_s``; ``E_b`` is the energy exposure reaching each net visual density of
+    ``criteria`` at the condition's last development time (wedge in photons, then 4 fixed
+    secant iterations). ``bands_nm`` (default: every band of ``ctx.grid``) must lie on the
+    grid. NaN where a band does not reach a criterion.
+    """
+    exposure_time_s = _positive_number("exposure_time_s", exposure_time_s)
+    crit = _positive_vector("criteria", criteria)
+    _sen._check(condition, ctx)
+    wl = np.asarray(ctx.grid.wavelengths, dtype=np.float64)
+    if bands_nm is None:
+        idx = np.arange(wl.size)
+    else:
+        b = _positive_vector("bands_nm", bands_nm)
+        idx = np.array([int(np.argmin(np.abs(wl - v))) for v in b])
+        if np.any(np.abs(wl[idx] - b) > 1e-6):
+            raise ValueError(f"bands_nm must lie on the spectral grid {ctx.grid}")
+    cond = dataclasses.replace(condition, exposure_time_s=exposure_time_s)
+    film, develop = _setup(cond, ctx)
+    units = np.eye(wl.size)[idx]  # 1 photon/um^2 in one band
+    lo, hi, step = SPECTRAL_WEDGE
+    wedge = np.arange(lo, hi + 0.5 * step, step)
+    log_n = _sen._solve_log_scale(develop, film, units, wedge, tuple(crit))
+    energy = energy_exposure_erg_cm2(10.0**log_n, wl[idx][:, None])
+    with np.errstate(invalid="ignore"):
+        return readonly_array(-np.log10(energy), np.float64)
