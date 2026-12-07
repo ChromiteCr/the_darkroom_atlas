@@ -343,6 +343,18 @@ def test_one_strip_per_condition(training, observations, ctx) -> None:
     assert all(c.times_s == (360.0, 480.0, 600.0, 720.0) for c in calls)
 
 
+def _second_difference(objective, theta, step):
+    """f(t + s) - 2 f(t) + f(t - s) for f = sum r^2, without cancelling the large f(t).
+
+    Algebraically equal to the plain form: sum (r+ - r0)^2 + (r- - r0)^2 + 2 r0 (r+ - 2 r0 + r-).
+    The plain form loses ``eps * f(t) / |s|^2`` (about 3 for chi2 = 1e4 at |s| = 1e-6) to
+    rounding, which says nothing about the forward model.
+    """
+    r0, rp, rm = objective(theta), objective(theta + step), objective(theta - step)
+    dp, dm = rp - r0, rm - r0
+    return float(np.sum(dp * dp) + np.sum(dm * dm) + 2.0 * np.sum(r0 * (dp + dm)))
+
+
 # ---- Jacobian -------------------------------------------------------------------------------
 
 
@@ -405,16 +417,9 @@ def test_forward_model_smooth(training, observations, ctx) -> None:
     direction = np.random.default_rng(0).standard_normal(len(specs))
     direction /= np.linalg.norm(direction)
 
-    def chi2(t):
-        r = objective(t)
-        return float(np.sum(r * r))
-
-    f0 = chi2(theta)
-    curvature = []
-    for h in (1e-6, 3e-6, 1e-5):
-        f_plus, f_minus = chi2(theta + h * direction), chi2(theta - h * direction)
-        curvature.append((f_plus - 2 * f0 + f_minus) / h**2)
-    curvature = np.array(curvature)
+    curvature = np.array(
+        [_second_difference(objective, theta, h * direction) / h**2 for h in (1e-6, 3e-6, 1e-5)]
+    )
     assert np.all(np.isfinite(curvature)) and abs(curvature[0]) > 0
     assert np.max(np.abs(curvature / curvature[0] - 1.0)) < 0.10
 
@@ -426,3 +431,35 @@ def test_objective_reads_parameters_through_ctx(training, observations, ctx) -> 
     theta = _theta(training, specs)
     assert np.any(objective(theta) != objective(theta + 0.1))
     assert isinstance(objective.evaluate(theta), ResidualDetail)
+
+
+# ---- the real chain (slow) ------------------------------------------------------------------
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "measured 2026-12-07 at the placeholder priors: the curvature at 1e-6 differs from "
+        "1e-5 by about 4x (residual second differences / h^2 0.032 vs 0.030), i.e. forward-"
+        "model noise near 1e-12 in the residuals; spec 7.4 asks for < 10 %"
+    ),
+)
+def test_forward_model_smooth_real_chain(training, observations, ctx) -> None:
+    """Spec 7.4 on the real sensitometer: one Tri-X D-76 strip, the efficiency direction."""
+    obs = [
+        o
+        for o in stage_observations(observations, "C", films=[TX])
+        if o.kind == "density" and o.item_id.endswith("char-35mm-d76-08min.csv")
+    ]
+    specs = [s for s in parameter_specs(training, "C", films=[TX]) if "efficiency" in s.name]
+    objective = Objective(specs, obs, training, ctx, include_prior=False)
+    theta = _theta(training, specs)
+    detail = objective.evaluate(theta)
+    assert np.all(np.isfinite(detail.values)) and detail.n_penalised == 0
+
+    curvature = np.array(
+        [_second_difference(objective, theta, np.array([h])) / h**2 for h in (1e-6, 3e-6, 1e-5)]
+    )
+    assert np.all(np.isfinite(curvature)) and abs(curvature[0]) > 0
+    assert np.max(np.abs(curvature / curvature[0] - 1.0)) < 0.10
