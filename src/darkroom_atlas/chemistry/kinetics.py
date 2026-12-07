@@ -394,13 +394,16 @@ def cluster_hazards(
     docs/physics.md 4.6)::
 
         h_0 = h_fog
-        h_n = exp(-u_LI (n_sat - n)) exp(-zeta_s [SO3 2-]_bulk / (1 mol/L))   (n < n_sat)
-        h_n = (n / n_sat)**a                                                  (n >= n_sat)
+        h_n = h_fog + exp(-u_LI (n_sat - n)) exp(-zeta_s [SO3 2-]_bulk / (1 mol/L))   (n < n_sat)
+        h_n = h_fog + (n / n_sat)**a                                                  (n >= n_sat)
 
     with ``a = kin.size_exponent``: above ``n_sat`` the hazard follows the size of the latent
-    image (``a = 0`` saturates it at 1). ``free_sulfite_bulk`` is the initial free SO3 2- of
-    the bath (mol/L). ``n = 1`` (no stable centre; its latent probability is 0) takes the
-    ``n < n_sat`` formula.
+    image (``a = 0`` saturates its part at 1). The fog channel acts on every grain, whether or
+    not it holds a latent image, so the two hazards add and ``h_n`` never falls below
+    ``h_fog``; spec D1 2.4.2 leaves ``h_fog`` out of ``n >= 1``, which made grains with two or
+    three atoms develop more slowly than unexposed ones once ``h_fog`` exceeded their ladder
+    value. ``free_sulfite_bulk`` is the initial free SO3 2- of the bath (mol/L). ``n = 1`` (no
+    stable centre; its latent probability is 0) takes the ``n < n_sat`` formula.
 
     Without ``size_ratios`` the result has shape ``(cluster_cap + 1,)`` for ``n = 0 ..
     cluster_cap``; the top bin holds every larger cluster and takes the value at
@@ -439,8 +442,8 @@ def cluster_hazards(
     h[0] = fog
     for i, size in enumerate(sizes.tolist(), start=1):
         if size >= kin.n_sat:
-            h[i] = (size / kin.n_sat) ** kin.size_exponent
+            h[i] = fog + (size / kin.n_sat) ** kin.size_exponent
         else:
-            h[i] = math.exp(-kin.u_li * (kin.n_sat - size)) * attrition
+            h[i] = fog + math.exp(-kin.u_li * (kin.n_sat - size)) * attrition
     h.flags.writeable = False
     return h

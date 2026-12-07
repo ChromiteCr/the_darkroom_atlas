@@ -529,8 +529,9 @@ def test_cluster_hazards_values(kin_d76, kfile):
     assert h.shape == (6,) and not h.flags.writeable
     assert h[0] == 2e-3
     for n in (1, 2, 3, 4):
-        assert h[n] == pytest.approx(math.exp(-u_li * (5 - n)) * math.exp(-zeta * 0.7), rel=1e-15)
-    assert h[5] == 1.0
+        ladder = math.exp(-u_li * (5 - n)) * math.exp(-zeta * 0.7)
+        assert h[n] == pytest.approx(2e-3 + ladder, rel=1e-15)
+    assert h[5] == 1.0 + 2e-3
     longer = cluster_hazards(dataclasses.replace(kin_d76, size_exponent=0.0), 0.0, 8, 0.0)
     np.testing.assert_array_equal(longer[5:], 1.0)
     assert longer[0] == 0.0
@@ -556,7 +557,7 @@ def test_cluster_hazards_keep_rising_above_n_sat(kin_d76):
     flat = dataclasses.replace(kin_d76, size_exponent=0.0)
     h = cluster_hazards(kin, 1e-3, 8, 0.3)
     for n in (5, 6, 7, 8):
-        assert h[n] == pytest.approx((n / 5.0) ** 0.7, rel=1e-15)
+        assert h[n] == pytest.approx(1e-3 + (n / 5.0) ** 0.7, rel=1e-15)
     np.testing.assert_array_equal(h[:5], cluster_hazards(flat, 1e-3, 8, 0.3)[:5])
 
 
@@ -566,11 +567,13 @@ def test_cluster_hazards_with_size_nodes(kin_d76):
     h = cluster_hazards(kin, 1e-3, 5, 0.3, size_ratios=ratios)
     assert h.shape == (5 + ratios.size,) and not h.flags.writeable
     np.testing.assert_array_equal(h[:5], cluster_hazards(kin, 1e-3, 5, 0.3)[:5])
-    np.testing.assert_allclose(h[5:], ratios**0.7, rtol=1e-15, atol=0)
-    assert h[5] == 1.0
+    np.testing.assert_allclose(h[5:], 1e-3 + ratios**0.7, rtol=1e-15, atol=0)
+    assert h[5] == 1.0 + 1e-3
     # Exponent 0: every node is the old top bin.
     flat = dataclasses.replace(kin_d76, size_exponent=0.0)
-    np.testing.assert_array_equal(cluster_hazards(flat, 1e-3, 5, 0.3, size_ratios=ratios)[5:], 1.0)
+    np.testing.assert_array_equal(
+        cluster_hazards(flat, 1e-3, 5, 0.3, size_ratios=ratios)[5:], 1.0 + 1e-3
+    )
     # Nodes smaller than n_sat stay on the ladder.
     kin7 = dataclasses.replace(kin, n_sat=7)
     low = cluster_hazards(kin7, 0.0, 5, 0.3, size_ratios=np.array([1.0, 1.2, 2.0]))
@@ -602,11 +605,23 @@ def test_hazards_monotone_in_cluster_size(kin_d76, seed):
         kin_d76, u_li=float(rng.uniform(0.0, 5.0)), n_sat=int(rng.integers(2, 8))
     )
     cap = int(rng.integers(2, 10))
-    h = cluster_hazards(kin, float(rng.uniform(0.0, 0.1)), cap, float(rng.uniform(0.0, 1.0)))
-    # n >= 1; h_0 = h_fog is a separate fog factor and may exceed h_2.
-    assert np.all(np.diff(h[1:]) >= 0.0)
-    assert np.all(h[1:] > 0.0)
-    assert np.all(h[1 : kin.n_sat + 1] <= 1.0)
+    fog = float(rng.uniform(0.0, 1.0))
+    h = cluster_hazards(kin, fog, cap, float(rng.uniform(0.0, 1.0)))
+    # The fog channel acts on every grain, so a latent image never lowers the hazard
+    # (docs/physics.md 4.6): h is non-decreasing from n = 0 on.
+    assert h[0] == fog
+    assert np.all(np.diff(h) >= 0.0)
+    assert np.all(h[1:] > fog)
+    assert np.all(h[1 : kin.n_sat + 1] <= 1.0 + fog)
+
+
+def test_a_small_latent_image_never_develops_slower_than_fog(kin_d76):
+    # Fitted fog ratios (about 0.1 to 0.2) exceed the ladder values of two and three atoms;
+    # with the fog channel left out of those grains a weak exposure lowered the density.
+    kin = dataclasses.replace(kin_d76, u_li=1.5, size_exponent=0.67)
+    h = cluster_hazards(kin, 0.19, 5, 0.7, size_ratios=size_node_ratios())
+    assert np.all(h[1:] > h[0])
+    np.testing.assert_allclose(h - 0.19, cluster_hazards(kin, 0.0, 5, 0.7, size_node_ratios()))
 
 
 def test_cluster_cap_below_n_sat(kin_d76):
@@ -619,7 +634,7 @@ def test_sulfite_attrition_slows_only_small_centres(kin_d76):
     low = cluster_hazards(kin_d76, 1e-3, 5, 0.05)
     high = cluster_hazards(kin_d76, 1e-3, 5, 0.8)
     assert np.all(high[1:5] < low[1:5])
-    assert high[5] == low[5] == 1.0 and high[0] == low[0]
+    assert high[5] == low[5] == 1.0 + 1e-3 and high[0] == low[0]
 
 
 def test_cluster_hazards_rejects_bad_input(kin_d76):

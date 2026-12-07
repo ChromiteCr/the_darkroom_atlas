@@ -655,9 +655,11 @@ Phi_b(x) = sum_r C_r(x) * Q_r,b ,     r = 1 … R    （RGB 场景 R = 3）
 
 ```
 λ̃_z = Σ_i λ0_i A_i(T) θ_i exp(−|z_i| (u_gel √(I_ref/I) + u_X θ_X))      [s^-1]
-h_0 = h_fog;  h_n = exp(−u_LI (n_sat − n)) exp(−ζ_s [SO₃²⁻]_bulk / (1 mol/L))   (2 ≤ n < n_sat);  h_n = (n / n_sat)^a  (n ≥ n_sat)
+h_0 = h_fog;  h_n = h_fog + exp(−u_LI (n_sat − n)) exp(−ζ_s [SO₃²⁻]_bulk / (1 mol/L))   (2 ≤ n < n_sat);  h_n = h_fog + (n / n_sat)^a  (n ≥ n_sat)
 F_c,z = Σ_n p_c,z(n) (1 − exp(−h_n Λ_z)),   dΛ_z/dt = λ̃_z
 ```
+
+**灰雾通道对所有颗粒都起作用。** 规格 2.4.2 只让没有潜影的颗粒走灰雾通道（`h_0 = h_fog`），带潜影的颗粒只走潜影通道。拟合出的 `h_fog` 在 0.1 到 0.2，高于 2 个和 3 个原子的中心的阶梯值（`u_LI ≈ 1.5` 时为 0.011 和 0.05），于是带小潜影的颗粒反而比未曝光的颗粒显影慢，模拟曲线在趾部以下随曝光先降约 0.01 再升。灰雾中心与潜影中心是同一颗粒上互相独立的两个引发通道，风险应当相加，所以现在 `n ≥ 1` 的各项都加上 `h_fog`，`h_n` 对 `n` 单调不减。
 
 **风险随团簇尺寸上升。** 规格 2.4.2 让风险在 `n_sat` 处饱和（`h_n = 1`）。这样曝光充足的颗粒，诱导期不再随曝光缩短，模拟的一族特性曲线随显影时间近似整体平移；Kodak 的 Tri-X 配 D-76 曲线则是趾部随时间增长得比肩部快得多（6 到 12 分钟，净密度在 log H = −2.6 处增到 4.3 倍，在 +0.2 处 1.7 倍）。现在 `n ≥ n_sat` 时风险按 `(n / n_sat)^a` 继续上升，`a` 是 `latent.size_exponent`，对所有显影液共用、参与标定；`a = 2/3` 相当于风险正比于致密银团簇的表面积，`a = 0` 回到规格的饱和形式。`n` 取潜影表的尺寸节点（4.3），所以核的团簇下标是 `n ∈ {0, 2, …, n_cap − 1}` 加 13 个尺寸节点，`N_n = 17`（`a = 0` 时表不带尺寸，`N_n = 5`）。`h_fog` 仍以 `n_sat` 个原子的中心的风险为 1 计量，这个参考值现在是可显影中心里最小的，所以 `h_fog` 的上界由规格的 0.1 放宽到 1。
 
@@ -747,7 +749,7 @@ M = Σ_c silver_c + silver_physical
 | `δ_max`、`δ_agit` | `transport.*` | fitted（占位 300、50 µm，先验 200–500、20–100） |
 | `T_½`、`b_η`、`D_H`、`D_OH` | `transport.*` | assumed 20 s、0.125 L/mol、8130 与 4600 µm²/s |
 | `g_OH`、`pK_gel`、`pH_gel,0` | `gelatin.*` | literature 4.8e-4 mol/g（Iwano）；assumed 10.5、5.5 |
-| `h_fog`、`α_sw`、`L_oc` | 胶片 `development.fog_hazard_ratio`、`swelling_ratio`、保护层厚度 | `h_fog` fitted（占位 3.2e-4）；`α_sw` assumed 3；`L_oc` assumed 1 µm |
+| `h_fog`、`α_sw`、`L_oc` | 胶片 `development.fog_hazard_ratio`、`swelling_ratio`、保护层厚度 | `h_fog` fitted（占位 1e-3）；`α_sw` assumed 3；`L_oc` assumed 1 µm |
 | `ℓ_ref`、`ε_c`、softplus 宽度 | 代码常数 | assumed 1 µm、1e-9 mol/L、`1e-3 C_sat` |
 
 限制情形与测试：
@@ -758,7 +760,7 @@ M = Σ_c silver_c + silver_physical
 | `test_no_bromide_limit`、`test_saturating_bromide`、`test_bromide_restrains` | 无溴极限；溴饱和时卤化物覆盖率趋于 1；溴使显影变慢（柱内版本在 tests/develop 的 test_ensemble 文件里） |
 | `test_superadditivity_emerges` | 米吐尔与 HQ 合用的速率大于单用之和（`k_reg > 0`） |
 | `test_arrhenius_scaling`、`test_halide_adsorption_follows_van_t_hoff` | 温度律 |
-| `test_cluster_cap_below_n_sat`、`test_hazards_monotone_in_cluster_size` | 引发风险率的阶梯结构 |
+| `test_cluster_cap_below_n_sat`、`test_hazards_monotone_in_cluster_size`、`test_a_small_latent_image_never_develops_slower_than_fog` | 引发风险率的阶梯结构；灰雾通道相加，风险对团簇尺寸单调不减 |
 | `test_diffusion_into_slab`、`test_rosenbrock_second_order`、`test_rosenbrock_l_stable` | 积分器：有限厚度级数解、二阶、L 稳定 |
 | `test_block_thomas_matches_dense_solve`、`test_block_thomas_batch_bit_identical` | 块三对角求解与批大小无关 |
 | `test_lateral_cosine_mode_exact_neumann`、`test_lateral_mass_conserved`、`test_lateral_toth_gel_bound_protons_stay` | 横向扩散精确、守恒；明胶结合质子不动 |
