@@ -51,7 +51,7 @@ def test_validate_material_without_pairs(cli, tmp_path):
 
 def test_validate_held_out_refused_without_frozen_record(cli, tmp_path):
     result = cli.invoke(
-        app, ["validate", "kodak/tri-x-400", "--held-out", "-o", str(tmp_path / "r")]
+        app, ["validate", "kodak/t-max-100", "--held-out", "-o", str(tmp_path / "r")]
     )
     assert "frozen" in _one_line_error(result)
 
@@ -107,3 +107,51 @@ def test_validate_partial_report(cli, tmp_path, monkeypatch):
     )
     assert result.exit_code == 0, result.output
     assert (out / "report.md").is_file() and "report:" in result.stdout
+
+
+def test_micro_writes_png_and_granularity(cli, tmp_path, monkeypatch):
+    import numpy as np
+    from PIL import Image
+
+    from darkroom_atlas import cli as cli_module
+    from darkroom_atlas.micro import measure
+    from darkroom_atlas.micro.grains import GrainSet
+    from darkroom_atlas.validate.metrics import GranularityResult
+
+    def patch(condition, ctx, *, net_density, patch_um, seed):
+        n = 3
+        grains = GrainSet(
+            x_um=np.array([100.0, 250.0, 400.0]),
+            y_um=np.array([100.0, 250.0, 400.0]),
+            depth_index=np.zeros(n, dtype=np.int64),
+            size_class=np.zeros(n, dtype=np.int64),
+            cluster_size=np.full(n, 2, dtype=np.int64),
+            init_time_s=np.ones(n),
+            developed_fraction=np.ones(n),
+        )
+        return grains, np.array([400.0])
+
+    monkeypatch.setattr(cli_module, "_micro_patch", patch)
+    monkeypatch.setattr(
+        measure,
+        "micro_granularity",
+        lambda *a, **k: GranularityResult(8.1, 0.2, float("nan"), 1.0, 1600),
+    )
+    result = cli.invoke(
+        app,
+        [
+            "micro",
+            "kodak/tri-x-400",
+            "-p",
+            "kodak/tri-x-400/d-76-stock-20c-large-tank-8min",
+            "-o",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "granularity: 8.1" in result.stdout and "image:" in result.stdout
+    pngs = list(tmp_path.glob("*.png"))
+    assert len(pngs) == 1
+    with Image.open(pngs[0]) as im:
+        assert im.size == (1000, 1000)
+        assert np.asarray(im).min() == 0 and np.asarray(im).max() == 255

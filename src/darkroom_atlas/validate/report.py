@@ -426,7 +426,10 @@ class _PairReport:
     def status(self) -> str:
         if self.tier == "predicted":
             return "predicted"
-        return "failed" if any(r.passed is False for r in self.rows) else "validated"
+        if any(r.passed is False for r in self.rows):
+            return "failed"
+        # validated needs at least one scored metric; nothing scored is never a pass
+        return "validated" if any(r.passed is True for r in self.rows) else "not_scored"
 
     def failed_metrics(self) -> list[str]:
         out = []
@@ -474,7 +477,7 @@ def _pair_rows(
             if not found:
                 pair.rows.append(
                     MetricRow(
-                        name, metric, target, math.nan, None, "", None, "no reference observation"
+                        name, metric, target, math.nan, None, "", False, "no reference observation"
                     )
                 )
                 continue
@@ -520,7 +523,7 @@ def _pair_rows(
                         math.nan,
                         None,
                         "",
-                        None,
+                        False,
                         "reference does not bracket delta D = 0.80",
                     )
                 )
@@ -532,7 +535,7 @@ def _pair_rows(
             if not found:
                 pair.rows.append(
                     MetricRow(
-                        name, metric, target, math.nan, None, "", None, "no reference observation"
+                        name, metric, target, math.nan, None, "", False, "no reference observation"
                     )
                 )
                 continue
@@ -541,7 +544,7 @@ def _pair_rows(
         elif metric == "table_ci":
             if not table:
                 pair.rows.append(
-                    MetricRow(name, metric, target, math.nan, None, "", None, "no table cells")
+                    MetricRow(name, metric, target, math.nan, None, "", False, "no table cells")
                 )
                 continue
             err, reasons = [], []
@@ -572,7 +575,7 @@ def _pair_rows(
             if not found:
                 pair.rows.append(
                     MetricRow(
-                        name, metric, target, math.nan, None, "", None, "no reference observation"
+                        name, metric, target, math.nan, None, "", False, "no reference observation"
                     )
                 )
                 continue
@@ -589,7 +592,7 @@ def _pair_rows(
             pair.rows.append(_row(name, metric, target, v, tier, unit, reason))
         else:
             pair.rows.append(
-                MetricRow(name, metric, target, math.nan, None, "", None, "unknown metric")
+                MetricRow(name, metric, target, math.nan, None, "", False, "unknown metric")
             )
 
 
@@ -844,6 +847,8 @@ def _check_freeze(record: CalibrationRecord | None, *, after_unblinding: bool) -
             "re-evaluation is a new version and the report is marked after_unblinding (spec 8.4 step 5)"
         )
     problems = []
+    if record.thresholds != thresholds_payload():
+        problems.append("thresholds differ from the preregistered thresholds in this code")
     if record.split_registry_sha256 != registry_sha256():
         problems.append("split_registry_sha256 differs from the registry")
     if record.metrics_code_sha256 != metrics_code_sha256():
@@ -997,7 +1002,9 @@ def validation_report(
     ids such as ``char-35mm-d76-08min``) restrict the report to a quick partial one: its statuses
     cover the selected metrics only, are marked ``partial`` and are never written to the record.
     ``held_out=True`` follows spec 8.4: it refuses unless the record is frozen and the freeze
-    matches this checkout, evaluates the held-out pairs and marks the record evaluated.
+    matches this checkout (thresholds, hashes, commit, clean tree), evaluates the held-out pairs
+    and marks the record evaluated. It refuses a partial run and a film without held-out pairs,
+    so neither can use up the single evaluation.
     """
     from darkroom_atlas import ATLAS_VERSION
     from darkroom_atlas.validate.reference import (
@@ -1016,10 +1023,16 @@ def validation_report(
     pairs_all = sorted(k for k in PAIR_TIERS if k[0] == material_id)
     if not pairs_all:
         raise ValueError(f"unknown material {material_id!r} for the validation report")
+    partial = pairs is not None or only is not None
+    if held_out:
+        # the one held-out evaluation (spec 8.4) covers every metric of every pair
+        if partial:
+            raise ValueError("a held-out evaluation cannot be partial (--pair / --only)")
+        if not any(PAIR_TIERS[k] == "held_out" for k in pairs_all):
+            raise ValueError(f"{material_id!r} has no held-out pairs to evaluate")
     record = _latest_record(library, run_id)
     if held_out:
         record = _check_freeze(record, after_unblinding=after_unblinding)
-    partial = pairs is not None or only is not None
     selected = [k for k in pairs_all if pairs is None or k[1] in pairs or f"{k[0]}/{k[1]}" in pairs]
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1097,21 +1110,23 @@ def validation_report(
     path = out_dir / "report.md"
     path.write_text(md, encoding="utf-8")
 
-    if held_out and record is not None:
+    evaluated_held = any(p.tier == "held_out" and p.evaluated for p in reports)
+    if held_out and not partial and evaluated_held and record is not None:
         sha = thresholds_sha256()
         new = [
             PairStatus(
                 material_id=p.material_id,
                 developer_id=p.developer_id,
                 tier=p.tier,  # type: ignore[arg-type]
-                status=p.status,  # type: ignore[arg-type]
+                status="failed" if p.status == "not_scored" else p.status,  # type: ignore[arg-type]
                 headline=p.headline
                 if p.headline is not None and math.isfinite(p.headline)
                 else None,
                 baseline_headline=p.baseline
                 if p.baseline is not None and math.isfinite(p.baseline)
                 else None,
-                failed_metrics=p.failed_metrics(),
+                failed_metrics=p.failed_metrics()
+                or (["no metric scored"] if p.status == "not_scored" else []),
                 thresholds_sha256=sha,
                 after_unblinding=after_unblinding,
             )
@@ -1337,6 +1352,8 @@ def _render(
                 if p.status == "validated" and p.tier == "training"
                 else ("validated（预测）" if p.status == "validated" else p.status)
             )
+            if p.status == "not_scored":
+                label = "未评分（没有一项指标算出结果）"
             if partial:
                 label += "（部分）"
             L.append(f"| {p.name} | {p.tier} | {label} | {'; '.join(p.failed_metrics()) or '无'} |")

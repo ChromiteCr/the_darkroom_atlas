@@ -12,6 +12,7 @@ from darkroom_atlas.validate import report
 from darkroom_atlas.validate.sensitometer import StripResult
 
 TX = "kodak/tri-x-400"
+TM = "kodak/t-max-100"
 CURVE = f"{TX}/char-35mm-d76-08min.csv"
 
 
@@ -90,11 +91,27 @@ def test_pair_status_rule():
     ok.rows.append(report._row("m x d", "density_rms", "c", 0.01, "training", "D"))
     assert ok.status == "validated"
     assert report._PairReport("m", "d", "predicted").status == "predicted"
+    # nothing scored is never validated
+    assert report._PairReport("m", "d", "training").status == "not_scored"
+    unscored = report._PairReport("m", "d", "training")
+    unscored.rows.append(report._row("m x d", "toe_density", "c", 0.01, "training", "D"))
+    assert unscored.rows[0].passed is None and unscored.status == "not_scored"
+
+
+def test_only_matching_nothing_is_not_validated(tmp_path, monkeypatch, ctx, library):
+    monkeypatch.setattr(report, "_run_strips", _fake_strips(library))
+    path = report.validation_report(TX, ctx, tmp_path, pairs=["d-76"], only=["no-such-item"])
+    row = next(
+        ln
+        for ln in path.read_text(encoding="utf-8").splitlines()
+        if ln.startswith("| kodak/tri-x-400 x d-76 |")
+    )
+    assert "validated" not in row and "未评分" in row
 
 
 def test_held_out_refuses_without_frozen_record(tmp_path, ctx):
     with pytest.raises(report.FreezeError, match="no frozen calibration record"):
-        report.validation_report(TX, ctx, tmp_path, held_out=True)
+        report.validation_report(TM, ctx, tmp_path, held_out=True)
     assert not (tmp_path / "report.md").exists()
 
 
@@ -125,7 +142,7 @@ def _frozen_record(run_id="t1", **over):
         "parameters": [],
         "singular_values": {},
         "training_set_sha256": h,
-        "thresholds": {"x": 1},
+        "thresholds": report.thresholds_payload(),
         "split_registry_sha256": h,
         "metrics_code_sha256": h,
         "frozen": True,
@@ -142,11 +159,56 @@ def data_copy(tmp_path):
     return Library(root)
 
 
-def test_held_out_refuses_mismatched_freeze(tmp_path, data_copy):
-    report.write_record(data_copy, _frozen_record())
+def _pin_freeze(monkeypatch, *, commit="c" * 40, clean=True, metrics="ab" * 32):
+    monkeypatch.setattr(report, "_git_state", lambda: (commit, clean))
+    # other people edit validate/metrics.py while the suite runs: pin its hash
+    monkeypatch.setattr(report, "metrics_code_sha256", lambda: metrics)
+
+
+@pytest.mark.parametrize(
+    ("pin", "over", "match"),
+    [
+        ({"clean": False}, {}, "work tree is not clean"),
+        ({"commit": "d" * 40}, {}, "commit dddddddddd differs"),
+        ({}, {"split_registry_sha256": "ef" * 32}, "split_registry_sha256 differs"),
+        ({"metrics": "12" * 32}, {}, "metrics_code_sha256 differs"),
+        ({}, {"thresholds": {"x": 1}}, "thresholds differ"),
+    ],
+)
+def test_held_out_refuses_mismatched_freeze(tmp_path, monkeypatch, data_copy, pin, over, match):
+    from darkroom_atlas.validate.splits import registry_sha256
+
+    _pin_freeze(monkeypatch, **pin)
+    rec = _frozen_record(**{"split_registry_sha256": registry_sha256(), **over})
+    report.write_record(data_copy, rec)
     ctx = RunContext(library=data_copy)
-    with pytest.raises(report.FreezeError, match="differs"):
-        report.validation_report(TX, ctx, tmp_path / "r", held_out=True)
+    with pytest.raises(report.FreezeError, match="spec 8.4 step 4") as err:
+        report.validation_report(TM, ctx, tmp_path / "r", held_out=True)
+    assert match in str(err.value) and ";" not in str(err.value)  # exactly one problem
+    assert not data_copy.calibration_record("t1").held_out_evaluated
+
+
+@pytest.mark.parametrize(
+    ("material", "kw", "match"),
+    [
+        (TM, {"pairs": ["xtol"]}, "cannot be partial"),
+        (TM, {"only": ["char"]}, "cannot be partial"),
+        (TX, {}, "no held-out pairs"),
+    ],
+)
+def test_held_out_refusals_leave_record_unchanged(
+    tmp_path, monkeypatch, data_copy, material, kw, match
+):
+    from darkroom_atlas.validate.splits import registry_sha256
+
+    _pin_freeze(monkeypatch)
+    rec = _frozen_record(split_registry_sha256=registry_sha256())
+    report.write_record(data_copy, rec)
+    ctx = RunContext(library=data_copy)
+    with pytest.raises(ValueError, match=match):
+        report.validation_report(material, ctx, tmp_path / "r", held_out=True, **kw)
+    assert data_copy.calibration_record("t1") == rec
+    assert not (tmp_path / "r" / "report.md").exists()
 
 
 def _logistic_strips(conditions, ctx):
@@ -165,13 +227,16 @@ def test_held_out_evaluates_once_and_marks_record(tmp_path, monkeypatch, data_co
     from darkroom_atlas.validate.splits import registry_sha256
 
     monkeypatch.setattr(report, "_run_strips", _logistic_strips)
-    monkeypatch.setattr(report, "_git_state", lambda: ("c" * 40, True))
-    # other people edit validate/metrics.py while the suite runs: pin its hash
-    monkeypatch.setattr(report, "metrics_code_sha256", lambda: "ab" * 32)
+    _pin_freeze(monkeypatch)
     record = _frozen_record(split_registry_sha256=registry_sha256())
     report.write_record(data_copy, record)
     ctx = RunContext(library=data_copy)
-    tm = "kodak/t-max-100"
+    tm = TM
+    # refused partial and Tri-X runs do not use up the one evaluation
+    for material, kw in ((TX, {}), (tm, {"pairs": ["xtol"]})):
+        with pytest.raises(ValueError):
+            report.validation_report(material, ctx, tmp_path / "x", held_out=True, **kw)
+    assert data_copy.calibration_record("t1") == record
     path = report.validation_report(tm, ctx, tmp_path / "r", held_out=True)
     assert "主指标：留出预测误差" in path.read_text(encoding="utf-8")
     saved = data_copy.calibration_record("t1")

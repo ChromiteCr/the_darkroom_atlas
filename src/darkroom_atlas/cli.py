@@ -374,18 +374,22 @@ def micro_command(
         condition = _condition_of(library, material, process, film_format)
         ctx = RunContext(library=library, profile="calibration", film_format=condition.film_format)
         output.mkdir(parents=True, exist_ok=True)
-        png = _micro_png(condition, ctx, output, net_density, pitch_um, seed)
         from darkroom_atlas.micro.measure import micro_granularity
 
         g = micro_granularity(condition, ctx, net_density=net_density, patch_um=patch_um, seed=seed)
     except (ImportError, *ValidateErrors) as exc:
         _fail(exc)
-    typer.echo(f"image: {png}")
+    # the granularity is printed even when the rendering below fails
     typer.echo(
         f"granularity: {g.rms:.4g} +- {g.standard_error:.2g} "
         f"(expected {g.expected_rms:.4g}) at net density {g.net_density:g}, "
         f"{g.n_apertures} apertures"
     )
+    try:
+        png = _micro_png(condition, ctx, output, net_density, pitch_um, seed)
+    except (ImportError, *ValidateErrors) as exc:
+        _fail(exc)
+    typer.echo(f"image: {png}")
 
 
 def _condition_of(library: Library, material: str, process_id: str, film_format: str | None):
@@ -420,21 +424,83 @@ def _micro_png(
     import numpy as np
     from PIL import Image
 
-    from darkroom_atlas.micro import measure
     from darkroom_atlas.micro.render import render_coverage
 
-    patch = getattr(measure, "micro_patch", None)
-    if patch is None:
-        raise RuntimeError(
-            "the microscope mode has no patch generator yet (micro.measure.micro_patch)"
-        )
-    side = 500.0
-    grains, areas = patch(condition, ctx, net_density=net_density, patch_um=side, seed=seed)
+    side = MICRO_PNG_UM
+    grains, areas = _micro_patch(condition, ctx, net_density=net_density, patch_um=side, seed=seed)
     covered = render_coverage(grains, areas, (0.0, 0.0, side, side), pitch_um)
     image = np.round(255.0 * (1.0 - np.clip(covered, 0.0, 1.0))).astype(np.uint8)
     path = output / f"{material_slug(condition)}.png"
     Image.fromarray(image, mode="L").save(path)
     return path
+
+
+MICRO_PNG_UM = 500.0
+"""Side of the rendered microscope patch, um (the 0.5 mm patch of spec D1 section 10, D1f)."""
+
+
+def _micro_patch(condition, ctx, *, net_density: float, patch_um: float, seed: int):
+    """Developed grains of a uniform ``patch_um`` square and the disk area per class.
+
+    Mirrors the patch that :func:`darkroom_atlas.micro.measure.micro_granularity` measures:
+    the exposure from ``exposure_for_net_density``, the strip column's development
+    (``_column_run``), stop, fix and wash, then ``place_grains`` and ``develop_grains`` on the
+    column's histories, the stop continued per class and disks of area ``a_c (1 + phi)``
+    (spec D1 2.7.1). Returns ``(GrainSet, areas_um2)`` for ``render_coverage``.
+    """
+    import math
+
+    import numpy as np
+
+    from darkroom_atlas.imaging.silver import chemical_silver_density, imaging_constants
+    from darkroom_atlas.micro.develop import _column_run, develop_grains
+    from darkroom_atlas.micro.grains import GrainSet, place_grains
+    from darkroom_atlas.micro.measure import _stop_factors
+    from darkroom_atlas.validate import sensitometer as sen
+
+    sen._check(condition, ctx)
+    h = sen.exposure_for_net_density(condition, float(net_density), ctx)
+    if not math.isfinite(h):
+        raise ValueError(f"the strip does not reach net density {net_density:g}")
+    film = sen._film(condition, ctx)
+    unit = sen.photons_per_lux_s(condition.illuminant, ctx.grid)
+    ev, es = sen._exposures(film, (h * unit)[None, :])  # the patch column and a zero column
+    step = sen._develop_step(condition, condition.times_s[-1], sen.STEP_AREA_CM2 * ev.shape[0])
+    res, column = _column_run(
+        film.material, film.film_format, (ev, es), condition.exposure_time_s, step, ctx, 64
+    )
+    state = sen._post(sen._state(film, res, ctx), ctx)
+    const = imaging_constants(state)
+    silver = np.asarray(state.get("emulsion", "silver"))[0, 0]
+    physical = float(np.asarray(state.get("emulsion", "silver_physical"))[0, 0])
+    pre_x = np.asarray(res.silver[0]) / const.class_silver_g_m2
+    post_x = silver / const.class_silver_g_m2
+    stop = _stop_factors(pre_x, post_x, np.asarray(res.initiated[0]))
+    chemical = float(chemical_silver_density(silver, const.covering_power))
+    physical_density = const.physical_covering_ratio * const.covering_power_ref * physical
+    phi = physical_density / chemical if chemical > 0.0 else 0.0  # spec D1 2.7.1
+    areas = np.asarray(const.developed_areas_um2) * (1.0 + phi)
+    hist = res.cell_history
+    first = type(hist)(
+        times_s=hist.times_s,
+        lambda_clock=hist.lambda_clock[:, :1],
+        kappa_integral=hist.kappa_integral[:, :1],
+        cell_spacing_um=hist.cell_spacing_um,
+    )
+    grains = place_grains(column.classes, (patch_um, patch_um), column.grid.n_z, int(seed))
+    grains = develop_grains(grains, (ev[0], es[0]), first, column, int(seed))
+    init = np.isfinite(grains.init_time_s)
+    x = np.where(init, 1.0 - (1.0 - grains.developed_fraction) * stop[grains.size_class], 0.0)
+    grains = GrainSet(
+        x_um=grains.x_um,
+        y_um=grains.y_um,
+        depth_index=grains.depth_index,
+        size_class=grains.size_class,
+        cluster_size=grains.cluster_size,
+        init_time_s=grains.init_time_s,
+        developed_fraction=np.clip(x, 0.0, 1.0),
+    )
+    return grains, areas
 
 
 def material_slug(condition) -> str:
