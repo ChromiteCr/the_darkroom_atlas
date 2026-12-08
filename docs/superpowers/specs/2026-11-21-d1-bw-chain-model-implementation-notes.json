@@ -2020,5 +2020,23 @@
   "section": "3.6 test_fixed_schedule_vs_reference",
   "issue": "The fixed step table misses the 1e-3 agreement with the adaptive solution (4.3e-3 at h_max 3.0 s). The analytic Jacobian lacks the TOTH-row cross terms, which looked like the cause.",
   "what_was_done": "Not the cause: with a full finite-difference Jacobian and a dense solve the difference is unchanged (4.305e-3 against 4.310e-3). It is the ROS2 truncation error on the diffusion transient after every agitation stop (local error ratio 3.0 to 3.6 per halving of h, one sign). The step tables are kept; the strict xfail stays; the remedy that meets 1e-3 (restart at stops, h_max 1.0 s, 0.5 s cap while agitating) costs 2.24 times the steps and is not adopted. The effect on the validation metrics is measured at the calibrated parameters and reported in docs/d1-status.md."
+ },
+ {
+  "task": "D0g1:CAL",
+  "section": "6.8, 7.3 reciprocity rows",
+  "issue": "One reciprocity group cost about 90 s per evaluation; a third of it was the CI series behind the development-change column, which the objective never reads.",
+  "what_was_done": "reciprocity() takes development_change (default True); the objective passes False and the column is NaN there. Validation reports are unchanged. The rest of the cost is inherent: nine developed strips per exposure time (one wedge and four secant iterations for each of two criteria), seven exposure times."
+ },
+ {
+  "task": "D0g2:CAL",
+  "section": "7.1 transforms (logit)",
+  "issue": "theta bounds were infinite at the ends of a logit box. Both MTF sub-block fits ran psf_weight to theta beyond 36.7, whose inverse rounds to exactly 1.0; to_theta then raised 'logit is not finite at 1.0', so the fitted values could not be used as a start by any later stage.",
+  "what_was_done": "Spec change: under logit the values 0 and 1 map to the finite thetas logit(1e-9) and logit(1 - 1e-9), and theta_bounds returns those, so a fit stops at 1e-9 from the end and every written value can be read back. log10 at 0 still raises. Tests: test_logit_ends_round_trip, test_theta_bounds_round_trip."
+ },
+ {
+  "task": "D0g2:CAL",
+  "section": "7.3 budget (bc_rounds), 5.7 record notes",
+  "issue": "The alternation count of stages B and C could not be set from the command line, and a run with a budget below the spec's said so only inside each stage's optimizer block. One stage B evaluation costs about 300 s per film (37 bands, nine developments each) and its Jacobian nine times that, so the two alternations of the spec are most of a whole run.",
+  "what_was_done": "atlas calibrate takes --bc-rounds (default 2, the spec's value). calibrate() adds one note to the record that lists every budget value other than the spec's (explore_iterations, refine_iterations, max_rounds, bc_rounds, profile_limits). Test: test_calibrate_fixes_and_reruns_e."
  }
 ]

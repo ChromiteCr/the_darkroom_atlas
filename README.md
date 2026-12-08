@@ -1,6 +1,6 @@
 # The Darkroom Atlas
 
-![version](https://img.shields.io/badge/version-D0g1-blue)
+![version](https://img.shields.io/badge/version-D0g2-blue)
 ![last commit](https://img.shields.io/github/last-commit/ChromiteCr/the_darkroom_atlas)
 ![commit activity](https://img.shields.io/github/commit-activity/m/ChromiteCr/the_darkroom_atlas)
 ![stars](https://img.shields.io/github/stars/ChromiteCr/the_darkroom_atlas)
@@ -97,6 +97,7 @@ data/reference/<材料>/*.csv      从厂商手册数字化的参考曲线
 
 | 版本 | 日期 | 变更内容 | 类型 |
 |------|------|----------|------|
+| D0g2 | 2026-12-08 | 修复参数变换在取值边界上的错误：logit 变换的参数（如 `psf_weight`、`latent.efficiency`）取到 0 或 1 时原先报“not finite”，使从上一次拟合结果热启动的标定无法开始，现在在 [1e-9, 1−1e-9] 内取值；`atlas calibrate` 新增 `--bc-rounds`（阶段 B 与 C 的交替次数，原先固定为 2），预算与规格 §7.3–7.5 不同时在标定记录的备注里写明每一项的实际值与规格值 | fix |
 | D0g1 | 2026-12-08 | 测试集不再依赖数据文件里会被标定改写的值：`tests/conftest.py` 让全部测试跑在一份“标定前快照”上（`data/` 的拷贝，六个会被写回的文件换成 `tests/prior_data/` 里标定前的版本），检查数据文件本身的测试、跨模式闸门和新增的 `test_packaged_film_develops_a_strip` 仍读现在的 `data/`；在写回演练的数据副本上整套测试通过（2137 条）。标定目标函数算倒易律时不再模拟用不到的显影时间变化序列（`reciprocity(..., development_change=False)`，该项耗时约减三分之一） | test |
 | D0g | 2026-12-07 | 标定可以实际跑起来：一次标定共用一个进程池，可从给定的起始值热启动（`atlas calibrate --start`），迭代、轮次与剖面似然的预算可在命令行缩小（原先的 `--max-iterations` 没有接到任何地方，已删去），逐次迭代打印进度；某个参数点上显影发散时该点按罚分处理而不是中断整次拟合；参数全部被固定的分块在轮换时跳过；正态先验的中心在写回后保留（`prior_mean`、`prior_sd`）；新增 `atlas write-back` 与 `atlas freeze`（规格阶段 G 此前没有入口；冻结检查原先要求记录写明的提交等于当前提交，而记录文件自己就在仓库里，这个条件无法满足，现在比较时不计记录文件本身）；某一类显影剂的常数在雅可比里只重算含这类显影剂的药液（阶段 D 一次雅可比约省三分之一）；工作进程数按实测的每进程内存估算；运行记录带显影诊断量；定步长与自适应解之差查明为 ROS2 在每次搅动停止后的扩散瞬态上的截断误差，记入 physics.md | feat |
 | D0f2 | 2026-12-07 | 修复：接近完全显影时，定步长解越过完全显影的微小误差（实测为涂银量的 7e-6）不再让读出报"卤化银为负"；剩余卤化银取 0，超出涂银量的 2e-3 才报错 | fix |
