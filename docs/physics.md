@@ -446,7 +446,9 @@ p(n | m) = sum_q omega_q * p(n | m; tau_0(x_q))          概率论意义的 Gaus
 
 **输出。** 曝光结束时每个颗粒的潜影大小取 `n = max(k1, k2)`。显影前的存放时间远长于 `tau_0`，单原子全部衰减，所以 `n = 1` 并入 `n = 0`（稳定团簇的退化不建模）。`cluster_distribution` 返回长 `n_cap + 1` 的向量，第 1 项恒为 0，其余各项之和为 1。可显影性不在这里判定：显影用整个分布算引发风险，所以不同显影液对"最小可显影团簇"的不同要求由显影动力学产生。
 
-**颗粒间的效率离散（可选）。** 同一尺寸档里各颗粒的效率也可以不同：单颗粒的 `logit eta` 服从正态分布，均值 `logit eta_c`，标准差 `sigma_eta`（字段 `efficiency_sigma`），所以没有颗粒的效率超过 1。分布在 ±6 个标准差内取 97 个等距节点，`p(n | m)` 是各节点的加权平均。`sigma_eta = 0` 或字段缺省时只有一个效率。
+**颗粒间的效率离散（可选）。** 同一尺寸档、同一深度的颗粒收到的电子数也不相同。单个颗粒收到 `f eta_c m` 个电子，`ln f` 服从正态分布，标准差为 `sigma_eta`（字段 `efficiency_sigma`），`f` 的均值为 1。它代表两种离散：一是吸收的离散，即相同 ECD 下的厚度、取向和染料吸附量；二是增感的离散。档的平均保持不变，所以层吸收率的核算和档平均效率的上限 `eta <= 1` 都不受影响；单个颗粒高于平均，只是因为别的颗粒低于平均。离散存在的依据见 LAT 1.4：同一乳剂里最灵敏的颗粒只要 4 个以上吸收光子（Farnell & Chanter），而 D–logE 中点处平均要 10–27 个（Hailstone 等），最大一档的颗粒 50 % 可显影要 12 个（Broadhead & Hymers）。同一尺寸内离散有多宽，没有测量；取值范围 [0, 2] 是假设。
+
+离散化：在 ±6 个标准差内取 97 个等距节点，权重为归一化的高斯权重，因子为 `exp(sigma_eta x − sigma_eta²/2)`，再除以它们的加权平均，使网格上的均值恰为 1。`p(n | m)` 是各节点的加权平均。`sigma_eta = 0` 或字段缺省时只有一个因子 1。`sigma_eta = 2` 时最上面的节点约为平均的 2 × 10⁴ 倍，查找表的电子数网格一直延伸到这里。（2026-12-08 改。此前的形式是单颗粒 `logit eta` 服从正态分布，`eta_c` 接近 1 时各节点都趋于 1，离散不起作用。）
 
 **上限以上的团簇尺寸。** 链在 `n_cap` 处停止计数，但到达该位点的每个电子仍使团簇多一个原子，而显影的引发风险随团簇尺寸继续上升（4.6）。所以表还要回答"到了上限的颗粒，团簇有多大"。`sizes=True` 时，到达上限的颗粒按团簇的平均尺寸分到 13 个尺寸节点上（表的列数由 `n_cap + 1` 变为 `n_cap + 13`）：
 
@@ -465,7 +467,7 @@ x = <n>/n_cap − 1 ,   r = 1 + x / √(1 + (x/x_max)²) ,   x_max = 2^10 − 1
 
 **倒易律失效如何产生。**
 
-- 低照度失效：`nu tau_0` 与 1 可比时，第一个原子在第二个电子到达前衰减。单一 `tau_0` 时每十倍时间约需 1.3 档，比手册（约 1 档/十倍）陡；`sigma_tau` 取 1 至 3.5 把它压平。失效对较高密度影响更大，反差上升。
+- 低照度失效：`nu tau_0` 与 1 可比时，第一个原子在第二个电子到达前衰减。单一 `tau_0` 时每十倍时间约需 1.3 档，比手册（约 1 档/十倍）陡；`sigma_tau` 取 1 至 3.5 把它压平。在胶片上失效主要移动趾部：成核前只损失约 `t/(N tau_0)` 个电子，趾部颗粒的团簇只有约 5–12 个原子，中间调颗粒有 50–350 个，而引发风险在 `n_sat` 以上按 `(n / n_sat)^a` 继续上升（4.6；`a = 0` 时两个判据的补偿几乎相同），所以较低密度需要更多补偿（标定中途的 Tri-X 参数 `tau_0` = 0.01 s、`sigma_tau` = 0 下，1 s 时净密度 0.10 处约 0.9 档，0.80 处约 0.1 档），反差上升，与 Kodak 长曝光减显影一致。只按阈值 `P(n ≥ 3)` 计的玩具群体结论相反，较高判据需要更多补偿（`test_lirf_raises_contrast` 检验的是这一点）。
 - 高照度失效：`nu tau_i ≳ 1` 时电子分散到多个位点，形成多个亚可显影团簇；较高密度需要更多补偿，反差下降。`nu tau_i → ∞` 时各转移率趋于常数比例，失效饱和在 `m` 的 `S_eff − 1` 倍（`S_eff = 3` 时恰为 1 档），所以短于约 1e-5 s 的曝光不再继续失效。这个 `q1` 是平均场的估计式闭合，不是由位点状态推出的。
 
 参数（`ChainParams`，字段在 `emulsion.latent.*`）：
@@ -473,7 +475,7 @@ x = <n>/n_cap − 1 ,   r = 1 + x / √(1 + (x/x_max)²) ,   x_max = 2^10 − 1
 | 符号 | 字段 | 单位 | 类别 | 说明 |
 |------|------|------|------|------|
 | η_0 | `efficiency` | 1 | fitted | 待拟合 |
-| σ_η | `efficiency_sigma` | 1 | fitted（缺省 0） | 颗粒间 `logit eta` 的标准差；规格的参数表里没有 |
+| σ_η | `efficiency_sigma` | 1 | fitted（缺省 0） | 同档、同深度颗粒间电子产额的 `ln` 标准差，保持档的平均；范围 [0, 2] 为假设；规格的参数表里没有 |
 | ξ_η | `efficiency_size_exponent` | 1 | assumed（缺省 0） | 档的效率随直径的指数 |
 | τ_0,med | `tau0_median` | s | fitted | 允许 ∞（无衰减） |
 | σ_τ | `tau0_sigma_ln` | 1 | fitted | 对数标准差 |
@@ -494,7 +496,7 @@ x = <n>/n_cap − 1 ,   r = 1 + x / √(1 + (x/x_max)²) ,   x_max = 2^10 − 1
 | `test_monotone_in_exposure` | `P(n ≥ r)` 随 `m` 不减 |
 | `test_no_reciprocity_failure_without_decay_or_blocking` | 无衰减、无阻塞时分布与 `t_exp` 无关 |
 | `test_single_site_nucleation_formula` | 三态链的双指数闭式解 |
-| `test_lirf_raises_contrast`、`test_trap_depth_spread_flattens_lirf` | 长曝光使较高密度的补偿增大；`sigma_tau` 压平低照度失效 |
+| `test_lirf_raises_contrast`、`test_trap_depth_spread_flattens_lirf` | 玩具群体（阈值判据）中长曝光使较高判据的补偿增大；`sigma_tau` 压平低照度失效 |
 | `test_hirf_asymptote` | `S_eff = 3`、`nu tau_i → 1e4` 时失效为 1 档 ± 0.02 |
 | `test_hirf_lowers_contrast` | 短曝光使较高密度的补偿增大 |
 | `test_efficiency_size_exponent` | 大颗粒的效率按 `xi_eta` 缩放 |
@@ -923,7 +925,7 @@ RGB = (Y_out, Y_out, Y_out)，线性 sRGB，交给 write_png16 截断到 [0, 1]
 
 代码：`validate/sensitometer.py`（`sensitometric_strip`、`sensitometric_batch`、`exposure_for_net_density`、`wedge_log_h`、`sensitometric_spectrum`、`lens_transmittance`）、`validate/conditions.py`（`Condition`）、`validate/metrics.py`（`iso_speed`、`average_gradient`、`contrast_index`、`chord_contrast_index`、`time_to_ci`、`ci_at_times`、`rms_granularity`、`mtf_effective_exposure`、`reciprocity`、`spectral_sensitivity`）。
 
-**感光仪。** 光源是 ISO 感光测定日光 `S_b = D55_b τ_lens(λ_b)`（`τ_lens` 用 PCHIP 过 ISO 7589 的锚点，350 nm 0、380 nm 0.42、400 nm 0.74、440 nm 0.94、460–640 nm 0.97、690 nm 0.94，锚点 literature、插值 assumed），归一到 `Σ S ȳ = 1`；`1 lux·s` 的光子数 `N_b = 1e-12/683 · S_b/E_b`。曝光时间 1/50 s（`assumed`，F-9 的唯一明示值）；光楔 `log H` 等距 0.15（`WEDGE_STEP`），范围为参考曲线最左与最右点各外延 0.3，无参考时 `[−4, 1]`，外加一个零曝光片；每级一根深度柱、没有横向，光晕按未截断的 `f_H` 计；每级 1 cm² 胶片（`STEP_AREA_CM2`），全部级在一次与槽耦合的运行里显影，在每个显影时间取快照，分别接停显、定影、水洗，读均值视觉与 Type 2 密度（不加颗粒）。温度用 Kodak 原表 °F 的精确换算。
+**感光仪。** 光源是 ISO 感光测定日光 `S_b = D55_b τ_lens(λ_b)`（`τ_lens` 用 PCHIP 过 ISO 7589 的锚点，350 nm 0、380 nm 0.42、400 nm 0.74、440 nm 0.94、460–640 nm 0.97、690 nm 0.94，锚点 literature、插值 assumed），归一到 `Σ S ȳ = 1`；`1 lux·s` 的光子数 `N_b = 1e-12/683 · S_b/E_b`。曝光时间 1/50 s（`assumed`，F-9 的唯一明示值）；光楔 `log H` 等距 0.15（`WEDGE_STEP`），范围为参考曲线最左与最右点各外延 0.3，无参考时 `[−4, 1]`，外加一个零曝光片；每级一根深度柱、没有横向，光晕按未截断的 `f_H` 计；每级 1 cm² 胶片（`STEP_AREA_CM2`），全部级在一次与槽耦合的运行里显影，在每个显影时间取快照，分别接停显、定影、水洗，读均值视觉与 Type 2 密度（不加颗粒）。温度用 Kodak 原表 °F 的精确换算。求给定净密度的曝光（`solve_net_density`，颗粒度与 MTF 的工作点用它）先在缺省光楔 `[−4, 1]` 上夹住目标再做 4 次割线迭代；缺省光楔够不到的目标改用长光楔 `WEDGE_LONG = [−4, 3]` 再求一次（T-Max 100 在 D-76 390 s 下缺省光楔只到净密度 1.90，跨模式测试要 2.0），缺省光楔够得到的目标数值不变。
 
 **指标**（曲线一律用一条单调 PCHIP 插值）：
 
@@ -937,9 +939,13 @@ RMS 颗粒度 = 1000 σ_D（净密度 1.0、48 µm 孔径）
 MTF：H(x) = H₀(1 + m cos 2πx/Λ)，m = 0.4，由有效曝光反查；MTF = 100 (a₁/a₀)/m
         标定中用小信号柱对：MTF(ν) = 100 (D_a − D_b)(ν) / (D_a0 − D_b0)，ε = 1e-3
 倒易律：Δstops = log2(H(t)/H(t_ref)),  t_ref = 1/100 s
+        H(t) 在该行的 Kodak 显影修正下求：显影时间 t_dev (1 + Δ%/100)（`development_percent`）；
+        H(t_ref) 在标准显影下求；修正时间的割线与 H(t) 用同一显影；Δ% = 0 时与原定义逐位相同
         标定只读 Δstops（`development_change=False`），不模拟显影时间变化那一列的 CI 序列
 光谱感光度：log S = −log10 E_b，E_b = N_b (h c/λ_b) 1e7 1e8 [erg/cm²]
 ```
+
+**倒易律的显影修正。** Kodak 把曝光修正与显影修正作为一条处方印出（Tri-X：1e-5 … 100 s 依次 +20、+15、+10、0、0、−10、−20、−30 %；T-Max 100 没有显影列），所以每个光圈行在自己那一行的显影修正下模拟（`Observation.development_percent`，由 `tables.yaml` 的 `development_change_percent` 读入）。显影修正项本身仍是内部检查，这里只借用它的数值作为条件。标定（`_reciprocity_group`）与验证报告传入同一组百分比；报告的"倒易律与 Kodak 表"一节与 `csv/reciprocity.csv` 并列评分值（配对显影）与标准显影下的档数（只供参考），并注明每行用的显影修正。
 
 无法计算的指标（曲线过短或过平、夹不住 `ΔD = 0.80`、失败的条带）返回 NaN，并经 `*_detail` 版本给出原因，从不抛出；格式错误的输入抛 `ValueError`。`exposure_for_net_density` 用固定四次割线迭代求给定净密度的曝光（不按容差提前停止，保证光滑）。颗粒度的拟合目标用统计模式的期望值而不是抽样值（抽样值对参数分段为常数）。
 
@@ -951,7 +957,7 @@ MTF：H(x) = H₀(1 + m cos 2πx/Λ)，m = 0.4，由有效曝光反查；MTF = 1
 | `RECIPROCITY_REFERENCE_S` | 0.01 s | literature（Kodak 参考表在 1/1000–1/10 s 内无修正） |
 | 罐体积、光晕返回 | 流程与罐文件 | assumed |
 
-测试：`test_iso_speed_on_kodak_tri_x`、`test_ci_straight_line`、`test_ci_matches_report_on_tmax_d76`、`test_ci_nan_on_short_curve`、`test_dmin_star_same_operator`、`test_time_to_ci_interpolates_monotone_series`、`test_mtf_linear_system`、`test_mtf_periodic_exact`、`test_mtf_small_signal_limit`、`test_exposure_solve_target_independent`、`test_reciprocity_zero_stops_at_reference`、`test_spectral_sensitivity_follows_dye_bands`、`test_strip_monotone_in_exposure`、`test_zero_patch_is_base_plus_fog`、`test_smoke_tri_x_d76_training_strip`。`test_granularity_expected_vs_sampled` 与 `test_mtf_small_signal_vs_periodic` 的情况见第 5 节。
+测试：`test_iso_speed_on_kodak_tri_x`、`test_ci_straight_line`、`test_ci_matches_report_on_tmax_d76`、`test_ci_nan_on_short_curve`、`test_dmin_star_same_operator`、`test_time_to_ci_interpolates_monotone_series`、`test_mtf_linear_system`、`test_mtf_periodic_exact`、`test_mtf_small_signal_limit`、`test_exposure_solve_target_independent`、`test_reciprocity_zero_stops_at_reference`、`test_reciprocity_paired_development`、`test_spectral_sensitivity_follows_dye_bands`、`test_strip_monotone_in_exposure`、`test_zero_patch_is_base_plus_fog`、`test_smoke_tri_x_d76_training_strip`。`test_granularity_expected_vs_sampled` 与 `test_mtf_small_signal_vs_periodic` 的情况见第 5 节。
 
 不物理之处：在标定前的先验值下 Tri-X 配 D-76 的光楔最高净密度约 0.013，净密度 0.1、0.8、1.0 的目标够不到，需要这些密度的指标（ISO 速度、颗粒度、MTF 的 `H₀`）返回 NaN。
 
@@ -980,12 +986,12 @@ r_先验 = (θ − μ)/τ，r_罚 = max(0, A_550 − 0.6, 0.2 − A_550)/0.02，
 | A | 活度 `Δε` 与 pH 干扰参数，用 pH 锚点 |
 | B | 每种胶片的光谱形状 |
 | C | 每种胶片的胶片块（D-76 曲线、MTF 尾段、倒易律拟合行、T-Max 颗粒度 8） |
-| D | 化学块与药液干扰参数，用全部训练组合 |
+| D | 化学块与药液干扰参数，用全部训练组合，另加两种胶片的 D-76 MTF 尾段（邻接效应的幅度由化学量决定，所以化学块也要看到它） |
 | E | C 与 D 的块坐标迭代，直到参数变化 < 0.1σ 且 χ² 相对变化 < 1e-3（最多 5 轮） |
 | F | 可辨识性（加权 SVD、先验主导规则、剖面似然）；不可辨识或先验主导的参数固定在阶段 E 的值并标 `assumed`，重做 E |
 | G | `write_back`（命令行 `atlas write-back`）写回数据文件并保存标定记录；训练报告交所有者确认阈值后，`freeze_record`（`atlas freeze`）冻结记录 |
 
-可辨识性规则：加权雅可比 `W^(1/2) J` 的奇异值比 < 1e-3 的方向上分量 > 0.3 的参数为松散；`σ_data > 0.5 τ_prior` 为先验主导；剖面似然 `Δχ² = 3.84`。写回时可辨识且非先验主导的参数标 `source: fitted`、写值与 `fit` 记录，否则标 `assumed`；`delta_cc` 不写回，`s_abs` 并入 `alpha0` 与染料带振幅，T-Max 的纵横比写成 `grain.mean_diameter = AR · grain.thickness`；每个改过的文件重新加载检查，失败则全部恢复。
+可辨识性规则：加权雅可比 `W^(1/2) J` 的奇异值比 < 1e-3 的方向上分量 > 0.3 的参数为松散，数据标准差 `σ_data` 算出来不是有限值的参数也算松散；`σ_data > 0.5 τ_prior` 为先验主导；剖面似然 `Δχ² = 3.84`。阶段 F 固定参数并重做 E 之后的第二次分析只重算阶段 C 与 D 的块（E 只拟合这两类块，A 与 B 的值没有动，沿用第一次的结果）；重算的块在记录里的 θ、σ、奇异值、s²、χ² 与各项计数都取第二次分析的值，松散标记取两次的并集。写回时可辨识且非先验主导的参数标 `source: fitted`、写值与 `fit` 记录，否则标 `assumed`；`delta_cc` 不写回，`s_abs` 并入 `alpha0` 与染料带振幅，T-Max 的纵横比写成 `grain.mean_diameter = AR · grain.thickness`；每个改过的文件重新加载检查，失败则全部恢复；`atlas calibrate` 已经写在 `data/calibration/<run_id>.yaml` 的记录也在恢复之列（写回失败不会删掉它）。
 
 **正态先验在写回后保留。** 写回前，正态先验以数据文件里的 `value` 为中心、`uncertainty` 为宽度。写回把这两个字段换成拟合值与拟合的不确定度，所以同时把原来的中心与宽度存进 `prior_mean`、`prior_sd`；`parameter_specs` 见到这两个字段就用它们。这样从写回后的文件再标定一次，先验不变。
 
