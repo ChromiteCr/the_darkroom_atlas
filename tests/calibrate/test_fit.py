@@ -379,6 +379,61 @@ def test_calibrate_fixes_and_reruns_e(training, synthetic, ctx) -> None:
     assert "bc_rounds" not in budget  # left at the spec's value
 
 
+def test_second_analysis_covers_the_refitted_blocks(
+    training, observations, synthetic, ctx, monkeypatch
+) -> None:
+    """After stage E has run again, the film and chemistry blocks are analysed again and the
+    F record describes that point. Stage A did not move and is not simulated a second time."""
+    from darkroom_atlas.calibrate import fit as fit_module
+
+    calls = []
+    real = fit_module._analyse
+
+    def spy(key, *args, **kwargs):
+        result = real(key, *args, **kwargs)
+        calls.append((key, result.s2, [float(v) for v in result.singular_values]))
+        return result
+
+    monkeypatch.setattr(fit_module, "_analyse", spy)
+    record = calibrate(
+        training,
+        ctx,
+        run_id="test-refresh",
+        stages=("A", "C", "D", "E", "F"),
+        starts=1,
+        films=[TX],
+        explore_iterations=2,
+        refine_iterations=2,
+        max_rounds=1,
+        profile_limits=(0, 0),
+        observations=list(stage_observations(observations, "A")) + list(synthetic),
+        simulator=FAKE,
+    )
+    assert [s.name for s in record.stages].count("E_polish") == 2
+    film = f"F:{TX}"
+    assert [key for key, _, _ in calls] == ["A", film, "C", film, "C"]
+    final = record.stages[-1]
+    for key, s2, singular in calls[-2:]:  # the analysis after the second stage E
+        assert final.optimizer["s2"][key] == pytest.approx(s2)
+        assert record.singular_values[key] == pytest.approx(singular)
+    assert final.optimizer["s2"]["A"] == pytest.approx(calls[0][1])
+
+
+def test_infinite_data_sigma_is_loose(training, observations, ctx, monkeypatch) -> None:
+    """A parameter whose data sigma is infinite is not determined by the data, whatever the
+    component rule says: it is loose, so the record and the write-back agree (assumed)."""
+    from darkroom_atlas.calibrate import fit as fit_module
+
+    monkeypatch.setattr(fit_module, "loose_parameters", lambda s, v: np.zeros(v.shape[0], bool))
+    specs = parameter_specs(training, "A")
+    obs = stage_observations(observations, "A")
+    block = fit_module._analyse("A", "A", specs, (), training, ctx, obs, FAKE, 1)
+    j = [s.name for s in specs].index("chemistry/kinetics:activity.delta_eps.amine")
+    assert not math.isfinite(block.sigma_data[j])  # fake_ph never reads it
+    assert block.loose[j]
+    assert np.all(np.isfinite(block.sigma_data[~block.loose]))
+
+
 def test_identifiability_ignores_prior(training, observations, ctx, tmp_path) -> None:
     """A parameter constrained only by its prior: zero data column, zero singular value,
     loose, not identifiable, written back as assumed (spec D1 10, 7.5)."""

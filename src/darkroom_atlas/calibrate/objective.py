@@ -172,7 +172,7 @@ def stage_observations(
 
     A: pH anchors. B: spectral shapes of ``films``. C: each of ``films``' D-76 characteristic
     curves, MTF tail, reciprocity rows and RMS granularity. D: every density, CI and table
-    cell, and every pH anchor. E: C and D together.
+    cell, the D-76 MTF tails of ``films`` and every pH anchor. E: C and D together.
     """
     key = _stage_key(stage)
     films = tuple(films)
@@ -191,7 +191,9 @@ def stage_observations(
                 (obs.kind == "density" and obs.condition.developer == "d-76")
                 or obs.kind in ("mtf", "reciprocity", "granularity")
             )
-            in_d = obs.kind in ("density", "ci", "table_ci", "ph")
+            # The MTF tail is the only data on the adjacency amplitude, which the chemistry
+            # sets (spec 6.7 step 8): the chemistry block fits it as well as the film block.
+            in_d = obs.kind in ("density", "ci", "table_ci", "ph") or (obs.kind == "mtf" and film)
             keep = in_c if key == "C" else in_d if key == "D" else in_c or in_d
         if keep:
             out.append(obs)
@@ -498,8 +500,21 @@ class SensitometerSimulator:
     def _reciprocity_group(self, observations, members, ctx, out) -> None:
         cond = dataclasses.replace(observations[members[0]].condition, source="")
         times = sorted({float(observations[i].x[0]) for i in members})
+        # Spec 6.8: each row is simulated under Kodak's paired development change.
+        percent: dict[float, float] = {}
+        for i in members:
+            t, p = float(observations[i].x[0]), float(observations[i].development_percent)
+            if percent.setdefault(t, p) != p:
+                raise ValueError(f"reciprocity rows at {t} s disagree on the development change")
         fn = self._fn("reciprocity", "darkroom_atlas.validate.metrics", "reciprocity")
-        result = fn(cond, times, ctx, criteria=_RECIPROCITY_CRITERIA, development_change=False)
+        result = fn(
+            cond,
+            times,
+            ctx,
+            criteria=_RECIPROCITY_CRITERIA,
+            development_change=False,
+            development_percent=[percent[t] for t in times],
+        )
         stops = np.asarray(result.stops, dtype=np.float64)
         mean = np.mean(stops, axis=1)  # spec 6.8: the mean of the two criteria
         for i in members:

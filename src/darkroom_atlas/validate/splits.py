@@ -172,6 +172,9 @@ _RULES: tuple[_Rule, ...] = (
         _R_NOT_OBS,
     ),
     # ---- Tri-X tables.yaml: reciprocity (7.6; the corrections are checks, 6.8) ---------------
+    # The development items stay within-checks (their CI-restoration column is only compared),
+    # but their percentages also set the development under which the fitted exposure rows are
+    # simulated: Kodak prints exposure and development as one prescription (6.8).
     _rule(_XT + r"reciprocity/(0\.0001|0\.001|0\.01|0\.1|1|10)s", "training"),
     _rule(_XT + r"reciprocity/(1e-05|100)s", "within_checks"),
     _rule(_XT + r"reciprocity/(1e-05|0\.0001|0\.001|1|10|100)s/development", "within_checks"),

@@ -485,6 +485,27 @@ def test_observation_validation():
         Observation(**ok | {"n_effective": 0.0})
     with pytest.raises(ValueError, match="item_id"):
         Observation(**ok | {"item_id": ""})
+    assert o.development_percent == 0.0
+    with pytest.raises(ValueError, match="reciprocity rows only"):
+        Observation(**ok | {"development_percent": -10.0})
+    recip = ok | {"kind": "reciprocity", "item_id": "x#reciprocity/1s", "x": [1.0], "y": [1.0]}
+    assert Observation(**recip | {"development_percent": -10}).development_percent == -10.0
+    for bad in (-100.0, math.nan):
+        with pytest.raises(ValueError, match="development_percent"):
+            Observation(**recip | {"development_percent": bad})
+
+
+def test_reciprocity_rows_carry_kodaks_development_change(training, within):
+    """Spec 6.8: each Tri-X row carries the development change Kodak prints with it."""
+    rows = {o.item_id.rsplit("/", 1)[-1]: o for o in [*training, *within]
+            if o.kind == "reciprocity" and o.item_id.startswith(_TX)}  # fmt: skip
+    expect = {"1e-05s": 20.0, "0.0001s": 15.0, "0.001s": 10.0, "0.01s": 0.0, "0.1s": 0.0,
+              "1s": -10.0, "10s": -20.0, "100s": -30.0}  # fmt: skip
+    assert {k: o.development_percent for k, o in rows.items()} == expect
+    t_max = [
+        o for o in [*training, *within] if o.kind == "reciprocity" and o.item_id.startswith(_TM)
+    ]
+    assert t_max and all(o.development_percent == 0.0 for o in t_max)  # no development column
 
 
 def test_table_ci_sigma_rejects_bad_class():

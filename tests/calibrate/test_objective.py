@@ -114,13 +114,16 @@ class _Reciprocity:
     stops: np.ndarray
 
 
-def fake_reciprocity(condition, times, ctx, *, criteria, development_change=True):
+def fake_reciprocity(
+    condition, times, ctx, *, criteria, development_change=True, development_percent=None
+):
     assert development_change is False  # the objective reads the stops only
     layer = _layer(ctx.library, condition.material_id)
     tau = float(layer.latent.tau0_median.value)
     t = np.asarray(times, dtype=np.float64)
-    stops = np.log2(1.0 + t / tau)[:, None] + np.zeros((1, len(criteria)))
-    return _Reciprocity(stops)
+    pct = np.zeros(t.shape) if development_percent is None else np.asarray(development_percent)
+    stops = np.log2(1.0 + t / tau) - np.log2(1.0 + pct / 100.0)  # less development, more light
+    return _Reciprocity(stops[:, None] + np.zeros((1, len(criteria))))
 
 
 def fake_ph(library, bath_id, dilution, temperature_c):
@@ -179,8 +182,18 @@ def test_stage_observations_follow_spec_7_3(observations) -> None:
     assert all(o.condition.material_id == TM for o in c)
     assert all(o.condition.developer == "d-76" for o in c if o.kind == "density")
     d = stage_observations(observations, "D")
-    assert {o.kind for o in d} == {"density", "ci", "table_ci", "ph"}
+    assert {o.kind for o in d} == {"density", "ci", "table_ci", "ph", "mtf"}
     assert not any(o.kind == "speed" for o in d)  # speed is report-only (7.2)
+    # The chemistry sets the adjacency amplitude, so its block fits the MTF tails too (6.7).
+    tails = [o for o in d if o.kind == "mtf"]
+    assert {o.condition.material_id for o in tails} == {TX, TM}
+    assert all(o.condition.developer == "d-76" for o in tails)
+    assert tails == [o for o in stage_observations(observations, "C") if o.kind == "mtf"]
+    assert not [o for o in stage_observations(observations, "D", films=[TX]) if (
+        o.kind == "mtf" and o.condition.material_id == TM
+    )]
+    e = stage_observations(observations, "E")
+    assert len(e) == len({o.item_id for o in e})  # an observation of both blocks is listed once
     with pytest.raises(ValueError, match="unknown stage"):
         stage_observations(observations, "Z")
 
@@ -214,6 +227,30 @@ def test_prior_row_value(training, observations, ctx) -> None:
     detail = residuals_detail(theta, specs, obs, training, ctx, simulator=FAKE)
     row = detail.labels.index(f"prior:{specs[i].name}")
     assert detail.values[row] == pytest.approx(0.3 / specs[i].prior_tau, rel=1e-12)
+
+
+def test_reciprocity_rows_pass_kodaks_development_change(training, observations, ctx) -> None:
+    """Spec 6.8: one call per film with each row's development change (T-Max prints none)."""
+    calls = []
+
+    def recording(condition, times, ctx, **kw):
+        calls.append((condition.material_id, list(times), list(kw["development_percent"])))
+        return fake_reciprocity(condition, times, ctx, **kw)
+
+    specs = parameter_specs(training, "C")
+    obs = [o for o in stage_observations(observations, "C") if o.kind == "reciprocity"]
+    sim = dataclasses.replace(FAKE, reciprocity=recording)
+    detail = residuals_detail(_theta(training, specs), specs, obs, training, ctx, simulator=sim)
+    got = {m: dict(zip(t, p, strict=True)) for m, t, p in calls}
+    assert len(calls) == 2
+    assert got[TX] == {1e-4: 15.0, 1e-3: 10.0, 0.01: 0.0, 0.1: 0.0, 1.0: -10.0, 10.0: -20.0}
+    assert set(got[TM].values()) == {0.0} and len(got[TM]) == 6
+    # Each row gets the simulated value of its own time and development change.
+    for o, sim_value in zip(obs, detail.simulated, strict=True):
+        tau = float(_layer(training, o.condition.material_id).latent.tau0_median.value)
+        t = float(o.x[0])
+        expect = math.log2(1.0 + t / tau) - math.log2(1.0 + o.development_percent / 100.0)
+        assert float(sim_value[0]) == pytest.approx(expect, rel=1e-12)
 
 
 def test_data_row_is_weighted_difference_over_sigma(training, observations, ctx) -> None:

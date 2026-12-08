@@ -216,6 +216,18 @@ def test_writeback_restores_files_on_failure(root) -> None:
     assert not (root / "calibration/wb-test.yaml").exists()
 
 
+def test_failed_writeback_keeps_the_record_of_the_calibration(root) -> None:
+    """``atlas calibrate`` has written ``calibration/<run_id>.yaml`` before the write-back; a
+    write-back that fails puts that file back as it was (it is the only copy of the run)."""
+    target = root / "calibration/wb-test.yaml"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("as written by the calibration\n", encoding="utf-8")
+    bad = _record([_result(f"{TX}.grain.sigma_log", -5.0, identifiable=False)])
+    with pytest.raises(Exception, match="sigma_log|bounds|outside"):
+        write_back(bad, root)
+    assert target.read_text(encoding="utf-8") == "as written by the calibration\n"
+
+
 def test_writeback_rejects_bad_input(root) -> None:
     with pytest.raises(TypeError):
         write_back({"run_id": "x"}, root)

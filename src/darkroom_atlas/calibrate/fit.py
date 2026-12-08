@@ -908,6 +908,9 @@ def _analyse(
     chi2 = detail.chi2_data
     s2 = chi2 / dof if dof > 0.0 and chi2 > 0.0 else 1.0
     sigma_data = _data_sigma(s, v)
+    # No finite data sigma means the data do not determine the parameter, whatever basis the
+    # decomposition chose inside a null space: loose as well.
+    loose = loose | ~np.isfinite(sigma_data)
     sigma_data[loose] = math.inf
     return _BlockResult(
         key=key,
@@ -1312,12 +1315,24 @@ def _calibrate(
             refreshed = {
                 k: _analyse(k, st, sp, fl, lib, ctx, observations, simulator, workers)
                 for k, st, sp, fl in blocks_def
+                if st in ("C", "D")  # stage E fits these blocks only; A and B have not moved
             }
             for block in blocks:
-                new = refreshed[block.key]
+                new = refreshed.get(block.key)
+                if new is None:
+                    continue
+                # The record describes the point after the second stage E. A fixed parameter
+                # keeps the sigma and the flags that fixed it.
                 keep = np.array([s.name not in fixed for s in block.specs])
                 block.sigma = np.where(keep, new.sigma, block.sigma)
+                block.sigma_data = np.where(keep, new.sigma_data, block.sigma_data)
                 block.theta = np.where(keep, new.theta, block.theta)
+                block.loose = block.loose | new.loose
+                block.singular_values = new.singular_values
+                block.s2, block.chi2 = new.s2, new.chi2
+                block.n_effective, block.n_observations = new.n_effective, new.n_observations
+                block.n_penalised = new.n_penalised
+                block.observation_chi2 = new.observation_chi2
         parameters = _results(blocks, profiles, lib)
         for block in blocks:
             values = [float(v) for v in block.singular_values]

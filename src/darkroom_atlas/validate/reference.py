@@ -154,6 +154,11 @@ class Observation:
     net density (granularity), indicated exposure time in s (reciprocity), temperature in C
     (ph). ``y``: density, CI (table_ci: CI_aim), log H_m* (speed), pH, log S shape, MTF %,
     granularity, stops.
+
+    ``development_percent`` (reciprocity only, 0 for every other kind): Kodak's development
+    change printed with the row's exposure change, in percent of the reference development
+    time. The two adjustments are one prescription, so the stops are simulated under it
+    (spec 6.8).
     """
 
     kind: ObservationKind
@@ -166,6 +171,7 @@ class Observation:
     n_effective: float
     d_min_ref: float | None = None
     in_objective: bool = True
+    development_percent: float = 0.0
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -190,6 +196,14 @@ class Observation:
             raise ValueError(f"{self.item_id}: an objective term needs finite sigma > 0")
         if not (math.isfinite(self.n_effective) and self.n_effective > 0.0):
             raise ValueError(f"{self.item_id}: n_effective must be positive")
+        pct = float(self.development_percent)
+        if not (math.isfinite(pct) and pct > -100.0):
+            raise ValueError(f"{self.item_id}: development_percent must be finite and > -100")
+        if pct != 0.0 and self.kind != "reciprocity":
+            raise ValueError(
+                f"{self.item_id}: development_percent applies to reciprocity rows only"
+            )
+        object.__setattr__(self, "development_percent", pct)
 
 
 def takes_delta_cc(obs: Observation) -> bool:
@@ -525,6 +539,9 @@ def _reciprocity(item: ConditionedItem, library: Library, *, train: bool) -> Obs
                 [1.0],
                 1.0,
                 in_objective=train,
+                # Spec 6.8: Kodak prints the exposure AND the development adjustment as one
+                # prescription (T-Max 100 prints none: 0).
+                development_percent=float(row.get("development_change_percent") or 0.0),
             )
     return None
 

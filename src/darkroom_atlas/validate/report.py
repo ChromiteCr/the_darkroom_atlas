@@ -212,8 +212,21 @@ def _sim_granularity(condition: Any, ctx: RunContext) -> float:
     return float(result.expected_rms)
 
 
-def _sim_reciprocity(condition: Any, times: np.ndarray, ctx: RunContext) -> np.ndarray:
-    result = _sim_metric("reciprocity")(condition, list(times), ctx)
+def _sim_reciprocity(
+    condition: Any,
+    times: np.ndarray,
+    ctx: RunContext,
+    *,
+    development_percent: Sequence[float] | None = None,
+    development_change: bool = True,
+) -> np.ndarray:
+    result = _sim_metric("reciprocity")(
+        condition,
+        list(times),
+        ctx,
+        development_change=development_change,
+        development_percent=development_percent,
+    )
     return np.asarray(result.stops, dtype=np.float64)
 
 
@@ -249,6 +262,7 @@ class _Evaluator:
         self.time_of = time_of
         self.strips: dict[str, Any] = {}
         self._ci: dict[tuple[str, int], tuple[float, str]] = {}
+        self.reciprocity: dict[str, _Result] = {}  # every reciprocity row evaluated, by id
 
     def prepare(self, observations: Iterable[Any]) -> None:
         """Run one strip per condition class, over the union of the needed times."""
@@ -399,8 +413,20 @@ class _Evaluator:
         return _Result(obs, np.array([_sim_granularity(obs.condition, self.ctx)]))
 
     def _eval_reciprocity(self, obs: Any, *, absolute: bool) -> _Result:
-        stops = _sim_reciprocity(obs.condition, obs.x, self.ctx)
-        return _Result(obs, np.mean(stops[:, :2], axis=1))
+        """Mean stops of the two criteria under Kodak's paired development change (spec 6.8,
+        scored); a row with a change also gets the stops at the unchanged development
+        (``extra["standard_stops"]``, information only)."""
+        pct = float(getattr(obs, "development_percent", 0.0))
+        stops = _sim_reciprocity(
+            obs.condition, obs.x, self.ctx, development_percent=[pct] * obs.x.size
+        )
+        extra = {"development_percent": pct, "standard_stops": math.nan}
+        if pct != 0.0:
+            standard = _sim_reciprocity(obs.condition, obs.x, self.ctx, development_change=False)
+            extra["standard_stops"] = float(np.mean(standard[0, :2]))
+        result = _Result(obs, np.mean(stops[:, :2], axis=1), extra=extra)
+        self.reciprocity[obs.item_id] = result
+        return result
 
 
 # --------------------------------------------------------------------------------------
@@ -1195,6 +1221,7 @@ def validation_report(
     within = (
         _within_rows(within_check_observations(train_view), ev, material_id) if not partial else []
     )
+    reciprocity_rows = _reciprocity_rows(ev, material_id, out_dir)
     md = _render(
         material_id,
         ctx,
@@ -1208,6 +1235,7 @@ def validation_report(
         after_unblinding,
         partial,
         out_dir,
+        reciprocity=reciprocity_rows,
     )
     path = out_dir / "report.md"
     path.write_text(md, encoding="utf-8")
@@ -1313,6 +1341,48 @@ def _within_rows(
     return rows
 
 
+def _reciprocity_rows(
+    ev: _Evaluator, material_id: str, out_dir: Path
+) -> list[tuple[float, str, float, float, float, float, bool]]:
+    """Every reciprocity row the report evaluated, by exposure time, and ``csv/reciprocity.csv``.
+
+    A row is ``(t, item, Kodak stops, development change %, stops under that change (spec
+    6.8, the value checked), stops at the unchanged development (information only; NaN for a
+    row without a change), scored as a training row)``.
+    """
+    rows = []
+    for item_id, r in ev.reciprocity.items():
+        o = r.obs
+        if o.condition is None or o.condition.material_id != material_id:
+            continue
+        rows.append(
+            (
+                float(o.x[0]),
+                item_id.removeprefix("kodak/"),
+                float(o.y[0]),
+                float(r.extra.get("development_percent", 0.0)),
+                float(r.sim[0]),
+                float(r.extra.get("standard_stops", math.nan)),
+                bool(o.in_objective),
+            )
+        )
+    rows.sort()
+    if rows:
+        _write_csv(
+            out_dir / "csv" / "reciprocity.csv",
+            [
+                "indicated_time_s",
+                "kodak_stops",
+                "development_change_percent",
+                "simulated_stops",
+                "simulated_stops_standard_development",
+                "training",
+            ],
+            [np.array([row[k] for row in rows], dtype=np.float64) for k in (0, 2, 3, 4, 5, 6)],
+        )
+    return rows
+
+
 def _write_outputs(
     out_dir: Path,
     reports: list[_PairReport],
@@ -1413,6 +1483,8 @@ def _render(
     after_unblinding,
     partial,
     out_dir,
+    *,
+    reciprocity=(),
 ) -> str:
     commit, clean = _git_state()
     tree_sha, files = _data_hashes(Path(library.root))
@@ -1513,6 +1585,29 @@ def _render(
         ]
         L += [f"| `{i}` | {k} | {_fmt(v)} | {n} |" for i, k, v, n in within]
         L.append("")
+    if reciprocity:
+        L += [
+            "## 倒易律与 Kodak 表",
+            "",
+            (
+                "Kodak 把曝光修正与显影修正作为一个处方给出，所以模拟档数在该行的显影修正下求"
+                "（参考 1/100 s 用原显影时间，spec 6.8）；训练行按此计分，内部检查行按此标出。"
+                "“标准显影”列是不改显影时间时的档数，只供参考，不计分。档数为净密度 0.10 与 "
+                "0.80 两个判据的平均。"
+            ),
+            "",
+            "| 曝光时间 (s) | 项 | 用途 | Kodak 档数 | 显影修正 | 模拟（配对显影） | 模拟（标准显影，参考） |",
+            "|--------------|----|------|------------|----------|------------------|------------------------|",
+        ]
+        for t, item, kodak, pct, sim, standard, training in reciprocity:
+            use = "训练" if training else "内部检查"
+            change = f"{pct:+g} %" if pct != 0.0 else "无"
+            info = _fmt(standard, 3) if pct != 0.0 else "—"
+            L.append(
+                f"| {t:g} | `{item.rsplit('/', 1)[-1]}` | {use} | {_fmt(kodak, 3)} | {change} | "
+                f"{_fmt(sim, 3)} | {info} |"
+            )
+        L += ["", "数值见 `csv/reciprocity.csv`。", ""]
     L += _parameter_section(record)
     L += ["## 图与数据", ""]
     L += [f"- ![{f.stem}]({f.name})" for f in figures] or [

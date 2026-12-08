@@ -689,8 +689,9 @@ def rms_granularity(
     (stop, fix, wash applied) fills a ``patch_um`` square at ``pitch_um``. Statistical grain
     mode, ``aperture_um`` circular apertures on a non-overlapping square grid of the same
     pitch, area-coverage weights, visual density. ``sample=False`` skips the sampled
-    readout (``rms``, ``standard_error`` NaN). NaN values when the strip does not reach
-    ``net_density``. Deterministic for a given ``ctx.seed``.
+    readout (``rms``, ``standard_error`` NaN). NaN values when the film does not reach
+    ``net_density`` (:func:`~darkroom_atlas.validate.sensitometer.solve_net_density`).
+    Deterministic for a given ``ctx.seed``.
     """
     net_density = _positive_number("net_density", net_density)
     aperture_um = _positive_number("aperture_um", aperture_um)
@@ -707,7 +708,7 @@ def rms_granularity(
     n_side = math.floor(n * pitch_um / aperture_um + 1e-9)
     n_ap = n_side * n_side
     unit = _sen.photons_per_lux_s(condition.illuminant, ctx.grid)
-    (x,) = _sen._solve_log_scale(develop, film, unit, _sen.wedge_log_h(), (net_density,))
+    (x,) = _sen.solve_net_density(develop, film, unit, (net_density,))
     if not math.isfinite(x):
         return GranularityResult(math.nan, math.nan, math.nan, math.nan, n_ap)
     ev, es = _sen._exposures(film, (10.0**x * unit)[None, :])
@@ -895,18 +896,24 @@ def reciprocity(
     criteria: Sequence[float] = (0.10, 0.80),
     kodak_adjusted_s: Sequence[float] | None = None,
     development_change: bool = True,
+    development_percent: Sequence[float] | None = None,
 ) -> ReciprocityResult:
     """Reciprocity of ``condition`` at exposure times ``times_s`` (spec 6.8).
 
     Stops: ``log2(H(t) / H(t_ref))``, ``t_ref = 1/100 s``, ``H`` the exposure reaching each
-    net visual density of ``criteria`` at the condition's last development time. Adjusted
+    net visual density of ``criteria`` at the condition's last development time. Kodak
+    prints each exposure adjustment together with a development adjustment; with
+    ``development_percent`` (one per time, Kodak's change in percent, 0 for none) ``H(t)``
+    is found at the development time scaled by ``1 + percent / 100`` and ``H(t_ref)`` at
+    the unchanged time. Without it (or with 0) the condition is used as given. Adjusted
     time (only where ``kodak_adjusted_s``, one per time, is finite): at illuminance
-    ``H(t_ref) / t`` the time reaching the criterion, by 4 fixed secant iterations in log t,
-    compared as ``log10(t_adj_sim / t_adj_kodak)``. Development change: the time at which
-    CI(t) (zero-patch D_min, snapshots every 15 s to 1.5 times the development time)
-    reaches the reference CI, as a percent change of the development time. With
-    ``development_change=False`` that part is not simulated and the column is NaN (the
-    calibration objective reads the stops only, and the CI series is most of the cost).
+    ``H(t_ref) / t`` the time reaching the criterion under the same development, by 4 fixed
+    secant iterations in log t, compared as ``log10(t_adj_sim / t_adj_kodak)``. Development
+    change: the time at which CI(t) (zero-patch D_min, snapshots every 15 s to 1.5 times the
+    development time) reaches the reference CI, as a percent change of the development
+    time; it does not use ``development_percent``. With ``development_change=False`` that
+    part is not simulated and the column is NaN (the calibration objective reads the stops
+    only, and the CI series is most of the cost).
     """
     times = _positive_vector("times_s", times_s)
     crit = _positive_vector("criteria", criteria)
@@ -916,16 +923,28 @@ def reciprocity(
         kodak = np.asarray(kodak_adjusted_s, dtype=np.float64)
         if kodak.shape != times.shape or np.any(kodak <= 0.0):
             raise ValueError("kodak_adjusted_s must hold one positive time (or NaN) per time")
+    pct = np.zeros(times.shape)
+    if development_percent is not None:
+        pct = np.asarray(development_percent, dtype=np.float64)
+        if pct.shape != times.shape or not np.all(np.isfinite(pct)) or np.any(pct <= -100.0):
+            raise ValueError("development_percent must hold one finite value > -100 per time")
+    t_dev = condition.times_s[-1]
+    paired = [
+        condition
+        if p == 0.0
+        else dataclasses.replace(condition, times_s=(t_dev * (1.0 + float(p) / 100.0),))
+        for p in pct
+    ]
     ref = _log_h_at(condition, ctx, RECIPROCITY_REFERENCE_S, crit)
-    log_h = np.array([_log_h_at(condition, ctx, float(t), crit) for t in times])
+    log_h = np.array([_log_h_at(paired[i], ctx, float(t), crit) for i, t in enumerate(times)])
     stops = (log_h - ref[None, :]) / math.log10(2.0)
 
     adjusted = np.full(log_h.shape, math.nan)
     for i, j in zip(*np.nonzero(np.isfinite(kodak[:, None]) & np.isfinite(log_h)), strict=True):
         log_i = ref[j] - math.log10(times[i])  # log10 illuminance H(t_ref) / t_ind
 
-        def g(u: float, j: int = j, log_i: float = log_i) -> float:
-            return float(_log_h_at(condition, ctx, 10.0**u, crit[j : j + 1])[0]) - u - log_i
+        def g(u: float, j: int = j, log_i: float = log_i, cond: Condition = paired[i]) -> float:
+            return float(_log_h_at(cond, ctx, 10.0**u, crit[j : j + 1])[0]) - u - log_i
 
         u_prev, g_prev = math.log10(times[i]), float(log_h[i, j] - ref[j])
         u = u_prev + g_prev  # first step: scale the time by the exposure factor
@@ -942,7 +961,6 @@ def reciprocity(
     change = np.full(times.shape, math.nan)
     if not development_change:
         return ReciprocityResult(times, stops, adjusted, change)
-    t_dev = condition.times_s[-1]
     t_ref_series, ci_ref_series = _ci_series(condition, ctx, RECIPROCITY_REFERENCE_S)
     ci_ref = float(ci_at_times(t_ref_series, ci_ref_series, np.array([t_dev]))[0])
     if math.isfinite(ci_ref):

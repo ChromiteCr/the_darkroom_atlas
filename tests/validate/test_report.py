@@ -120,6 +120,42 @@ def test_unknown_material(tmp_path, ctx):
         report.validation_report("nope/none", ctx, tmp_path)
 
 
+def test_reciprocity_scored_under_kodaks_development(tmp_path, monkeypatch, ctx):
+    """Spec 6.8: the scored stops use each row's development change, the same percentages as
+    the objective; rows with a change also show the stops at standard development."""
+    from types import SimpleNamespace
+
+    from darkroom_atlas.validate import metrics
+
+    calls = []
+
+    def fake(condition, times, ctx, *, development_change=True, development_percent=None, **kw):
+        calls.append((float(times[0]), development_percent, development_change))
+        pct = (
+            np.zeros(len(times)) if development_percent is None else np.asarray(development_percent)
+        )
+        stops = np.log2(1.0 + np.asarray(times) / 0.1) - np.log2(1.0 + pct / 100.0)
+        return SimpleNamespace(stops=stops[:, None] + np.zeros((1, 2)))
+
+    monkeypatch.setattr(metrics, "reciprocity", fake)
+    path = report.validation_report(TX, ctx, tmp_path, pairs=["d-76"], only=["reciprocity"])
+    paired = {t: p[0] for t, p, _ in calls if p is not None}
+    assert paired == {1e-4: 15.0, 1e-3: 10.0, 0.01: 0.0, 0.1: 0.0, 1.0: -10.0, 10.0: -20.0}
+    standard = sorted(t for t, p, change in calls if p is None and change is False)
+    assert standard == [1e-4, 1e-3, 1.0, 10.0]  # only the rows with a change
+    text = path.read_text(encoding="utf-8")
+    assert "## 倒易律与 Kodak 表" in text
+    row = next(ln for ln in text.splitlines() if ln.startswith("| 10 |"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[2:] == ["训练", "2", "-20 %", f"{math.log2(101) + math.log2(1.25):.3g}",
+                         f"{math.log2(101):.3g}"]  # fmt: skip
+    row = next(ln for ln in text.splitlines() if ln.startswith("| 0.1 |"))
+    assert row.rstrip().endswith("| 无 | 1 | — |")
+    table = (tmp_path / "csv" / "reciprocity.csv").read_text(encoding="utf-8").splitlines()
+    assert table[0].startswith("indicated_time_s,kodak_stops,development_change_percent")
+    assert len(table) == 7
+
+
 def test_thresholds_hash_is_stable():
     assert report.thresholds_sha256() == report.thresholds_sha256()
     assert len(report.metrics_code_sha256()) == 64

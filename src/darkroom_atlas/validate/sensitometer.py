@@ -62,6 +62,7 @@ __all__ = [
     "sensitometric_batch",
     "sensitometric_spectrum",
     "sensitometric_strip",
+    "solve_net_density",
     "wedge_log_h",
 ]
 
@@ -69,6 +70,7 @@ WEDGE_STEP = 0.15
 """log H spacing of the step wedge (spec 6.1, CAL 1.6)."""
 WEDGE_MARGIN = 0.30  # spec 6.1: the wedge spans the reference curve +- 0.30 log H
 WEDGE_DEFAULT = (-4.0, 1.0)  # spec 6.1: log H range without a reference curve
+WEDGE_LONG = (-4.0, 3.0)  # only where the default wedge does not reach a density (6.6)
 STEP_AREA_CM2 = 1.0
 """Film area of one wedge step, cm2 (spec 6.1, assumed)."""
 SECANT_ITERATIONS = 4
@@ -464,6 +466,25 @@ def _solve_log_scale(
     return out
 
 
+def solve_net_density(
+    develop: Develop, film: _Film, unit_photons: np.ndarray, targets: Sequence[float]
+) -> np.ndarray:
+    """log10 of the exposure scale of one light ``(B,)`` giving each net visual density.
+
+    :func:`_solve_log_scale` on the default wedge of spec 6.1. A target that this wedge does
+    not bracket (a slow film reaches net density 2.0 only above its top, log H +1.1) is solved
+    once more on the wedge of :data:`WEDGE_LONG`; a target the default wedge brackets is not
+    affected by that. NaN where neither wedge brackets the target.
+    """
+    tg = np.asarray(targets, dtype=np.float64)
+    x = _solve_log_scale(develop, film, unit_photons, wedge_log_h(), tg)
+    missing = ~np.isfinite(x)
+    if np.any(missing):
+        long = wedge_log_h(np.array(WEDGE_LONG) + [WEDGE_MARGIN, -WEDGE_MARGIN])
+        x[missing] = _solve_log_scale(develop, film, unit_photons, long, tg[missing])
+    return x
+
+
 def _exposures(film: _Film, photons: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Descriptors of columns exposed to ``photons`` ``(M, B)`` plus a zero column."""
     photons = np.concatenate([photons, np.zeros((1, photons.shape[1]))])
@@ -474,7 +495,7 @@ def exposure_for_net_density(condition: Condition, net_density: float, ctx: RunC
     """Exposure (lux*s) giving ``net_density`` above the zero patch at the last development
     time (spec 6.6 step 1, 6.7 step 2): strip interpolation then 4 fixed secant iterations.
 
-    NaN when the default wedge does not reach ``net_density``.
+    NaN when ``net_density`` is not reached (:func:`solve_net_density`).
     """
     _check(condition, ctx)
     if isinstance(net_density, bool) or not math.isfinite(float(net_density)):
@@ -484,5 +505,5 @@ def exposure_for_net_density(condition: Condition, net_density: float, ctx: RunC
     film = _film(condition, ctx)
     unit = photons_per_lux_s(condition.illuminant, ctx.grid)
     develop = _default_develop(film, condition, ctx)
-    (x,) = _solve_log_scale(develop, film, unit, wedge_log_h(), (float(net_density),))
+    (x,) = solve_net_density(develop, film, unit, (float(net_density),))
     return float(10.0**x) if math.isfinite(x) else math.nan

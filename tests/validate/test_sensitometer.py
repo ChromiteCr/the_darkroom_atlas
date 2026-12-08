@@ -185,6 +185,32 @@ def test_exposure_for_net_density_nan_when_unreachable(d76, ctx):
     assert math.isnan(vs.exposure_for_net_density(d76, 5.0, ctx))
 
 
+def test_net_density_beyond_the_default_wedge(monkeypatch):
+    """A density the default wedge (top log H +1.1) does not reach is solved on the long
+    wedge; a density the default wedge brackets is solved exactly as before, without it."""
+    strips = []
+
+    def develop(ev, es, _mask, _area):  # D = 0.6 (log H + 2), between 0 and 3
+        strips.append(ev.size)
+        with np.errstate(divide="ignore"):
+            return np.clip(0.6 * (np.log10(ev) + 2.0), 0.0, 3.0)
+
+    monkeypatch.setattr(vs, "_exposures", lambda film, photons: (
+        np.append(photons[:, 0], 0.0), None))  # fmt: skip
+    unit = np.array([1.0])
+    default = vs.wedge_log_h()
+    assert default[-1] < 4.0 / 3.0  # net 2.0 lies above the default wedge
+    (inside,) = vs.solve_net_density(develop, None, unit, (1.0,))
+    assert max(strips) == default.size + 1  # no long strip for a bracketed density
+    assert inside == vs._solve_log_scale(develop, None, unit, default, (1.0,))[0]
+    strips.clear()
+    x = vs.solve_net_density(develop, None, unit, (1.0, 2.0, 5.0))
+    assert x[0] == inside
+    assert x[1] == pytest.approx(4.0 / 3.0, abs=1e-9)
+    assert math.isnan(x[2])  # above the film's maximum density: not reached on any wedge
+    assert max(strips) == vs.wedge_log_h(np.array(vs.WEDGE_LONG) + [0.3, -0.3]).size + 1
+
+
 def test_exposure_for_net_density_rejects_bad_target(d76, ctx):
     for bad in (0.0, -0.1, math.nan, math.inf, True):
         with pytest.raises(ValueError):

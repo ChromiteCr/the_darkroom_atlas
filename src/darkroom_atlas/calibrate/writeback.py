@@ -349,7 +349,10 @@ def _apply(text: str, edits: Sequence[_Edit], record: CalibrationRecord, where: 
 
 def write_back(record: CalibrationRecord, library_root: Path) -> list[Path]:
     """Write ``record``'s parameters into the data files under ``library_root`` and save the
-    record as ``calibration/<run_id>.yaml`` (spec D1 7.8). Returns the written paths."""
+    record as ``calibration/<run_id>.yaml`` (spec D1 7.8). Returns the written paths.
+
+    If a written file does not load back, every file is restored to its text from before the
+    call (a record file that did not exist is removed) and the error is raised."""
     if not isinstance(record, CalibrationRecord):
         raise TypeError(f"record must be a CalibrationRecord, got {type(record).__name__}")
     root = Path(library_root)
@@ -358,6 +361,10 @@ def write_back(record: CalibrationRecord, library_root: Path) -> list[Path]:
     plan = _plan(record, library)
     originals = {path: path.read_text(encoding="utf-8") for path in plan}
     new_texts = {path: _apply(originals[path], plan[path], record, path) for path in sorted(plan)}
+    if target.is_file():
+        # Written by ``atlas calibrate`` and the only copy of the run: a failure below puts
+        # it back, it is never deleted.
+        originals[target] = target.read_text(encoding="utf-8")
     record_text = yaml.safe_dump(
         record.model_dump(mode="json"), sort_keys=False, allow_unicode=False, width=100
     )

@@ -261,9 +261,61 @@ def test_reciprocity_rejects_bad_input(d76, ctx):
         {"times_s": [0.0]},
         {"times_s": [0.01], "criteria": (-0.1,)},
         {"times_s": [0.01, 1.0], "kodak_adjusted_s": [1.0]},
+        {"times_s": [0.01, 1.0], "development_percent": [-10.0]},
+        {"times_s": [1.0], "development_percent": [-100.0]},
+        {"times_s": [1.0], "development_percent": [math.nan]},
     ):
         with pytest.raises(ValueError):
             vm.reciprocity(d76, ctx=ctx, **kw)
+
+
+def _recording_log_h(calls):
+    """Stand-in for ``_log_h_at``: log H rises with log t and falls with development time."""
+
+    def log_h_at(condition, ctx, time_s, criteria):
+        calls.append((condition, float(time_s), tuple(criteria)))
+        t_dev = condition.times_s[-1]
+        return np.array([0.3 * math.log10(time_s) - 0.5 * math.log10(t_dev) + c for c in criteria])
+
+    return log_h_at
+
+
+def test_reciprocity_paired_development(d76, ctx, monkeypatch):
+    """Spec 6.8: H(t) under the row's development change, H(t_ref) at the given time."""
+    calls = []
+    monkeypatch.setattr(vm, "_log_h_at", _recording_log_h(calls))
+    times, crit = [0.1, 1.0, 10.0], (0.1, 0.8)
+    plain = vm.reciprocity(d76, times, ctx, criteria=crit, development_change=False)
+    plain_calls = list(calls)
+    calls.clear()
+    zero = vm.reciprocity(
+        d76, times, ctx, criteria=crit, development_change=False, development_percent=[0, 0, 0]
+    )
+    # No change (None or 0) uses the condition as given: the same calls, bit for bit.
+    assert np.array_equal(zero.stops, plain.stops)
+    assert [(c is d76, t, k) for c, t, k in calls] == [(c is d76, t, k) for c, t, k in plain_calls]
+    assert all(c is d76 for c, _, _ in plain_calls)
+    calls.clear()
+    paired = vm.reciprocity(
+        d76,
+        times,
+        ctx,
+        criteria=crit,
+        development_change=False,
+        development_percent=[0.0, -10.0, -20.0],
+        kodak_adjusted_s=[math.nan, 2.0, math.nan],
+    )
+    t_dev = d76.times_s[-1]
+    ref, *rows = calls[:4]
+    assert ref[0] is d76 and ref[1] == vm.RECIPROCITY_REFERENCE_S  # reference: unchanged
+    assert [r[0].times_s for r in rows] == [d76.times_s, (0.9 * t_dev,), (0.8 * t_dev,)]
+    assert all(r[0].exposure_time_s == d76.exposure_time_s for r in rows)
+    # The adjusted-time secant of the 1 s row runs under the same -10 % development.
+    assert calls[4:] and all(c.times_s == (0.9 * t_dev,) for c, _, _ in calls[4:])
+    # Less development needs more exposure: +0.5 log10(1/0.9) per criterion, in stops.
+    shift = 0.5 * np.log10([1.0, 1 / 0.9, 1 / 0.8]) / math.log10(2.0)
+    np.testing.assert_allclose(paired.stops - plain.stops, shift[:, None] + np.zeros((1, 2)))
+    assert np.isnan(paired.development_change_percent).all()
 
 
 # ---------------------------------------------------------------------------------------
