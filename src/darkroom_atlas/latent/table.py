@@ -6,10 +6,14 @@ not-a-knot cubic spline in ``log10 m`` (coefficients built with the table), clam
 first node below the range and to the last node above it, clips the tiny spline undershoots
 at 0 and renormalises.
 
-With a grain-to-grain efficiency spread (``efficiency_sigma > 0``) the distribution depends on
-a grain only through its electron count ``eta m``, so one chain table on a ``log10(eta m)``
-grid serves every class and every efficiency node; each table entry is the weighted sum of its
-spline values (:func:`darkroom_atlas.latent.chain.efficiency_factors`).
+With a grain-to-grain spread of the electron yield (``efficiency_sigma > 0``: ``ln`` of the
+per-grain factor on ``eta_c m`` is normal with that standard deviation and the factors have
+mean 1, so the class mean is kept) the distribution depends on a grain only through its
+electron count, so one chain table on a ``log10(electrons)`` grid serves every class and every
+node; each table entry is the weighted sum of its spline values
+(:func:`darkroom_atlas.latent.chain.efficiency_factors`). The electron table reaches the
+largest node, ``exp(EFFICIENCY_SPAN sigma - sigma**2/2)`` times the class mean (about 2e4 at
+``sigma = 2``).
 
 With ``sizes=True`` the entry of the cap is replaced by the size nodes of
 :func:`darkroom_atlas.latent.chain.size_node_ratios` (docs/physics.md 4.3): the table then has

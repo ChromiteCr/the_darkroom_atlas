@@ -847,8 +847,11 @@ class EmulsionOptics(FrozenModel):
 class LatentParams(FrozenModel):
     """Latent-image formation parameters (spec D1 2.2.7).
 
-    ``efficiency_sigma`` is the standard deviation of ``logit(efficiency)`` among the grains
-    of one size class (docs/physics.md 4.3); absent means 0, all grains equal.
+    ``efficiency_sigma`` is the standard deviation of ``ln`` of the per-grain electron yield
+    among the grains of one size class at one depth (docs/physics.md 4.3): the dispersion of
+    absorption (thickness at fixed ECD, orientation, dye load) and of sensitisation together.
+    The class mean is kept, so ``efficiency`` (<= 1) is the class-mean efficiency and the layer
+    absorptance is unchanged; absent means 0, all grains equal.
     """
 
     efficiency: Dimensionless

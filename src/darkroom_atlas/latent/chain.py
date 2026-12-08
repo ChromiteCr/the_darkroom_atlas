@@ -16,11 +16,14 @@ Rates (spec D1 2.2.2), with electron rate ``nu`` at the latent sites:
 The single-atom lifetime ``tau0`` is log-normal across grains (spec D1 2.2.3) and is
 integrated by probabilists' Gauss-Hermite quadrature.
 
-Grains of one size class also differ in their efficiency (docs/physics.md 4.3): ``logit eta``
-of a grain is normal with mean ``logit eta_c`` and standard deviation ``efficiency_sigma``, so
-no grain collects more than one electron per absorbed photon. The distribution is
-discretised on ``EFFICIENCY_NODES`` equally spaced nodes over ``+-EFFICIENCY_SPAN`` standard
-deviations (:func:`efficiency_factors`).
+Grains of one size class at one depth also differ in their electron yield (docs/physics.md
+4.3): a grain collects ``f eta_c m`` electrons, where ``ln f`` is normal with standard deviation
+``efficiency_sigma`` and the mean of ``f`` is 1. The spread stands for the dispersion of the
+absorption (thickness at fixed ECD, orientation, dye load) and of the sensitisation together.
+The class mean is kept, so the layer absorptance and the bound ``eta <= 1`` on the class-mean
+efficiency are unchanged; single grains sit above the mean only because others sit below. The
+distribution is discretised on ``EFFICIENCY_NODES`` equally spaced nodes over
+``+-EFFICIENCY_SPAN`` standard deviations (:func:`efficiency_factors`).
 
 Sizes above the cap (docs/physics.md 4.3). The chain stops counting at ``n_cap``, but a
 cluster keeps growing by one atom per electron that reaches its site. With ``sizes=True`` the
@@ -60,9 +63,6 @@ EFFICIENCY_NODES = 97
 EFFICIENCY_SPAN = 6.0
 """The efficiency distribution is cut at this many standard deviations (numerical choice)."""
 
-_EFFICIENCY_CEILING = 1.0 - 1e-9
-"""A class efficiency at or above 1 is treated as this value when its logit is taken."""
-
 SIZE_OCTAVES = 10
 """Octaves of cluster size resolved above the cap: the size nodes run from ``n_cap`` to
 ``n_cap * 2**SIZE_OCTAVES`` (5120 atoms for a cap of 5), which a mean cluster size approaches
@@ -84,8 +84,9 @@ class ChainParams:
 
     ``tau0_median_s`` may be ``math.inf`` (no thermal decay). ``cluster_cap`` must be >= 2:
     the output merges ``n = 1`` into ``n = 0`` (spec D1 2.2.4), so a cap of 1 has no
-    developable state. ``efficiency`` is the median over the grains of a class and
-    ``efficiency_sigma`` the standard deviation of ``logit eta`` among them (0: all equal).
+    developable state. ``efficiency`` is the mean over the grains of a class and
+    ``efficiency_sigma`` the standard deviation of ``ln`` of the per-grain electron yield among
+    the grains of one class at one depth (0: all equal; module docstring).
     """
 
     efficiency: float
@@ -269,13 +270,14 @@ def efficiency(params: ChainParams, ecd_um: float | np.ndarray) -> float | np.nd
 def efficiency_factors(
     class_efficiency: float | np.ndarray, sigma: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Factors ``eta_k / eta_c`` (..., Q) and weights (Q,) of the efficiency distribution.
+    """Factors (..., Q) on the electron count ``eta_c m`` of a grain, and weights (Q,).
 
-    ``logit eta`` of a grain is normal around ``logit eta_c`` with standard deviation
-    ``sigma``; the nodes are ``EFFICIENCY_NODES`` equally spaced points over
-    ``+-EFFICIENCY_SPAN`` standard deviations with normalised Gaussian weights. ``sigma = 0``
-    gives the single factor 1. No node exceeds an efficiency of 1 (for ``eta_c >= 1`` the
-    factors are <= 1).
+    ``ln`` of the factor is normal with standard deviation ``sigma``; the nodes are
+    ``EFFICIENCY_NODES`` equally spaced points ``x`` over ``+-EFFICIENCY_SPAN`` standard
+    deviations with normalised Gaussian weights ``w``, the factors ``exp(sigma x - sigma**2/2)``
+    rescaled so that their weighted mean is exactly 1: the class mean ``eta_c m`` is kept.
+    The factors do not depend on ``class_efficiency``; it only sets the leading shape.
+    ``sigma = 0`` gives the single factor 1.
     """
     eta = np.asarray(class_efficiency, dtype=np.float64)
     spread = float(sigma)
@@ -288,12 +290,9 @@ def efficiency_factors(
     x = np.linspace(-EFFICIENCY_SPAN, EFFICIENCY_SPAN, EFFICIENCY_NODES)
     weights = np.exp(-0.5 * x * x)
     weights /= weights.sum()
-    capped = np.minimum(eta, _EFFICIENCY_CEILING)
-    centre = np.log(capped) - np.log1p(-capped)  # logit
-    # expit(centre + sigma x) / expit(centre), written without overflow for large |arguments|.
-    shifted = centre[..., None] + spread * x
-    log_ratio = -np.logaddexp(0.0, -shifted) + np.logaddexp(0.0, -centre)[..., None]
-    return np.exp(log_ratio), weights
+    factors = np.exp(spread * x - 0.5 * spread * spread)
+    factors /= weights @ factors  # mean exactly 1 on the cut grid
+    return np.broadcast_to(factors, (*eta.shape, factors.shape[0])).copy(), weights
 
 
 _TAYLOR_DEGREE = 18

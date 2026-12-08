@@ -9,7 +9,7 @@ import pytest
 from scipy.interpolate import BSpline
 from scipy.linalg import expm
 from scipy.optimize import brentq
-from scipy.special import expit, gammainc, logit, ndtr
+from scipy.special import gammainc, ndtr
 from scipy.stats import poisson
 
 from darkroom_atlas.data.library import Library
@@ -226,7 +226,13 @@ def test_single_site_nucleation_formula():
 
 
 def test_lirf_raises_contrast():
-    """Long exposures need more compensation at higher criteria (spec 12.2: 2.46 vs 1.89)."""
+    """Toy population, threshold criterion P(n >= 3): long exposures need more compensation at
+    the higher criterion (spec 12.2: 2.46 vs 1.89).
+
+    Under this threshold criterion that alone lowers contrast. On the film the failure moves
+    the toe most, because developability grows with cluster size, and that is what raises
+    contrast (spec 2.2.6). The name is kept because the spec and the notes cite it.
+    """
     params = _params(tau0_median_s=0.3, tau0_sigma_ln=2.0, ionic_time_s=0.0, competing_sites=2.0)
     assert _toy_stops(0.4, 100.0, params) > _toy_stops(0.05, 100.0, params)
 
@@ -467,31 +473,29 @@ def test_efficiency_factors_without_spread():
     assert weights.tolist() == [1.0]
 
 
-def test_efficiency_factors_are_logit_normal():
-    eta = np.array([0.02, 0.5, 0.97])
-    factors, weights = efficiency_factors(eta, 1.7)
-    assert factors.shape == (3, EFFICIENCY_NODES)
+@pytest.mark.parametrize("sigma", [0.3, 1.0, 1.5, 2.0])
+def test_efficiency_factors_are_log_normal_with_unit_mean(sigma):
+    """ln of the per-grain factor on eta_c m is normal; the class mean is kept exactly."""
+    eta = np.array([0.02, 0.5, 0.97, 1.4])  # eta_c > 1 is reachable through the size exponent
+    factors, weights = efficiency_factors(eta, sigma)
+    assert factors.shape == (4, EFFICIENCY_NODES)
     assert weights.shape == (EFFICIENCY_NODES,)
     assert weights.sum() == pytest.approx(1.0, abs=1e-14)
-    grain = eta[:, None] * factors
-    assert np.all(grain > 0.0)
-    assert np.all(grain < 1.0)
-    z = logit(grain)
+    assert np.all(np.isfinite(factors)) and np.all(factors > 0.0)
+    np.testing.assert_allclose(factors @ weights, 1.0, rtol=1e-14)
+    z = np.log(factors)
     mean = z @ weights
     std = np.sqrt(((z - mean[:, None]) ** 2) @ weights)
-    np.testing.assert_allclose(mean, logit(eta), rtol=0, atol=1e-9)
-    np.testing.assert_allclose(std, 1.7, rtol=1e-6)
-    # The class efficiency is the median: the centre node is the class value itself.
-    np.testing.assert_allclose(factors[:, (EFFICIENCY_NODES - 1) // 2], 1.0, rtol=1e-12)
+    np.testing.assert_allclose(std, sigma, rtol=1e-6)
+    # Median exp(-sigma^2/2), up to the renormalisation of the cut grid (P(Z > 6 - sigma)).
+    np.testing.assert_allclose(mean, -0.5 * sigma * sigma, rtol=0, atol=1e-4)
+    # Single grains sit above the class mean only because others sit below.
+    assert factors.max() > 1.0 > factors.min()
 
 
-@pytest.mark.parametrize("eta", [1e-6, 0.4, 1.0, 2.5])
-def test_no_grain_exceeds_unit_efficiency(eta):
-    factors, _ = efficiency_factors(eta, 4.0)
-    assert np.all(np.isfinite(factors))
-    assert np.all(factors > 0.0)
-    # eta_c >= 1 (size exponent) is not raised further; below 1 the grains stay below 1.
-    assert np.all(eta * factors <= max(eta, 1.0) * (1.0 + 1e-8))
+def test_efficiency_factors_do_not_depend_on_eta():
+    factors, _ = efficiency_factors(np.array([1e-6, 0.4, 1.0, 2.5]), 1.2)
+    np.testing.assert_array_equal(factors, np.broadcast_to(factors[0], factors.shape))
 
 
 @pytest.mark.parametrize(
@@ -502,15 +506,21 @@ def test_efficiency_factors_reject_bad_input(eta, sigma):
         efficiency_factors(eta, sigma)
 
 
+@pytest.mark.parametrize("sigma", [1.5, 2.0])
 @pytest.mark.parametrize("m", [3.0, 60.0, 2000.0])
-def test_efficiency_spread_matches_independent_integration(m):
-    """The 97-node rule against a dense integration of single-efficiency chains."""
+def test_efficiency_spread_matches_independent_integration(m, sigma):
+    """The 97-node rule against a dense integration of single-efficiency chains.
+
+    The reference is the uncut log-normal; the rule cuts at 6 standard deviations and
+    rescales to mean 1, which moves the electron counts by about P(Z > 6 - sigma)
+    (3e-6 at 1.5, 3e-5 at 2.0).
+    """
     base = _params(efficiency=0.1, tau0_median_s=0.3, tau0_sigma_ln=1.0)
-    spread = dataclasses.replace(base, efficiency_sigma=1.5)
-    z = np.linspace(-8.0, 8.0, 641)
+    spread = dataclasses.replace(base, efficiency_sigma=sigma)
+    z = np.linspace(-9.0, 9.0, 721)
     w = np.exp(-0.5 * z * z)
     w /= w.sum()
-    etas = expit(logit(0.1) + 1.5 * z)
+    etas = 0.1 * np.exp(sigma * z - 0.5 * sigma * sigma)
     reference = np.zeros(base.cluster_cap + 1)
     for eta, weight in zip(etas, w, strict=True):
         one = dataclasses.replace(base, efficiency=float(eta))
@@ -518,7 +528,7 @@ def test_efficiency_spread_matches_independent_integration(m):
     result = cluster_distribution(m, 0.02, spread)
     assert result[1] == 0.0
     assert result.sum() == pytest.approx(1.0, abs=1e-13)
-    assert np.abs(result - reference).max() < 2e-7
+    assert np.abs(result - reference).max() < {1.5: 2e-6, 2.0: 2e-5}[sigma]
 
 
 def test_efficiency_spread_widens_the_response():
@@ -534,7 +544,7 @@ def test_efficiency_spread_widens_the_response():
 
     widths = [width(s) for s in (0.0, 1.0, 2.0)]
     assert widths[0] < widths[1] < widths[2]
-    assert widths[2] > widths[0] + 0.8  # measured 0.86 -> 1.82 decades of exposure
+    assert widths[2] > widths[0] + 1.2  # measured 0.87 -> 1.42 -> 2.40 decades of exposure
 
 
 def test_from_layer_reads_efficiency_sigma():

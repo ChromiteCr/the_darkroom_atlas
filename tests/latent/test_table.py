@@ -10,7 +10,7 @@ import pytest
 from darkroom_atlas.data.library import Library
 from darkroom_atlas.emulsion import size_classes
 from darkroom_atlas.latent import ChainParams, LatentTable, cluster_distribution, latent_table
-from darkroom_atlas.latent.chain import SIZE_OCTAVES, size_node_ratios
+from darkroom_atlas.latent.chain import SIZE_OCTAVES, efficiency_factors, size_node_ratios
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "library"
 
@@ -178,7 +178,7 @@ def test_latent_table_rejects_bad_layout():
 # --- grain-to-grain efficiency spread (docs/physics.md 4.3) -----------------------------------
 
 
-@pytest.mark.parametrize("sigma", [0.5, 2.0, 3.5])
+@pytest.mark.parametrize("sigma", [0.5, 1.5, 2.0, 3.5])
 def test_latent_table_with_efficiency_spread(classes, sigma):
     params = _params(efficiency=0.1, efficiency_sigma=sigma)
     t = 2e-2
@@ -193,6 +193,26 @@ def test_latent_table_with_efficiency_spread(classes, sigma):
     for c in (0, classes.count // 2, classes.count - 1):
         for u in (-5.31, -2.07, 0.0, 1.73, 3.99):
             direct = cluster_distribution(10.0**u, t, params, ecd_um=float(classes.ecd_um[c]))
+            assert np.abs(table.lookup(10.0**u, c) - direct).max() <= 1e-4
+
+
+def test_latent_table_top_of_the_electron_table_at_the_largest_spread(classes):
+    """At the top of the box (sigma 2) the upper grain nodes carry exp(6 sigma - sigma^2/2) ~ 2e4
+    times the class mean; the electron table reaches them without overflow and the last
+    exposure node still matches the direct chain."""
+    sigma = 2.0
+    params = _params(efficiency=0.5, efficiency_sigma=sigma)
+    t = 2e-2
+    factors, _ = efficiency_factors(1.0, sigma)
+    assert math.exp(6.0 * sigma - 0.5 * sigma * sigma) / 1.01 < factors.max() < 2.3e4
+    for sizes in (False, True):
+        table = latent_table(classes, params, t, sizes=sizes)
+        assert np.all(np.isfinite(table.probabilities))
+        np.testing.assert_allclose(table.probabilities.sum(axis=-1), 1.0, rtol=0, atol=1e-12)
+        c = classes.count - 1
+        d = float(classes.ecd_um[c])
+        for u in (3.5, 4.0):
+            direct = cluster_distribution(10.0**u, t, params, ecd_um=d, sizes=sizes)
             assert np.abs(table.lookup(10.0**u, c) - direct).max() <= 1e-4
 
 
