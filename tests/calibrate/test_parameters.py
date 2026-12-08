@@ -392,17 +392,34 @@ def test_transform_values() -> None:
     assert small == pytest.approx(math.exp(-700.0), rel=1e-12)
 
 
+def test_logit_ends_round_trip() -> None:
+    """A fit that ends on the end of a logit box can be read back as a start."""
+    spec = ParameterSpec("x", "1", "logit", 0.0, 1.0, "uniform", 0.0, math.inf, "F", "C")
+    lo, hi = theta_bounds([spec])
+    assert math.isfinite(lo[0]) and math.isfinite(hi[0])
+    assert lo[0] == pytest.approx(-hi[0], rel=1e-6)
+    assert 0.0 < from_theta([spec], lo)["x"] < from_theta([spec], hi)["x"] < 1.0
+    for end, bound in ((0.0, lo[0]), (1.0, hi[0])):
+        theta = to_theta([spec], {"x": end})
+        assert theta[0] == bound
+        back = from_theta([spec], theta)["x"]
+        assert abs(back - end) <= 2e-9
+        assert to_theta([spec], {"x": back})[0] == pytest.approx(bound, rel=1e-6)
+
+
 def test_theta_bounds_round_trip(lib: Library) -> None:
     specs = parameter_specs(lib, "C")
     lo, hi = theta_bounds(specs)
     for spec, a, b in zip(specs, lo, hi, strict=True):
         assert a <= b
-        if spec.transform == "logit" and spec.upper == 1.0:
-            assert b == math.inf
+        at_end = spec.transform == "logit"
         for t, bound in ((a, spec.lower), (b, spec.upper)):
-            if math.isfinite(t):
-                value = from_theta([spec], np.array([t]))[spec.name]
-                assert spec.lower <= value <= spec.upper
+            assert math.isfinite(t), spec.name
+            value = from_theta([spec], np.array([t]))[spec.name]
+            assert spec.lower <= value <= spec.upper
+            if at_end and bound in (0.0, 1.0):
+                assert abs(value - bound) <= 2e-9
+            else:
                 assert value == pytest.approx(bound, rel=1e-14, abs=1e-300)
 
 
@@ -419,9 +436,9 @@ def test_to_theta_rejects_bad_values(lib: Library) -> None:
         to_theta(specs, {**values, "calibration:delta_cc": 0.6})
     with pytest.raises(ParameterError, match="finite"):
         to_theta(specs, {**values, "calibration:delta_cc": math.nan})
-    psf = [s for s in parameter_specs(lib, "C") if s.name == f"{TX}.optics.psf_weight"]
+    zero = ParameterSpec("x", "1", "log10", 0.0, 1.0, "uniform", 0.0, math.inf, "F", "C")
     with pytest.raises(ParameterError, match="not finite"):
-        to_theta(psf, {psf[0].name: 0.0})
+        to_theta([zero], {"x": 0.0})
 
 
 def test_from_theta_rejects_bad_theta(lib: Library) -> None:

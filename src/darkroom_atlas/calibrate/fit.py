@@ -1063,6 +1063,16 @@ def calibrate(
             "lines); every fit started from the current values and no multi-start was run "
             "(spec D1 7.4)"
         )
+    budget = {
+        "explore_iterations": (explore_iterations, EXPLORE_ITERATIONS),
+        "refine_iterations": (refine_iterations, REFINE_ITERATIONS),
+        "max_rounds": (max_rounds, E_MAX_ROUNDS),
+        "bc_rounds": (bc_rounds, BC_ROUNDS),
+        "profile_limits": (tuple(profile_limits), PROFILE_LIMITS),
+    }
+    changed = [f"{k} {v!r} (spec {d!r})" for k, (v, d) in budget.items() if v != d]
+    if changed:
+        notes.append("budget other than that of spec D1 7.3 to 7.5: " + ", ".join(changed))
     with worker_pool(workers):
         return _calibrate(
             lib,

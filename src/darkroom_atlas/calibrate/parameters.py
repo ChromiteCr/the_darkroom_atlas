@@ -114,6 +114,7 @@ _KINETICS_PATH = PurePosixPath("chemistry/kinetics.yaml")
 
 # Tolerance for values that the inverse transform puts a few ulp outside their bounds.
 _BOUND_SLACK = 1e-12
+_LOGIT_EDGE = 1e-9  # logit parameters live in [edge, 1 - edge]; see _forward
 
 
 class ParameterError(ValueError):
@@ -495,10 +496,10 @@ def _forward(transform: str, x: float) -> float:
         return x
     if transform == "log10":
         return -math.inf if x == 0.0 else math.log10(x)
-    if x == 0.0:
-        return -math.inf
-    if x == 1.0:
-        return math.inf
+    # The ends of the unit interval are a finite theta: a fit that runs to the end of a
+    # logit box would otherwise write a value (exactly 0 or 1 after rounding) that no later
+    # stage or warm start can read back.
+    x = min(max(x, _LOGIT_EDGE), 1.0 - _LOGIT_EDGE)
     return math.log(x) - math.log1p(-x)
 
 
@@ -517,7 +518,8 @@ def to_theta(specs: Sequence[ParameterSpec], values: Mapping[str, float]) -> np.
     """Transformed parameter vector, in the order of ``specs``.
 
     ``values`` must hold exactly the names of ``specs``, each finite and inside its bounds.
-    A value where the transform diverges (0 under log10 or logit, 1 under logit) raises.
+    A value where the transform diverges (0 under log10) raises; 0 and 1 under logit map to
+    the finite ends ``logit(1e-9)`` and ``logit(1 - 1e-9)``.
     """
     names = [s.name for s in specs]
     missing = [n for n in names if n not in values]
@@ -557,7 +559,7 @@ def from_theta(specs: Sequence[ParameterSpec], theta: np.ndarray) -> dict[str, f
 
 
 def theta_bounds(specs: Sequence[ParameterSpec]) -> tuple[np.ndarray, np.ndarray]:
-    """Lower and upper bounds of ``theta`` (infinite where the transform diverges)."""
+    """Lower and upper bounds of ``theta`` (infinite at 0 under log10, finite under logit)."""
     lo = np.array([_forward(s.transform, s.lower) for s in specs], dtype=np.float64)
     hi = np.array([_forward(s.transform, s.upper) for s in specs], dtype=np.float64)
     return lo, hi

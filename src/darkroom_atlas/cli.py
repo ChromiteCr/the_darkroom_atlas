@@ -307,6 +307,9 @@ def calibrate_command(
     max_rounds: Annotated[
         int, typer.Option("--max-rounds", help="Block-coordinate rounds of stage E at most.")
     ] = 5,
+    bc_rounds: Annotated[
+        int, typer.Option("--bc-rounds", help="Alternations of stages B and C (whole run).")
+    ] = 2,
     profile_limits: Annotated[
         str,
         typer.Option(
@@ -352,9 +355,10 @@ def calibrate_command(
         library = Library(data)
         if starts < 1 or workers < 1:
             raise ValueError("--starts and --workers must be at least 1")
-        if explore_iterations < 1 or refine_iterations < 1 or max_rounds < 1:
+        if explore_iterations < 1 or refine_iterations < 1 or max_rounds < 1 or bc_rounds < 1:
             raise ValueError(
-                "--explore-iterations, --refine-iterations and --max-rounds must be at least 1"
+                "--explore-iterations, --refine-iterations, --max-rounds and --bc-rounds must "
+                "be at least 1"
             )
         limits = _profile_limits(profile_limits)
         if profile_points < 2:
@@ -399,6 +403,7 @@ def calibrate_command(
             start=given,
             progress=progress,
             max_rounds=max_rounds,
+            bc_rounds=bc_rounds,
             profile_limits=limits,
             profile_points=profile_points,
             **budget,

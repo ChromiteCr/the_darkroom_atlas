@@ -329,6 +329,12 @@ def test_calibrate_fixes_and_reruns_e(training, synthetic, ctx) -> None:
     assert record.stages[-1].n_effective == pytest.approx(8 * 6.0)  # each curve once
     assert any("stage E film drift" in n for n in record.notes)
     assert any("fixed at the stage E value" in n for n in record.notes)
+    # A budget below the spec's is stated in the record.
+    (budget,) = [n for n in record.notes if n.startswith("budget")]
+    for part in ("explore_iterations 2 (spec 10)", "refine_iterations 2 (spec 20)"):
+        assert part in budget
+    assert "max_rounds 1 (spec 5)" in budget and "profile_limits (0, 0) (spec (4, 6))" in budget
+    assert "bc_rounds" not in budget  # left at the spec's value
 
 
 def test_identifiability_ignores_prior(training, observations, ctx, tmp_path) -> None:
