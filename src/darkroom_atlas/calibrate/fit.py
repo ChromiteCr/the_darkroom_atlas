@@ -170,7 +170,7 @@ def load_start_values(path: str | Path) -> dict[str, float]:
     """The ``values`` object (parameter name to value) of a start-values JSON file.
 
     The file is a JSON object with a ``values`` object, as
-    ``docs/research/d1/d0f-start-values.json``; other keys (a note) are ignored. The names
+    ``docs/research/d1/d1-start-values.json``; other keys (a note) are ignored. The names
     and values are checked by :func:`start_library`.
     """
     path = Path(path)
