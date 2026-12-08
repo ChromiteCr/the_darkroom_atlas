@@ -13,8 +13,11 @@ from darkroom_atlas.calibrate.fit import (
     _sigma,
     calibrate,
     fit_stage,
+    load_start_values,
     run_stage,
     sample_starts,
+    start_library,
+    write_start_values,
 )
 from darkroom_atlas.calibrate.identifiability import (
     ProfileResult,
@@ -268,6 +271,45 @@ def test_calibrate_reduced_run(training, observations, synthetic, ctx) -> None:
     # Round trip through the record model (what write-back and the library read).
     again = CalibrationRecord.model_validate(record.model_dump(mode="json"))
     assert again == record
+
+
+def test_calibrate_checkpoint(training, observations, synthetic, ctx, tmp_path) -> None:
+    """After every fit ``checkpoint`` gets the current value of every parameter, in the form
+    of a start-values file: a run that stops can be started again from the last one."""
+    ph = stage_observations(observations, "A")
+    seen: list[tuple[str, dict[str, float]]] = []
+    calibrate(
+        training,
+        ctx,
+        run_id="test-checkpoint",
+        stages=("A", "C"),
+        starts=1,
+        films=[TX],
+        explore_iterations=2,
+        refine_iterations=3,
+        observations=list(ph) + list(synthetic),
+        simulator=FAKE,
+        checkpoint=lambda label, values: seen.append((label, dict(values))),
+    )
+    assert [label for label, _ in seen] == ["stage A", f"stage C {TX} round 1"]
+    film_specs = parameter_specs(training, "C", films=[TX])
+    every = {s.name for stage in "ABCD" for s in parameter_specs(training, stage, films=[TX])}
+    first, last = seen[0][1], seen[-1][1]
+    assert set(first) == set(last) == every
+    file_values = current_values(training, film_specs)
+    assert all(first[name] == value for name, value in file_values.items())  # C not fitted yet
+    assert last[EFF] != file_values[EFF]
+    # The file form: it loads back and is a valid warm start with the same values.
+    path = tmp_path / "partial.json"
+    write_start_values(path, last, note="after stage C")
+    assert path.read_text(encoding="utf-8").endswith("\n")
+    assert not list(tmp_path.glob("*.tmp"))
+    loaded = load_start_values(path)
+    assert loaded == last
+    lib = start_library(training, loaded, films=[TX])
+    assert current_values(lib, film_specs) == pytest.approx(
+        {s.name: last[s.name] for s in film_specs}, rel=1e-12
+    )
 
 
 def test_calibrate_rejects_bad_input(training, ctx) -> None:

@@ -41,6 +41,7 @@ optimiser run, each with the seconds since the call began.
 import hashlib
 import json
 import math
+import os
 import subprocess
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -186,6 +187,33 @@ def load_start_values(path: str | Path) -> dict[str, float]:
         f"start values {path}: expected a JSON object with a 'values' object that maps "
         "parameter names to values"
     )
+
+
+def write_start_values(path: str | Path, values: Mapping[str, float], *, note: str = "") -> None:
+    """Write ``values`` as a start-values JSON file that :func:`load_start_values` reads.
+
+    The file is replaced in one step (a temporary file beside it, then a rename), so a reader
+    never sees half a file.
+    """
+    path = Path(path)
+    payload = {"note": note, "values": {name: float(values[name]) for name in sorted(values)}}
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def checkpoint_values(
+    library: Library, *, films: Sequence[str] = CALIBRATION_FILMS
+) -> dict[str, float]:
+    """The current value of every parameter of stages A to D, read through ``library``.
+
+    This is the form of a warm start (:func:`start_library`): fitted values where a stage has
+    run, the start or file values elsewhere.
+    """
+    out: dict[str, float] = {}
+    for stage in ("A", "B", "C", "D"):
+        out.update(current_values(library, parameter_specs(library, stage, films=films)))
+    return out
 
 
 def start_library(
@@ -1007,6 +1035,7 @@ def calibrate(
     thresholds: dict[str, Any] | None = None,
     progress: Callable[[str], None] | None = None,
     start: Mapping[str, float] | None = None,
+    checkpoint: Callable[[str, Mapping[str, float]], None] | None = None,
 ) -> CalibrationRecord:
     """Run the staged calibration of spec D1 7.3 and return its record (spec D1 5.7).
 
@@ -1035,6 +1064,12 @@ def calibrate(
     The record says where each fit started: ``optimizer["start_sampler"]`` is ``"given"``
     and ``optimizer["start_given"]`` holds the supplied values the fit started from; a note
     carries the number of start values and their SHA-256.
+
+    ``checkpoint`` is called after every fit of stages A to E with the label of the fit (its
+    progress line, such as ``"stage C kodak/tri-x-400 round 1"``) and
+    :func:`checkpoint_values` of the library at that point. The record exists only when the
+    whole run has ended; the last checkpoint is what a run that stopped can be started again
+    from (as ``start``).
     """
     if not isinstance(library, Library):
         raise TypeError(f"library must be a Library, got {type(library).__name__}")
@@ -1096,6 +1131,7 @@ def calibrate(
             say=_Progress(progress),
             pending=pending,
             notes=notes,
+            checkpoint=checkpoint,
         )
 
 
@@ -1122,6 +1158,7 @@ def _calibrate(
     say: _Progress,
     pending: set[str],
     notes: list[str],
+    checkpoint: Callable[[str, Mapping[str, float]], None] | None,
 ) -> CalibrationRecord:
     lo_profile, hi_profile = profile_limits
     if observations is None:
@@ -1135,29 +1172,38 @@ def _calibrate(
     common = {"observations": observations, "simulator": simulator, **options}
     records: list[StageRecord] = []
 
-    def fitted(fit: StageFit) -> Library:
+    def mark(label: str, library: Library) -> None:
+        if checkpoint is not None:
+            checkpoint(label, checkpoint_values(library, films=films))
+
+    def fitted(label: str, fit: StageFit) -> Library:
         records.append(fit.record)
         pending.difference_update(fit.record.parameters)
+        mark(label, fit.library)
         return fit.library
 
     if "A" in stages:
-        say("stage A")
-        lib = fitted(fit_stage("A", lib, ctx, starts=1, seed=seed, start_given=pending, **common))
+        say(label := "stage A")
+        lib = fitted(
+            label, fit_stage("A", lib, ctx, starts=1, seed=seed, start_given=pending, **common)
+        )
     first_c = True
     rounds = bc_rounds if "B" in stages else 1
     for r in range(rounds):
         if "B" in stages:
-            say(f"stage B round {r + 1}")
+            say(label := f"stage B round {r + 1}")
             lib = fitted(
+                label,
                 fit_stage(
                     "B", lib, ctx, starts=1, seed=seed, films=films, start_given=pending, **common
-                )
+                ),
             )
         if "C" in stages:
             for film in films:
-                say(f"stage C {film} round {r + 1}")
+                say(label := f"stage C {film} round {r + 1}")
                 n = starts if first_c else 1
                 lib = fitted(
+                    label,
                     fit_stage(
                         "C",
                         lib,
@@ -1167,13 +1213,14 @@ def _calibrate(
                         films=[film],
                         start_given=pending,
                         **common,
-                    )
+                    ),
                 )
             first_c = False
     if "D" in stages:
-        say("stage D")
+        say(label := "stage D")
         lib = fitted(
-            fit_stage("D", lib, ctx, starts=starts, seed=seed, start_given=pending, **common)
+            label,
+            fit_stage("D", lib, ctx, starts=starts, seed=seed, start_given=pending, **common),
         )
     if "E" in stages:
         say("stage E")
@@ -1191,6 +1238,7 @@ def _calibrate(
         records.append(polish.record)
         pending.difference_update(polish.record.parameters)
         lib = polish.library
+        mark("stage E", lib)
         for fit_key, fit in polish.fits.items():
             if not fit_key.startswith("F:"):
                 continue
@@ -1260,6 +1308,7 @@ def _calibrate(
             )
             records.append(polish.record)
             lib = polish.library
+            mark("stage E again without the fixed parameters", lib)
             refreshed = {
                 k: _analyse(k, st, sp, fl, lib, ctx, observations, simulator, workers)
                 for k, st, sp, fl in blocks_def

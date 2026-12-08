@@ -19,6 +19,7 @@ to stderr as ``error: <message>`` without a traceback, and the command exits wit
 has problems.
 """
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, NoReturn
@@ -331,6 +332,15 @@ def calibrate_command(
             show_default=False,
         ),
     ] = None,
+    checkpoint: Annotated[
+        Path | None,
+        typer.Option(
+            "--checkpoint",
+            help="JSON file rewritten after every fit with the current values, in the form "
+            "that --start reads: a run that stopped can be started again from it.",
+            show_default=False,
+        ),
+    ] = None,
     data: DataOption = None,
 ) -> None:
     """Calibrate the model on the training data; write the calibration record.
@@ -338,7 +348,8 @@ def calibrate_command(
     Progress (stage, iteration, chi2, seconds) goes to stderr. The worker processes of
     ``--workers`` simulate the strips; each strip itself runs in one process. The defaults of
     the iteration, round and profile options are the budget of spec D1 7.3 to 7.5; smaller
-    values make a run affordable and are written into the record.
+    values make a run affordable and are written into the record. The record is written when
+    the whole run has ended; ``--checkpoint`` keeps the values of the fits that are done.
     """
     try:
         names = _stage_names(stages)
@@ -347,6 +358,7 @@ def calibrate_command(
             load_start_values,
             run_stage,
             start_library,
+            write_start_values,
         )
         from darkroom_atlas.calibrate.objective import worker_pool
         from darkroom_atlas.validate.report import write_record
@@ -394,6 +406,10 @@ def calibrate_command(
         target = library.root / "calibration" / f"{new_id}.yaml"
         if target.exists():
             raise ValueError(f"{target} exists; give another --run-id")
+
+        def keep(label: str, values: Mapping[str, float]) -> None:
+            write_start_values(checkpoint, values, note=f"atlas calibrate {new_id}: after {label}")
+
         record = calibrate(
             training,
             ctx,
@@ -406,6 +422,7 @@ def calibrate_command(
             bc_rounds=bc_rounds,
             profile_limits=limits,
             profile_points=profile_points,
+            checkpoint=keep if checkpoint is not None else None,
             **budget,
         )
         typer.echo(f"record: {write_record(library, record)}")

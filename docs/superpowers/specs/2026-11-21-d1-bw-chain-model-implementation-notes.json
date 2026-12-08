@@ -2038,5 +2038,11 @@
   "section": "7.3 budget (bc_rounds), 5.7 record notes",
   "issue": "The alternation count of stages B and C could not be set from the command line, and a run with a budget below the spec's said so only inside each stage's optimizer block. One stage B evaluation costs about 300 s per film (37 bands, nine developments each) and its Jacobian nine times that, so the two alternations of the spec are most of a whole run.",
   "what_was_done": "atlas calibrate takes --bc-rounds (default 2, the spec's value). calibrate() adds one note to the record that lists every budget value other than the spec's (explore_iterations, refine_iterations, max_rounds, bc_rounds, profile_limits). Test: test_calibrate_fixes_and_reruns_e."
+ },
+ {
+  "task": "D0g3:CAL",
+  "section": "7.3 stages, 5.7 record",
+  "issue": "calibrate() keeps every fitted value in memory and the record is written only when the whole run has ended. With the reduced budget one official run takes four to five hours; an exception in stage F would lose the values of stages A to E.",
+  "what_was_done": "calibrate() takes checkpoint, a callback that receives the label of each finished fit of stages A to E and checkpoint_values() of the library at that point (every parameter of stages A to D, in the form of a warm start). atlas calibrate --checkpoint FILE writes it with write_start_values (temporary file, then rename). A checkpoint is not a record and cannot be written back. Tests: test_calibrate_checkpoint, test_help."
  }
 ]

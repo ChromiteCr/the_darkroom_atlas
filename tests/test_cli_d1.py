@@ -35,6 +35,7 @@ def _one_line_error(result):
                 "--starts",
                 "--workers",
                 "--start",
+                "--checkpoint",
                 "--explore-iterations",
                 "--refine-iterations",
                 "--max-rounds",
