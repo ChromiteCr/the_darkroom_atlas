@@ -116,3 +116,34 @@ def test_all_times_and_boundary_continuity(kernel, solver):
         levels.append(density)
     assert np.all(np.diff(np.array(levels)[:, :, -1], axis=0) < 0)
     assert 0 < np.max(abs(levels[0] - levels[1])) < 1e-6
+
+
+def test_conditional_initiation_matches_expm1_near_both_switches(tmp_path, solver):
+    """Independent scalar check before taking moments over the 17 latent bins."""
+    if not shutil.which("cc"):
+        pytest.skip("requires C11")
+    from tools.phone_film import film_header
+    from tools.phone_model import native_build
+
+    (tmp_path / "film.h").write_text(film_header(solver)[0])
+    wrapper = tmp_path / "evaluate.c"
+    wrapper.write_text(
+        '#include "strip.c"\n'
+        "void trace(unsigned int n, double *v) {\n"
+        "    for (unsigned int i = 0; i < n; ++i) v[i] = initiated(v[i]);\n"
+        "}\n"
+    )
+    lib = ct.CDLL(str(native_build(tmp_path, solver, extra=[wrapper])))
+    lib.trace.argtypes = [ct.c_uint, ct.POINTER(ct.c_double)]
+    lib.trace.restype = None
+    points = np.r_[0, np.nextafter(0.0, 1), np.geomspace(1e-300, 1e3, 65536)]
+    for switch in (0.075, 0.5):
+        points = np.r_[points, switch, np.nextafter(switch, 0), np.nextafter(switch, 1)]
+    points = np.r_[points, np.linspace(0.0, 1.0, 65537)]
+    points.sort()
+    expected = -np.expm1(-points)
+    actual = points.copy()
+    lib.trace(actual.size, actual.ctypes.data_as(ct.POINTER(ct.c_double)))
+    np.testing.assert_array_max_ulp(actual, expected, maxulp=3)
+    assert np.all(actual >= 0) and np.all(actual <= 1)
+    assert np.all(np.diff(actual) >= 0)

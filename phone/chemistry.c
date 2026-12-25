@@ -29,71 +29,10 @@ static void condition(Bath *b) {
     }
 }
 
-// pH bracket and a maximum of 5 dissociations bound the largest power at
-// 10^72.5. Avoid 16 exponentials per Newton iteration using a shared power basis.
+#include "moments.h"
+
 void moments(const Equilibrium *eq, const double c[NC], double gel, double ph, Speciation *s) {
-    double power[MAX_FORMS];
-    power[0] = 1;
-    power[1] = exp(LN10 * ph);
-    for (int j = 2; j < MAX_FORMS; ++j)
-        power[j] = power[j - 1] * power[1];
-    s->ph = ph;
-    s->h = eq->inverse_gamma / power[1];
-    s->oh = WATER_KW * eq->inverse_gamma * power[1];
-    double excess = s->h - s->oh, buffer = s->h + s->oh;
-    // Fixed supported topology: 3, 2, 3, 6 and 2 forms. The generator
-    // rejects other state counts and proton offsets. The pairwise identity
-    // Var(n) = sum_{i<j} alpha_i alpha_j (i-j)^2 avoids cancellation.
-    for (int f = 0; f < N_FAMILIES; ++f) {
-        double *alpha = s->fraction[f];
-        double mean, variance;
-        double a = power[1] * eq->weight[f][1];
-        if (f == BORATE || f == GELATIN) {
-            double inv = 1 / (1 + a);
-            alpha[0] = inv;
-            alpha[1] = a * inv;
-            mean = f == BORATE ? -alpha[1] : alpha[0];
-            variance = alpha[0] * alpha[1];
-        } else if (f == SULFITE || f == METOL) {
-            double b = power[2] * eq->weight[f][2];
-            double inv = 1 / (1 + a + b);
-            alpha[0] = inv;
-            alpha[1] = a * inv;
-            alpha[2] = b * inv;
-            mean = f == METOL ? alpha[0] - alpha[2] : 2 * alpha[0] + alpha[1];
-            variance = alpha[1] * (alpha[0] + alpha[2]) + 4 * alpha[0] * alpha[2];
-        } else {
-            double sum = 0, first = 0;
-            for (int j = 0; j < 6; ++j) {
-                alpha[j] = power[j] * eq->weight[f][j];
-                sum += alpha[j];
-                first -= alpha[j] * j;
-            }
-            double inv = 1 / sum;
-            mean = first * inv;
-            variance = 0;
-            for (int j = 0; j < 6; ++j) {
-                alpha[j] *= inv;
-                double d = j + mean;
-                variance += alpha[j] * d * d;
-            }
-        }
-        s->mean[f] = mean;
-        s->variance[f] = variance;
-        double total = (f == GELATIN) ? gel : c[f];
-        buffer += total * variance;
-        if (f != GELATIN)
-            excess += total * mean;
-        else if (alpha[1] < 0.5 && gel > 0) {
-            // Nearly protonated dry film. Subtract the two large totals
-            // first, then count only the small deprotonated fraction.
-            // Otherwise one ulp in TOTH can exceed a 1e-12 pH step.
-            excess += (gel - c[TOTH]) - gel * alpha[1];
-        } else
-            excess += gel * mean - c[TOTH];
-    }
-    s->residual = excess;
-    s->beta = LN10 * buffer;
+    batch_moments(eq, c, gel, ph, s);
 }
 
 int speciate(const Equilibrium *eq, const double c[NC], double gelatin, double guess,
@@ -193,11 +132,16 @@ int prepare_bath(const double *g, int count, double temperature, Bath *b) {
 }
 
 Surface surface(const Bath *b, const Speciation *sp, const double c[NC]) {
+    return surface_at(b, c, sp->fraction[METOL][2], sp->fraction[SULFITE][2]);
+}
+
+Surface surface_at(const Bath *b, const double c[NC], double metol_fraction,
+                   double sulfite_fraction) {
     // Hydroquinone is absent. There is one ETA, no regenerator and no
     // regeneration supply. The oxidized ETA still blocks adsorption sites.
     Surface r;
-    r.active = sp->fraction[METOL][2] * c[METOL];
-    r.free_sulfite = sp->fraction[SULFITE][2] * c[SULFITE];
+    r.active = metol_fraction * c[METOL];
+    r.free_sulfite = sulfite_fraction * c[SULFITE];
     double loaded = K_ADS * r.active;
     double halide = K_BR * c[BROMIDE] + K_I * c[IODIDE];
     double sites = 1 + loaded * (1 + K_ET / K_DES) + halide;
@@ -206,12 +150,16 @@ Surface surface(const Bath *b, const Speciation *sp, const double c[NC]) {
     r.kappa = K_ET * r.theta;
     r.lambda = LAMBDA0 * r.theta * exp(-b->barrier - HALIDE_BARRIER * r.theta_halide);
     double br = c[BROMIDE];
-    r.saturation =
-        C_SAT_REF * pow(r.free_sulfite / 0.1, SO3_EXP) * pow(1e-3 / sqrt(br * br + 1e-10), BR_EXP);
+    double ratio = r.free_sulfite / 0.1;
+    double sulfite = SO3_EXP == 1 ? ratio : pow(ratio, SO3_EXP);
+    r.saturation = C_SAT_REF * sulfite * pow(1e-3 / sqrt(br * br + 1e-10), BR_EXP);
     r.sulfite_cost = 0.5 * r.free_sulfite / (r.free_sulfite + SULFONATION);
     // Stable softplus, including the exhausted-sulfite limit.
     double width = 1e-3 * r.saturation, x = r.saturation - c[SILVER];
-    double soft = width > 0 ? fmax(0, x) + width * log1p(exp(-fabs(x) / width)) : 0;
+    // exp(-746) is below half the smallest binary64 subnormal.
+    double soft = width > 0 ? fmax(0, x) : 0;
+    if (width > 0 && fabs(x) <= 746 * width)
+        soft += width * log1p(exp(-fabs(x) / width));
     r.dissolution = K_DISS * soft;
     r.deposition = K_PD * c[SILVER];
     return r;

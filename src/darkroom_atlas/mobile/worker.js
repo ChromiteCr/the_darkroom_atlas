@@ -1,6 +1,6 @@
 "use strict";
 
-// Dedicated, offline worker. The only computation module has no imports.
+// Dedicated, offline worker. The selected computation module has no imports.
 // No cached response or recipe examples are included in the initial state.
 let boot, latest = 0;
 const cache = new Map();
@@ -20,19 +20,20 @@ async function sha(bytes) {
 }
 const stamp = value => sha(new TextEncoder().encode(JSON.stringify(value)));
 
-async function initialize({identity, build, wasm}) {
+async function initialize({identity, build, wasm, moduleName}) {
   if (await sha(build) !== identity) throw Error("Invalid local build identity.");
   const manifest = JSON.parse(new TextDecoder().decode(build));
-  if (manifest.version !== 1 || manifest.model.precision !== "binary64" ||
+  if (manifest.version !== 2 || !["strip.wasm","strip-simd.wasm"].includes(moduleName) ||
+      manifest.model.precision !== "binary64" ||
       manifest.model.interpolation !== "logH-pchip-linear-fog-v1" ||
       manifest.model.temperature !== 20 || manifest.model.status !== "experimental" ||
       !manifest.gate || manifest.gate.version !== 1 ||
-      await sha(wasm) !== manifest.files["strip.wasm"]) throw Error("Local solver build mismatch.");
+      await sha(wasm) !== manifest.files[moduleName]) throw Error("Local solver build mismatch.");
   const module = await WebAssembly.compile(wasm);
   if (WebAssembly.Module.imports(module).length) throw Error("Local module has host dependencies.");
   const {exports:api} = await WebAssembly.instantiate(module, {});
   api._initialize();
-  return {identity, manifest, api};
+  return {identity, manifest, api, moduleName};
 }
 
 function invalid(reason) {
@@ -103,7 +104,7 @@ function screen(result, gate, refined) {
   return {estimatePct, accepted};
 }
 
-async function integrate(engine, vector, seconds, refined, active, pause) {
+async function integrate(engine, vector, seconds, refined, active, pause, primaryLimit) {
   const {api,manifest} = engine;
   new Float64Array(api.memory.buffer,api.strip_inputs(),7).set(vector);
   let status=api.strip_begin(seconds,refined ? 1 : 0), events=0;
@@ -111,6 +112,12 @@ async function integrate(engine, vector, seconds, refined, active, pause) {
     if (!active()) throw CANCELLED;
     status=api.strip_advance();
     ++events;
+    // Max consumption is monotone over accepted steps. Once it exceeds
+    // the primary screen, no later event can rescue that trial. Restart
+    // the original bath at the finer cap. Never expose a partial result.
+    // Numerical audits omit primaryLimit and always run both caps in full.
+    if (status===MORE && !refined && primaryLimit!==undefined &&
+        api.strip_consumption()>primaryLimit) return null;
     // Yield between agitation periods. No SharedArrayBuffer, timer polling
     // or cross-origin isolation is required for cancellation.
     if (status===MORE && events%2===0) await pause();
@@ -131,19 +138,20 @@ async function resolveRequest(engine,msg) {
   const {id,revision,amounts,seconds}=msg;
   const active=()=>id===latest;
   if (!active()) throw CANCELLED;
-  const {manifest,identity}=engine;
+  const {manifest,identity,moduleName}=engine;
   const vector=formula(manifest,amounts);
   if (!manifest.model.times.includes(seconds) || !Number.isSafeInteger(revision) || revision<0)
     invalid("Unsupported time or revision.");
   // The identity hashes the complete model, optics, mesh, process, policy,
   // worker and Wasm build. The vector contains every ingredient, even zeros.
-  const key=JSON.stringify([identity,seconds,vector]);
+  const key=JSON.stringify([identity,moduleName,seconds,vector]);
   const stored=cache.get(key);
   if (stored) {
     const valid=await stamp(stored.record)===stored.checksum;
     if (!active()) throw CANCELLED;
     cache.delete(key);
-    if (valid && stored.record.key===key && stored.record.identity===identity) {
+    if (valid && stored.record.key===key && stored.record.identity===identity &&
+        stored.record.moduleName===moduleName) {
       cache.set(key,stored);
       return {kind:"curve",record:stored.record,checksum:stored.checksum,cached:true};
     }
@@ -151,16 +159,18 @@ async function resolveRequest(engine,msg) {
   for (const refined of [false,true]) {
     let result;
     try {
-      result=await integrate(engine,vector,seconds,refined,active,yieldToMessages);
+      result=await integrate(engine,vector,seconds,refined,active,yieldToMessages,
+        manifest.gate.primary.maxConsumption);
     } catch(err) {
       if (err===CANCELLED || err.invalid || refined) throw err;
       continue;
     }
     if (!active()) throw CANCELLED;
+    if (!result) continue;
     const gate=screen(result,manifest.gate,refined);
     if (!gate.accepted) continue;
     const {curve,bulk,stats,exposurePct,indicator}=result;
-    const record={identity,key,seconds,curve,bulk,stats,refined,exposurePct,indicator,
+    const record={identity,moduleName,key,seconds,curve,bulk,stats,refined,exposurePct,indicator,
       estimatePct:gate.estimatePct,status:"experimental",precision:manifest.model.precision,
       interpolation:manifest.model.interpolation};
     const checksum=await stamp(record);

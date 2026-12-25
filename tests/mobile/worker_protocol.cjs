@@ -8,29 +8,37 @@ const {createHash} = require("node:crypto");
 const folder = process.argv[2];
 const read = file=>fs.readFileSync(path.join(folder,file));
 const hash = bytes=>createHash("sha256").update(bytes).digest("hex");
-const build = read("phone.json"), wasm = read("strip.wasm");
+const build = read("phone.json");
 const identity = hash(build), manifest = JSON.parse(build);
 const context = vm.createContext({MessageChannel,self:{},crypto,TextEncoder,TextDecoder,
   WebAssembly,performance});
 vm.runInContext(read("worker.js").toString() + `
-  globalThis.lab={initialize,cache,channel,resolveRequest,screen,
+  globalThis.lab={initialize,cache,channel,resolveRequest,screen,integrate,
     setId:id=>{ latest=id; }};
 `, context);
 
-async function test() {
-  const {initialize,cache,resolveRequest,screen,setId}=context.lab;
+async function test(moduleName) {
+  const wasm=read(moduleName);
+  const {initialize,cache,resolveRequest,screen,setId,integrate}=context.lab;
+  cache.clear();
+  const otherName=moduleName==="strip.wasm" ? "strip-simd.wasm" : "strip.wasm";
+  await assert.rejects(initialize({identity,build,wasm,moduleName:otherName}),/mismatch/);
+  await assert.rejects(initialize({identity,build,wasm,moduleName:"tone.js"}),/mismatch/);
+  await assert.rejects(initialize({identity,build,wasm}),/mismatch/);
   const bad=Buffer.from(wasm);
   bad[bad.length-1]^=1;
-  await assert.rejects(initialize({identity,build,wasm:bad}),/mismatch/);
-  await assert.rejects(initialize({identity:"stale",build,wasm}),/identity/);
+  await assert.rejects(initialize({identity,build,moduleName,wasm:bad}),/mismatch/);
+  await assert.rejects(initialize({identity:"stale",build,moduleName,wasm}),/identity/);
   const module=new WebAssembly.Module(wasm);
   assert.deepEqual(WebAssembly.Module.imports(module),[]);
-  const engine=await initialize({identity,build,wasm});
+  const engine=await initialize({identity,build,moduleName,wasm});
   const {api}=engine;
   const inputs = new Float64Array(api.memory.buffer,api.strip_inputs(),7);
   inputs.set([1.625,.25,0,100,1.53,.5,0]);
   assert.equal(api.strip_result(),0);
+  assert.ok(Number.isNaN(api.strip_consumption()));
   assert.equal(api.strip_begin(480,0),9);
+  assert.equal(api.strip_consumption(),0);
   assert.equal(api.strip_advance(),9);
   assert.equal(api.strip_result(),0);
   // A replacement starts at t=0 even when the previous unit completed.
@@ -46,6 +54,37 @@ async function test() {
   inputs[2]=Number.NaN;
   assert.equal(api.strip_begin(480,0),1);
 
+  // A maximum over the accepted prefix can only increase. A failed
+  // primary prefix yields no partial result and cannot enter the cache.
+  assert.ok(Number.isNaN(api.strip_consumption()));
+  const testVector=[1.5,0,0,100,1.53,.5,0], prefix=[];
+  const active=()=>true;
+  const pause=async()=>{ prefix.push(api.strip_consumption()); };
+  const cap=manifest.gate.primary.maxConsumption;
+  const trial=await integrate(engine,testVector,480,false,active,pause,cap);
+  assert.equal(trial,null);
+  assert.ok(api.strip_consumption()>cap && prefix.length<7);
+  assert.equal(api.strip_result(),0);
+  assert.equal(cache.size,0);
+  prefix.length=0;
+  const full=await integrate(engine,testVector,480,false,active,pause);
+  assert.equal(prefix.length,7);
+  assert.ok(prefix.every((v,i)=>v>=0 && (i===0 || v>=prefix[i-1])));
+  assert.equal(api.strip_consumption(),full.stats.max_depletion);
+  assert.equal(screen(full,manifest.gate,false).accepted,false);
+  const fine=await integrate(engine,testVector,480,true,active,pause);
+  assert.equal(screen(fine,manifest.gate,true).accepted,true);
+  setId(30);
+  const exact=await resolveRequest(engine,{id:30,revision:31,seconds:480,
+    amounts:Object.fromEntries(manifest.ingredients.map((k,i)=>[k,testVector[i]]))});
+  assert.equal(exact.kind,"curve");
+  assert.ok(exact.record.refined && !exact.cached);
+  assert.deepEqual(exact.record.curve,fine.curve);
+  assert.deepEqual(exact.record.bulk,fine.bulk);
+  assert.deepEqual(exact.record.stats,fine.stats);
+  assert.equal(cache.size,1);
+  cache.clear();
+
   const amounts={"metol-sulfate":1.625,"potassium-bromide":.25,
     "sodium-sulfite":100,"borax-pentahydrate":1.53,"dtpa":.5};
   async function request(id,blend=amounts,seconds=480) {
@@ -58,6 +97,16 @@ async function test() {
   assert.equal(first.record.identity,identity);
   const original=JSON.stringify(first.record);
   const key=first.record.key;
+  assert.equal(first.record.moduleName,moduleName);
+  assert.deepEqual(JSON.parse(key),[identity,moduleName,480,[1.625,.25,0,100,1.53,.5,0]]);
+  const otherEngine=await initialize({identity,build,moduleName:otherName,wasm:read(otherName)});
+  const alternate=await resolveRequest(otherEngine,{id:1,revision:1,amounts,seconds:480});
+  assert.equal(alternate.cached,false);
+  assert.notEqual(alternate.record.key,key);
+  assert.equal(alternate.record.moduleName,otherName);
+  assert.deepEqual(alternate.record.curve,first.record.curve);
+  assert.deepEqual(alternate.record.bulk,first.record.bulk);
+  assert.deepEqual(alternate.record.stats,first.record.stats);
   assert.ok((await request(2,Object.fromEntries(Object.entries(amounts).reverse()))).cached);
   cache.get(key).record.curve[1]+=.005;
   const cleared=await request(3);
@@ -84,7 +133,7 @@ async function test() {
   assert.equal(screen(fake,manifest.gate,false).accepted,false);
   assert.equal(api.memory.buffer.byteLength,inputs.buffer.byteLength);
 }
-test().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{
+test("strip.wasm").then(()=>test("strip-simd.wasm")).catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{
   context.lab.channel.port1.close();
   context.lab.channel.port2.close();
 });

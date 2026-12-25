@@ -13,7 +13,7 @@ import pytest
 from darkroom_atlas.data.library import Library
 from darkroom_atlas.mobile import viewer
 from darkroom_atlas.mobile.response import StripSolver
-from tools.build_phone import MOBILE, RECEIPT, derive_gate, encode, run_wasm
+from tools.build_phone import MOBILE, MODULES, RECEIPT, derive_gate, encode, matched_wasm
 from tools.mobile_reference import START, metol_only
 from tools.phone_model import RECIPE
 from tools.phone_strip import Native, Result
@@ -24,6 +24,13 @@ def test_assets_csp_and_gate(tmp_path):
     viewer.write_viewer(out)
     content = out.read_text()
     manifest = json.loads((MOBILE / "phone.json").read_bytes())
+    assert manifest["version"] == 2
+    assert set(MODULES) == {"strip.wasm", "strip-simd.wasm"}
+    assert manifest["files"]["strip.wasm"] != manifest["files"]["strip-simd.wasm"]
+    assert manifest["compiler"]["flags"]["strip-simd.wasm"] == [
+        *manifest["compiler"]["flags"]["strip.wasm"],
+        "-msimd128",
+    ]
     assert manifest["model"]["status"] == "experimental"
     assert manifest["model"]["precision"] == "binary64"
     assert manifest["geometry"]["exposureHash"] == manifest["model"]["exposureHash"]
@@ -37,7 +44,12 @@ def test_assets_csp_and_gate(tmp_path):
     altered["primary"][0][2] = 1.0
     with pytest.raises(ValueError, match="budget"):
         derive_gate(initial, encode(altered))
-    for name, asset in (("build", "phone.json"), ("worker", "worker.js"), ("wasm", "strip.wasm")):
+    for name, asset in (
+        ("build", "phone.json"),
+        ("worker", "worker.js"),
+        ("wasm", "strip.wasm"),
+        ("simd", "strip-simd.wasm"),
+    ):
         text = content.split(f'<script id="atlas-{name}" type="application/octet-stream">')[
             1
         ].split("</script>")[0]
@@ -50,9 +62,9 @@ def test_assets_csp_and_gate(tmp_path):
     assert "fetch(" not in content and "XMLHttpRequest" not in content
 
 
-@pytest.mark.parametrize("name", ["trix.json", "strip.wasm", "worker.js", "local.js", "tone.js"])
+@pytest.mark.parametrize("name", ["trix.json", *MODULES, "worker.js", "local.js", "tone.js"])
 def test_mismatched_assets_never_build(tmp_path, name):
-    assets = ("trix.json", "strip.wasm", "worker.js", "local.js", "tone.js", "phone.json")
+    assets = ("trix.json", *MODULES, "worker.js", "local.js", "tone.js", "phone.json")
     for source in assets:
         shutil.copyfile(MOBILE / source, tmp_path / source)
     path = tmp_path / name
@@ -91,7 +103,7 @@ def test_wasm_matches_native_on_both_paths_and_after_refusal(tmp_path, packaged_
                     "refined": refined,
                 }
             )
-    batch = run_wasm(MOBILE / "strip.wasm", manifest, jobs)
+    batch = matched_wasm(MOBILE, manifest, jobs)
     results = batch["results"]
     for job, row in zip(jobs, results, strict=True):
         values = Result.from_buffer_copy(np.asarray(row["values"], dtype=np.float64))

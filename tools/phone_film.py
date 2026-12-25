@@ -220,8 +220,10 @@ def film_header(solver, mesh=PORTABLE, *, frozen=None, capture=None):
     lines.extend(f"#define {k} {v}" for k, v in dimensions.items())
     lines.extend(f"#define {k} ({literal(v)})" for k, v in constants.items())
     lines.extend(f"static const double {k}[] = {array(v)};" for k, v in arrays.items())
-    lines.append("static const double probability[COLUMNS][NZ][GRAINS][BINS] = {")
-    for column in p:
+    # Contiguous classes permit independent SIMD products. Keep the same
+    # reduction over latent bins for every class, including the scalar build.
+    lines.append("static const double probability[COLUMNS][NZ][BINS][GRAINS] = {")
+    for column in p.swapaxes(2, 3):
         lines.append("  {")
         for row in column:
             lines.append("    {" + ",\n     ".join(array(v) for v in row) + "},")

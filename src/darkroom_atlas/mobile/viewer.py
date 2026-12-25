@@ -28,7 +28,7 @@ def _local_bundle(folder: Path, html: str, table: bytes) -> str:
         if k not in {"grid", "stock", "optics", "validation", "variants"}
     }
     if (
-        manifest.get("version") != 1
+        manifest.get("version") != 2
         or manifest.get("model") != model
         or model.get("solverHash") != solver_hash()
         or not manifest.get("gate")
@@ -39,7 +39,7 @@ def _local_bundle(folder: Path, html: str, table: bytes) -> str:
         "trix.json": table,
         **{
             name: (folder / name).read_bytes()
-            for name in ("local.js", "worker.js", "tone.js", "strip.wasm")
+            for name in ("local.js", "worker.js", "tone.js", "strip.wasm", "strip-simd.wasm")
         },
     }
     if manifest.get("files") != {k: hashlib.sha256(v).hexdigest() for k, v in assets.items()}:
@@ -48,7 +48,8 @@ def _local_bundle(folder: Path, html: str, table: bytes) -> str:
     html = html.replace("ATLAS_LOCAL_ID", hashlib.sha256(raw).hexdigest())
     html = html.replace("ATLAS_LOCAL_BUILD", _encode(raw))
     html = html.replace("ATLAS_LOCAL_WORKER", _encode(assets["worker.js"]))
-    return html.replace("ATLAS_LOCAL_WASM", _encode(assets["strip.wasm"]))
+    html = html.replace("ATLAS_LOCAL_WASM", _encode(assets["strip.wasm"]))
+    return html.replace("ATLAS_LOCAL_SIMD", _encode(assets["strip-simd.wasm"]))
 
 
 def write_viewer(target: Path) -> None:
