@@ -83,6 +83,13 @@ def header(solver):
         (2, 1, 1),
     ]:
         raise ValueError("unsupported acid-base family")
+    for family in families:
+        for j in range(family.n_states):
+            if (
+                family.charges[j] != family.charges[0] - j
+                or family.protons_rel[j] != family.protons_rel[0] - j
+            ):
+                raise ValueError("unsupported proton or charge ladder")
     solvent = kin.solvent
     (layer,) = solver.film.material.emulsion_layers
     constants = {
