@@ -8,6 +8,17 @@ const {createHash} = require("node:crypto");
 const {chromium} = require("playwright");
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
+// Remove actual high-precision surface capabilities. Hiding just the JS
+// array constructor does not make a 16-bit framebuffer into an 8-bit one.
+function forceRGBA8() {
+  Object.defineProperty(WebGL2RenderingContext.prototype,"drawingBufferStorage",{value:undefined});
+  const get=HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext=function(kind,options,...args) {
+    if (kind==="2d") options={...options,colorType:"unorm8"};
+    return get.call(this,kind,options,...args);
+  };
+}
+
 const plan = require("../docs/research/d1.5/editor-draw-v1.json");
 async function run(check) {
   const [viewer, photo, out] = process.argv.slice(2);
@@ -29,7 +40,7 @@ async function run(check) {
         };
       });
       if (process.argv.includes("--rgba8"))
-        await page.addInitScript(()=>Object.defineProperty(window,"Float16Array",{value:undefined}));
+        await page.addInitScript(forceRGBA8);
       const url = "https://offline.invalid/viewer";
       await page.route("**/*",route=>{
         requests.push(route.request().url());
@@ -125,4 +136,4 @@ async function save(page,path,edit) {
   return {...snapshot,ms,bytes:bytes.length,sha256:sha(bytes)};
 }
 
-module.exports={ready,pixels,save,run};
+module.exports={ready,pixels,save,run,forceRGBA8};

@@ -13,6 +13,7 @@ async function profile(browser) {
   const stages={};
   async function sample() {
     if (sampling) return;
+    const phase=step;
     sampling=true;
     try {
       const {processInfo}=await cdp.send("SystemInfo.getProcessInfo");
@@ -23,7 +24,7 @@ async function profile(browser) {
       const sum=type=>values.reduce((s,[k,v])=>s+(!type || k===type ? v : 0),0);
       const total=sum();
       peak=Math.max(peak,total);
-      stages[step]=Math.max(stages[step]||0,total);
+      stages[phase]=Math.max(stages[phase]||0,total);
       gpu=Math.max(gpu,sum("GPU"));
       renderer=Math.max(renderer,sum("renderer"));
       ++samples;
@@ -36,6 +37,7 @@ async function profile(browser) {
     stage(label) { step=label; },
     async stop() {
       clearInterval(timer);
+      while (sampling) await new Promise(resolve=>setImmediate(resolve));
       await sample();
       return {intervalMs:100,peak,renderer,gpu,samples,missing,stages};
     }
@@ -212,6 +214,7 @@ async function bench({page,browser,backend,open,name,info,pairs}) {
         if (edit) assert.ok(await page.evaluate(()=>current.s.met===1.75 && !current.local.cached));
       }
     }
+    memory.stage("readback");
     await pixels(page);
     const pss=await memory.stop();
     const diagnostics=await page.evaluate(()=>phoneSolver.diagnostics());

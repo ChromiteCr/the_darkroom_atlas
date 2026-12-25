@@ -12,8 +12,8 @@ async function test(browser, cpu, html, custom, photo, output, uncertain) {
   });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  // Exercise genuine RGBA8 rendering when half-float arrays are unavailable.
-  await page.addInitScript(()=>Object.defineProperty(window,"Float16Array",{value:undefined}));
+  // Exercise genuine RGBA8 rendering when float buffers are unavailable.
+  await page.addInitScript(require("./phone_browser.cjs").forceRGBA8);
   if (cpu) {
     await page.addInitScript(() => {
       const get = HTMLCanvasElement.prototype.getContext;

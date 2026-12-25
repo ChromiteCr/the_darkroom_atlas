@@ -14,6 +14,7 @@ from functools import cache
 from pathlib import Path
 from time import perf_counter
 
+import imagecodecs
 import numpy as np
 from PIL import Image
 
@@ -28,19 +29,51 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+PRECISION_CASES = ("ramp", "rgb", "large")
+
+
+def make_inputs(root):
+    """Lossless high-bit input fixtures independent of the browser decoder."""
+    root.mkdir(exist_ok=False, parents=True)
+    ramp = np.arange(65536, dtype=np.uint16).reshape(256, 256)
+    color = np.stack((ramp, np.flipud(ramp), np.fliplr(ramp)), axis=2)
+    # Include smooth variations within a single eight-bit step, black and
+    # saturated primaries, and a wide range of color ratios on a 12 MP grid.
+    image = np.empty((3000, 4000, 3), dtype=np.uint16)
+    x = np.arange(4000, dtype=np.uint32)
+    for y, row in enumerate(image):
+        row[:, 0] = (x * 17 + y) % 65536
+        row[:, 1] = (y * 23 + x // 4) % 65536
+        row[:, 2] = ((x + y) * 13) % 65536
+    image[0, :4] = np.eye(4, 3, dtype=np.uint16) * 65535
+    for name, pixels in zip(PRECISION_CASES, (ramp, color, image), strict=True):
+        (root / f"{name}.png").write_bytes(imagecodecs.png_encode(pixels, level=1))
+
+
 def levels(source):
-    """Decode an opaque, unprofiled sRGB PNG independently from the browser."""
-    code = np.arange(256) / 255
-    linear = np.where(code <= 0.04045, code / 12.92, ((code + 0.055) / 1.055) ** 2.4)
+    """Read an unprofiled test PNG at native precision, independent of JS."""
     with Image.open(source) as image:
-        if image.format != "PNG" or image.mode != "RGB" or "icc_profile" in image.info:
-            raise ValueError("expected the opaque unprofiled RGB test PNG")
-        y = np.empty((image.height, image.width), dtype=np.uint16)
-        for top in range(0, image.height, 128):
-            n = min(image.height - top, 128)
-            r, g, b = np.asarray(image.crop((0, top, image.width, top + n))).transpose(2, 0, 1)
-            values = 0.2126 * linear[r] + 0.7152 * linear[g] + 0.0722 * linear[b]
-            y[top : top + n] = np.floor(65535 * values + 0.5)
+        if (
+            image.format != "PNG"
+            or image.mode not in ("RGB", "L", "I;16")
+            or "icc_profile" in image.info
+        ):
+            raise ValueError("expected an opaque unprofiled RGB or grayscale test PNG")
+    raw = imagecodecs.png_decode(source.read_bytes())
+    if raw.dtype not in (np.uint8, np.uint16):
+        raise ValueError("unexpected PNG bit depth")
+    maximum = np.iinfo(raw.dtype).max
+    code = np.arange(maximum + 1) / maximum
+    linear = np.where(code <= 0.04045, code / 12.92, ((code + 0.055) / 1.055) ** 2.4)
+    if raw.ndim == 2:
+        return np.floor(65535 * linear[raw] + 0.5).astype(np.uint16)
+    if raw.shape[2] != 3:
+        raise ValueError("expected opaque RGB")
+    y = np.empty(raw.shape[:2], dtype=np.uint16)
+    for top in range(0, len(y), 128):
+        r, g, b = raw[top : top + 128].transpose(2, 0, 1)
+        values = 0.2126 * linear[r] + 0.7152 * linear[g] + 0.0722 * linear[b]
+        y[top : top + 128] = np.floor(65535 * values + 0.5)
     return y
 
 
@@ -135,7 +168,13 @@ def main():
     p.add_argument("source", type=Path, nargs="?", help="omit to solve the entire uint16 ramp")
     p.add_argument("--only", nargs="+", choices=EXPORTS, default=EXPORTS)
     p.add_argument("--workers", type=int, default=1)
+    p.add_argument(
+        "--make-inputs", action="store_true", help="write high-bit PNG fixtures and exit"
+    )
     args = p.parse_args()
+    if args.make_inputs:
+        make_inputs(args.directory)
+        return
     args.directory.mkdir(parents=True, exist_ok=True)
     y = levels(args.source) if args.source else np.arange(65536, dtype=np.uint16)
     cases = [j for key in args.only for j in jobs(args.directory, args.source, y, key)]

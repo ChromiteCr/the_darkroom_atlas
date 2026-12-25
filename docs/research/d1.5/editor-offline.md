@@ -1,5 +1,10 @@
 # Offline Metol-only editor replay
 
+This page preserves the [initial editor run](https://github.com/ChromiteCr/the_darkroom_atlas/commit/54b1f24af3e43d5e827619d3e8116456396bdfae).
+Use that revision to reproduce version 3 PNGs. See the
+[PNG input follow-up](png-precision.md) for native 16-bit decoding, the
+version 4 record and repeated memory measurements with the same solver.
+
 The [single-file editor](../../d1.5-preview.md) can solve and export a new
 35 mm Tri-X 400 strip at 20 °C without a host. Select **Try Metol + KBr
 locally** to start at 1.625 g/L Metol sulfate, zero hydroquinone, 0.250 g/L

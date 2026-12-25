@@ -9,6 +9,7 @@ const stock = {met: 2, hq: 5, br: 0, time: 1, ev: 0, mode: "grid", custom: null}
 const historyStack = [];
 let settings = stock, current, revision = 0, queued = 0, loading = 0, importing = 0;
 let source, exporting = null, suspended = false;
+let decoding;
 
 /* ATLAS_TONE */
 /* ATLAS_LOCAL */
@@ -16,8 +17,13 @@ let source, exporting = null, suspended = false;
 // The same 16-bit sRGB lookup drives both paths. Where supported, keep
 // the preview canvas in RGBA16F. Half-code conversion happens once, before
 // upload, so the fragment shader cannot truncate instead of rounding.
-const halfCodes = typeof Float16Array === "function" ?
-  new Uint16Array(Float16Array.from({length:65536},(_,i)=>i/65535).buffer) : null;
+// A binary16 framebuffer can be present even when the JS runtime lacks
+// Float16Array. The normalized denominator 65535 is odd, so 16-bit input
+// codes never land halfway between adjacent positive binary16 numbers.
+const halfCodes = Uint16Array.from({length:65536},(_,i)=>{
+  const exponent=Math.max(-14,15-Math.clz32(i));
+  return (exponent+14)*1024 + Math.round(i*(1<<(10-exponent))/65535);
+});
 function makeDisplay() {
   let canvas = $("photo");
   const gl = canvas.getContext("webgl2", {alpha:true,depth:false,antialias:false,preserveDrawingBuffer:true});
@@ -55,7 +61,7 @@ function makeDisplay() {
         gl.uniform1i(gl.getUniformLocation(program, name), index);
       }
       const fp = gl.getUniformLocation(program,"fp");
-      const floating = halfCodes && gl.drawingBufferStorage &&
+      const floating = gl.drawingBufferStorage &&
         (gl.getExtension("EXT_color_buffer_half_float") || gl.getExtension("EXT_color_buffer_float"));
       const upload = floating ? new Uint16Array(65536) : null;
       let last = null, high = false;
@@ -75,6 +81,17 @@ function makeDisplay() {
               gl.drawingBufferStorage(gl.RGBA16F,src.pw,src.ph);
               high = !gl.getError() && gl.getParameter(gl.RED_BITS) === 16;
             } catch { high = false; }
+          }
+          if (!high) {
+            // A higher-precision CPU surface takes precedence over an
+            // 8-bit GPU canvas. Keep WebGL when neither offers float16.
+            const candidate=canvas.cloneNode();
+            const cpu=cpuDisplay(candidate);
+            if (cpu.floating) {
+              canvas.replaceWith(candidate);
+              display=cpu;
+              return cpu(src,lut);
+            }
           }
           gl.uniform1i(fp,high);
           gl.viewport(0, 0, src.pw, src.ph);
@@ -100,14 +117,12 @@ function makeDisplay() {
 
 function cpuDisplay(canvas) {
   let ctx;
-  if (halfCodes) {
-    try { ctx = canvas.getContext("2d",{alpha:false,colorType:"float16"}); }
-    catch { /* Older 2D implementations can reject the storage option. */ }
-  }
+  try { ctx = canvas.getContext("2d",{alpha:false,colorType:"float16"}); }
+  catch { /* Older 2D implementations can reject the storage option. */ }
   ctx ||= canvas.getContext("2d",{alpha:false});
-  const floating = halfCodes && ctx.getContextAttributes?.().colorType === "float16";
+  const floating = ctx.getContextAttributes?.().colorType === "float16";
   let frame, rgba, high;
-  return (src, lut) => {
+  const render = (src, lut) => {
     if (!frame || frame.width !== src.pw || frame.height !== src.ph) {
       canvas.width = src.pw;
       canvas.height = src.ph;
@@ -129,10 +144,12 @@ function cpuDisplay(canvas) {
     ctx.putImageData(frame,0,0);
     return {backend:"CPU",high};
   };
+  render.floating=floating;
+  return render;
 }
 let display = makeDisplay();
 
-function loadSource(name, w, h, data) {
+function loadSource(name, w, h, data, input) {
   const factor = Math.min(1, 1100 / Math.max(w,h));
   const pw = Math.max(1,Math.round(w*factor)), ph = Math.max(1,Math.round(h*factor));
   const preview = new Uint16Array(pw*ph);
@@ -150,9 +167,10 @@ function loadSource(name, w, h, data) {
     c = crcTable[(c^v)&255] ^ (c>>>8);
   }
   for (let i=65534; i>=0; --i) counts[i] += counts[i+1];
-  source = {name,w,h,data,pw,ph,preview,counts,visible:0,crc:(c^0xffffffff)>>>0};
+  source = {name,w,h,data,pw,ph,preview,counts,visible:0,crc:(c^0xffffffff)>>>0,
+    input:Object.freeze(input)};
   $("name").textContent = name;
-  $("size").textContent = w + " × " + h;
+  $("size").textContent = w + " × " + h + " · " + input.bits + "-bit input";
   refresh();
 }
 
@@ -172,7 +190,237 @@ function testChart() {
       pixels[y*w+x] = 65535 * srgb[Math.round(value*255)];
     }
   }
-  loadSource("Exposure test chart",w,h,pixels);
+  loadSource("Exposure test chart",w,h,pixels,{decoder:"chart",bits:8});
+}
+
+// Decode non-interlaced opaque sRGB PNGs before any canvas can quantize them.
+// Only two unfiltered rows and the final 16-bit linear Y raster are retained.
+// Other 8-bit color profiles and formats still use browser color management.
+function dimensions(w,h) {
+  if (!w || !h || w*h>13000000 || Math.max(w,h)>16384)
+    throw Error("Choose an image of 13 MP or less, up to 16,384 pixels per side.");
+}
+
+function crcBytes(c,bytes) {
+  for (let i=0; i<bytes.length; ++i) c=crcTable[(c^bytes[i])&255] ^ (c>>>8);
+  return c;
+}
+
+// Drop scratch buffers as soon as their consumer has taken a copy. Neither
+// correctness nor the memory limit depends on a forced garbage collection.
+function releaseBytes(bytes) {
+  const buffer=bytes.buffer;
+  if (buffer.transfer && bytes.byteLength===buffer.byteLength) {
+    try { buffer.transfer(0); } catch { /* Platform-owned backing store. */ }
+  }
+}
+
+let srgb16;
+function pngRows(w,h,bits,type) {
+  const rgb=type===2 || type===6, alpha=type===4 || type===6;
+  const bytes=bits/8, stride=bytes*((rgb?3:1)+Number(alpha));
+  const data=new Uint16Array(w*h);
+  let row=new Uint8Array(stride*w), prev=new Uint8Array(stride*w);
+  let y=0, pos=-1, filter=0;
+  if (bits===16 && !srgb16) {
+    srgb16=Float64Array.from({length:65536},(_,i)=>{
+      const u=i/65535;
+      return u<=.04045 ? u/12.92 : ((u+.055)/1.055)**2.4;
+    });
+  }
+  const linear=bits===16 ? srgb16 : srgb;
+  function component(i) {
+    return bits===8 ? row[i] : row[i]*256+row[i+1];
+  }
+  function finishRow() {
+    if (filter) {
+      for (let i=0; i<row.length; ++i) {
+        const left=i>=stride ? row[i-stride] : 0, above=prev[i];
+        if (filter===1) row[i]+=left;
+        else if (filter===2) row[i]+=above;
+        else if (filter===3) row[i]+=(left+above)>>>1;
+        else {
+          const corner=i>=stride ? prev[i-stride] : 0;
+          const p=left+above-corner;
+          const a=Math.abs(p-left), b=Math.abs(p-above), c=Math.abs(p-corner);
+          row[i]+=a<=b && a<=c ? left : b<=c ? above : corner;
+        }
+      }
+    }
+    for (let x=0,i=0; x<w; ++x,i+=stride) {
+      if (alpha && component(i+stride-bytes)!==linear.length-1)
+        throw Error("Choose an opaque sRGB photo.");
+      const r=linear[component(i)];
+      const value=rgb ? .2126*r+.7152*linear[component(i+bytes)]+.0722*linear[component(i+2*bytes)] : r;
+      data[y*w+x]=Math.round(65535*value);
+    }
+    const tmp=prev; prev=row; row=tmp;
+    ++y;
+    pos=-1;
+  }
+  function write(block) {
+    for (let i=0; i<block.length;) {
+      if (y===h) throw Error("Too many PNG rows.");
+      if (pos===-1) {
+        filter=block[i++];
+        if (filter>4) throw Error("Invalid PNG row filter.");
+        pos=0;
+      }
+      const n=Math.min(row.length-pos,block.length-i);
+      row.set(block.subarray(i,i+n),pos);
+      i+=n;
+      pos+=n;
+      if (pos===row.length) finishRow();
+    }
+    releaseBytes(block);
+  }
+  function close() {
+    if (pos!==-1 || y!==h) throw Error("Incomplete PNG rows.");
+  }
+  return {data,write,close};
+}
+
+async function readPng(file,signal) {
+  signal.throwIfAborted();
+  const leading=new Uint8Array(await file.slice(0,33).arrayBuffer());
+  const signature=[137,80,78,71,13,10,26,10];
+  if (!signature.every((v,i)=>leading[i]===v)) return null;
+  const fail=()=>{ throw Error("Incomplete or damaged PNG."); };
+  function get(bytes,i) {
+    return new DataView(bytes.buffer,bytes.byteOffset).getUint32(i);
+  }
+  if (leading.length!==33 || get(leading,8)!==13 || get(leading,12)!==0x49484452 ||
+      get(leading,29)!==(crcBytes(0xffffffff,leading.subarray(12,29))^0xffffffff)>>>0) fail();
+  const w=get(leading,16), h=get(leading,20), bits=leading[24], type=leading[25];
+  dimensions(w,h);
+  function unsupported() {
+    if (bits===16)
+      throw Error("Use a non-interlaced, opaque sRGB 16-bit PNG without an embedded profile or orientation tag.");
+    return null;
+  }
+  if (leading[26] || leading[27] || leading[28]>1) fail();
+  if (![8,16].includes(bits) || ![0,2,4,6].includes(type) || leading[28] ||
+      typeof DecompressionStream!=="function") return unsupported();
+  const reader=file.slice(33).stream().getReader();
+  let input=new Uint8Array(), offset=0;
+  async function available() {
+    signal.throwIfAborted();
+    if (offset===input.length) {
+      releaseBytes(input);
+      const part=await reader.read();
+      if (part.done) fail();
+      input=part.value;
+      offset=0;
+    }
+    return input.length-offset;
+  }
+  async function small(n) {
+    const result=new Uint8Array(n);
+    for (let i=0; i<n;) {
+      const take=Math.min(await available(),n-i);
+      result.set(input.subarray(offset,offset+take),i);
+      offset+=take;
+      i+=take;
+    }
+    return result;
+  }
+  let rows,writer,sink,ended=false,remaining=file.size-33;
+  const seen=new Set();
+  try {
+    // Read contiguous IDAT chunks as one zlib stream, regardless of whether
+    // a PNG chunk, file-system read or inflate block happens to end at a row.
+    for (;;) {
+      const header=await small(8);
+      const n=get(header,0), tag=String.fromCharCode(...header.subarray(4));
+      if (!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(tag) || n>0x7fffffff || n+12>remaining) fail();
+      remaining-=n+12;
+      if (tag==="IDAT") {
+        if (ended) fail();
+        if (!writer) {
+          rows=pngRows(w,h,bits,type);
+          const inflate=new DecompressionStream("deflate");
+          writer=inflate.writable.getWriter();
+          sink=inflate.readable.pipeTo(new WritableStream(rows),{signal});
+          sink.catch(()=>{});
+        }
+      } else if (writer) ended=true;
+      if (tag==="IEND" && (n || remaining || !writer)) fail();
+      if (tag==="IHDR" || (tag[0]===tag[0].toUpperCase() &&
+          !["PLTE","IDAT","IEND"].includes(tag))) fail();
+      if (tag==="PLTE") {
+        if (writer || seen.has(tag) || !n || n%3 || n>768 || type===0 || type===4) fail();
+        seen.add(tag);
+      }
+      if (["tRNS","iCCP","cICP","eXIf","acTL"].includes(tag)) return unsupported();
+      const size={gAMA:4,cHRM:32,sRGB:1}[tag];
+      if (size && (writer || seen.has("PLTE") || n!==size || seen.has(tag))) fail();
+      let crc=crcBytes(0xffffffff,header.subarray(4));
+      if (size) {
+        seen.add(tag);
+        const value=await small(n);
+        if (tag==="sRGB" && value[0]>3) fail();
+        if (tag==="gAMA" && get(value,0)!==45455) return unsupported();
+        if (tag==="cHRM" && ![31270,32900,64000,33000,30000,60000,15000,6000]
+              .every((v,i)=>v===get(value,i*4))) return unsupported();
+        crc=crcBytes(crc,value);
+      } else {
+        for (let left=n;left;) {
+          const take=Math.min(await available(),left,65536);
+          const part=input.subarray(offset,offset+take);
+          crc=crcBytes(crc,part);
+          if (tag==="IDAT") await writer.write(part);
+          left-=take;
+          offset+=take;
+        }
+      }
+      if (get(await small(4),0)!==((crc^0xffffffff)>>>0)) fail();
+      if (tag==="IEND") break;
+    }
+    await writer.close();
+    await sink;
+    signal.throwIfAborted();
+    return {w,h,data:rows.data,input:{decoder:"png-srgb",bits,type}};
+  } finally {
+    await reader.cancel().catch(()=>{});
+    if (writer) await Promise.allSettled([writer.abort(),sink]);
+  }
+}
+
+// Decode off the UI thread and transfer just the finished Y raster.
+// The short-lived worker owns the stream buffers. Its entire source comes
+// from this CSP-pinned script. File bytes are always structured-cloned data.
+async function decodePng(file,signal) {
+  signal.throwIfAborted();
+  if (typeof Worker!=="function") return readPng(file,signal);
+  const code=[dimensions,crcBytes,releaseBytes,pngRows,readPng].map(f=>f.toString());
+  const script=['"use strict";',...code,"let crcTable,srgb,srgb16;",`
+    self.onmessage=async ({data})=>{
+      crcTable=data.crcTable;
+      srgb=data.srgb;
+      try {
+        const result=await readPng(data.file,new AbortController().signal);
+        self.postMessage({result},result ? [result.data.buffer] : []);
+      } catch (error) {
+        self.postMessage({error:error.message});
+      }
+    };`].join("\n");
+  const url=URL.createObjectURL(new Blob([script],{type:"text/javascript"}));
+  let worker,stop;
+  try { worker=new Worker(url,{name:"atlas-png"}); }
+  catch { return readPng(file,signal); }
+  finally { URL.revokeObjectURL(url); }
+  try {
+    return await new Promise((resolve,reject)=>{
+      stop=()=>reject(signal.reason);
+      signal.addEventListener("abort",stop,{once:true});
+      worker.onerror=worker.onmessageerror=()=>reject(Error("Cannot read local PNG."));
+      worker.onmessage=({data})=>data.error ? reject(Error(data.error)) : resolve(data.result);
+      worker.postMessage({file,crcTable,srgb});
+    });
+  } finally {
+    signal.removeEventListener("abort",stop);
+    worker.terminate();
+  }
 }
 
 function status(text) { $("message").textContent = text; }
@@ -181,13 +429,22 @@ $("file").onchange = async event => {
   if (!file) return;
   event.target.value = "";
   const ticket = ++loading;
+  decoding?.abort();
+  decoding=new AbortController();
   let bitmap;
   try {
     status("Reading photo locally…");
+    const direct=await decodePng(file,decoding.signal);
+    if (ticket !== loading) return;
+    if (direct) {
+      loadSource(file.name,direct.w,direct.h,direct.data,direct.input);
+      status("Photo ready. Decoded locally at "+direct.input.bits+" bits per channel.");
+      return;
+    }
     bitmap = await createImageBitmap(file);
     if (ticket !== loading) return;
     const w = bitmap.width, h = bitmap.height;
-    if (w*h > 13000000 || Math.max(w,h)>16384) throw Error("Choose an image of 13 MP or less.");
+    dimensions(w,h);
     const tmp = document.createElement("canvas");
     tmp.width = w;
     tmp.height = Math.min(h,128);
@@ -203,12 +460,16 @@ $("file").onchange = async event => {
         const v = .2126*srgb[a[4*i]] + .7152*srgb[a[4*i+1]] + .0722*srgb[a[4*i+2]];
         data[y*w+i] = Math.round(65535*v);
       }
+      releaseBytes(a);
     }
-    loadSource(file.name,w,h,data);
-    status("Photo ready. All processing stays on this device.");
+    loadSource(file.name,w,h,data,{decoder:"browser-rgba8",bits:8});
+    status("Photo ready. Browser decoding uses 8-bit sRGB channels.");
   } catch (err) {
     if (ticket === loading) status("Photo unchanged. " + err.message);
-  } finally { if (bitmap) bitmap.close(); }
+  } finally {
+    if (bitmap) bitmap.close();
+    if (ticket===loading) decoding=null;
+  }
 };
 
 // A response belongs to the complete composition. Only two axes may be interpolated.
@@ -382,6 +643,7 @@ function draft(id,mix,reason) {
   $("save").disabled = true;
   $("photo").hidden = $("chart").hidden = true;
   $("draftNote").hidden = false;
+  $("coarse").hidden=true;
   if (settings.mode === "draft") $("mix").open = true;
   const error = formulaError(mix);
   $("revision").textContent = "Draft " + id;
@@ -431,6 +693,7 @@ function refresh() {
     const lut = cachedLookup(curve,s.ev);
     const {backend,high} = display(src,lut);
     const preview = {width:src.pw,height:src.ph,storage:high ? "rgba16f" : "rgba8"};
+    $("coarse").hidden=!!high;
     const white = lut.indexOf(65535);
     const whiteCount = white < 0 ? 0 : src.counts[white];
     $("white").textContent = (100 * whiteCount / src.data.length).toFixed(1) + "% white";
@@ -507,6 +770,8 @@ function release() {
   if (!source) return;
   ++importing;
   ++loading;
+  decoding?.abort();
+  decoding=null;
   toneCache.clear();
   phoneSolver.close();
   source.visible = 0;
@@ -542,9 +807,7 @@ const encode = s => new TextEncoder().encode(s);
 function chunk(type, data) {
   const name = encode(type);
   let crc = 0xffffffff;
-  for (const part of [name,data]) {
-    for (let i=0;i<part.length;++i) crc = crcTable[(crc^part[i])&255] ^ (crc>>>8);
-  }
+  for (const part of [name,data]) crc=crcBytes(crc,part);
   return [u32(data.length),name,data,u32(crc ^ 0xffffffff)];
 }
 // On high-entropy photographs DEFLATE can be expensive for a small saving.
@@ -613,7 +876,7 @@ async function png(run,signal) {
   signal.throwIfAborted();
   const record = {
     encoding:stored ? "deflate-stored" : "deflate",
-    version:3,status:"experimental",tableSha256:digest,revision:id,
+    version:4,status:"experimental",tableSha256:digest,revision:id,input:src.input,
     editorSha256:await sha256(editorScript),preview:run.preview,scan,seed:null,
     interpolation:table.interpolation,precision:table.precision,
     solverHash:table.solverHash,inputHash:table.inputHash,startHash:table.startHash,
@@ -628,7 +891,7 @@ async function png(run,signal) {
   if (local) {
     record.local = {manifest:phoneSolver.manifest,record:local.record,checksum:local.checksum};
   }
-  const format = "atlas-png-run-v3";
+  const format = "atlas-png-run-v4";
   record.integrity = {format,sha256:await sha256(format+"\n"+canonical(record))};
   // PNG tEXt is Latin-1. Escape non-ASCII characters in imported warnings.
   const text = JSON.stringify(record).replace(/[\u007f-\uffff]/g,
@@ -641,16 +904,21 @@ async function png(run,signal) {
   const stream = stored ? storedStream() : new CompressionStream("deflate");
   const writer = stream.writable.getWriter();
   const sink = stream.readable.pipeTo(new WritableStream({
-    write(block) { parts.push(new Blob(chunk("IDAT",block))); }
+    write(block) {
+      parts.push(new Blob(chunk("IDAT",block)));
+    }
   }),{signal});
   // Observe pipe errors immediately, even if a write is still pending.
   sink.catch(()=>{});
+  // writer.write resolves once the compressor has consumed the original
+  // input. Reuse one scratch slab, including the zero filter byte per row.
+  const slab=new Uint8Array((2*w+1)*Math.min(64,h));
   let last = performance.now();
   try {
     for (let y=0; y<h; y+=64) {
       signal.throwIfAborted();
       const n = Math.min(64,h-y);
-      const bytes = new Uint8Array((2*w+1)*n);
+      const bytes = slab.subarray(0,(2*w+1)*n);
       let pos = 0;
       for (let r=y;r<y+n;++r) {
         ++pos;
@@ -694,7 +962,9 @@ $("save").onclick = async () => {
     link.href = URL.createObjectURL(blob);
     link.download = "tri-x-experimental-" + run.id + ".png";
     try { link.click(); }
-    finally { setTimeout(()=>URL.revokeObjectURL(link.href),1000); }
+    // Give the browser a task boundary for the download handoff. Keeping
+    // successive 24 MB object URLs alive for seconds multiplies peak memory.
+    finally { setTimeout(()=>URL.revokeObjectURL(link.href),150); }
     status("Download requested for edit " + run.id + ".");
   } catch (err) {
     status(signal.aborted ? "Export cancelled." : "Export failed. " + err.message);

@@ -188,7 +188,7 @@ def test_interrupted_editor_and_download(tmp_path):
             assert image.mode == "I;16"
             assert data["preview"]["storage"] == "rgba8"
             assert data["local"]["record"]["identity"] == check_plan()["files"]["phone.json"]
-            assert data["integrity"]["format"] == "atlas-png-run-v3"
+            assert data["integrity"]["format"] == "atlas-png-run-v4"
 
 
 @pytest.mark.skipif(not NODE, reason="requires Node and Web Streams")

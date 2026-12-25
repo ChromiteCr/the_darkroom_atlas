@@ -85,6 +85,7 @@ async function test({page,browser,backend,open,name,info,html,pairs}) {
   async function capture(label,edit) {
     const preview=await pixels(page,name(label+"-preview.raw"));
     assert.equal(preview.storage,process.argv.includes("--rgba8") ? "rgba8" : "rgba16f");
+    assert.equal(await page.locator("#coarse").isVisible(),preview.storage==="rgba8");
     const data=await page.evaluate(()=>$("photo").toDataURL("image/png").split(",")[1]);
     fs.writeFileSync(name(label+"-preview.png"),Buffer.from(data,"base64"));
     const saved=await save(page,name(label+".png"),edit);

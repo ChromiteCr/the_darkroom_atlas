@@ -18,7 +18,7 @@ from tools.check_exposure import javascript
 from tools.check_phone_strip import compare
 from tools.mobile_editor_draw import FROZEN
 from tools.mobile_reference import TIMES, collect, metol_only, model, probes
-from tools.phone_photo_reference import EXPORTS, PLAN, crc, direct, levels, sha
+from tools.phone_photo_reference import EXPORTS, PLAN, PRECISION_CASES, crc, direct, levels, sha
 from tools.phone_strip import Result
 
 
@@ -194,10 +194,10 @@ def summarize(scores):
     return result
 
 
-def verify_record(record, ref, worker, manifest, script_hash, source_crc, shape):
+def verify_record(record, ref, worker, manifest, script_hash, source_crc, shape, source_info=None):
     data = dict(record)
     integrity = data.pop("integrity")
-    tag = "atlas-png-run-v3"
+    tag = "atlas-png-run-v4"
     expected = {"format": tag, "sha256": sha((tag + "\n" + _canonical(data)).encode())}
     if integrity != expected:
         raise ValueError("PNG run integrity mismatch")
@@ -222,7 +222,8 @@ def verify_record(record, ref, worker, manifest, script_hash, source_crc, shape)
         if data[key] != manifest["model"][key]:
             raise ValueError(f"stale PNG {key}")
     if (
-        data["version"] != 3
+        data["version"] != 4
+        or data["input"] != (source_info or {"decoder": "png-srgb", "bits": 8, "type": 2})
         or data["mode"] != "local"
         or data["status"] != "experimental"
         or data["seed"] is not None
@@ -349,6 +350,54 @@ def verify_photo(y, truth, png, preview, metadata):
     if floating and result["preview_render_pct"] >= 0.8:
         raise ValueError("float canvas rendering limit exceeded")
     return result
+
+
+def verify_precision(root, name, backend, truth, meta, editor_sha):
+    folder = root / name
+    source = root / f"{name}.png"
+    y = levels(source)
+    capture = json.loads((folder / f"{backend}-precision.json").read_bytes())
+    info = {"decoder": "png-srgb", "bits": 16, "type": 0 if name == "ramp" else 2}
+    checksum = crc(y)
+    if (
+        capture["sourceSha256"] != sha(source.read_bytes())
+        or capture["editorSha256"] != editor_sha
+        or capture["backend"] != backend
+        or capture["requests"] != ["https://offline.invalid/viewer"]
+        or capture["capture"]["input"] != info
+        or capture["capture"]["crc"] != checksum
+    ):
+        raise ValueError("stale or quantized high-bit input")
+    result = verify_photo(
+        y,
+        truth,
+        folder / f"{backend}-capture.png",
+        folder / f"{backend}-preview.png",
+        {**meta, "source_crc": checksum, "source_info": info},
+    )
+    if (
+        result["revision"] != capture["capture"]["revision"]
+        or result["sha256"] != capture["saved"]["sha256"]
+        or result["storage"] != "rgba16f"
+        or result["direct_codes"] != capture["capture"]["distinct"]
+        or result["export_code_error"]
+    ):
+        raise ValueError("high-precision input and output disagree")
+    browser = capture["browser8"]
+    if not (
+        1 <= browser["distinct"] <= min(65536, y.size)
+        and 0 <= browser["outputChanges"] <= browser["inputChanges"] <= y.size
+        and 0 <= browser["peakY"] <= 65535
+        and np.isfinite(browser["peakPct"])
+        and browser["peakPct"] >= 0
+    ):
+        raise ValueError("invalid browser input control")
+    return {
+        **result,
+        "inputSha256": capture["sourceSha256"],
+        "luminanceCRC32": checksum,
+        "browser8": browser,
+    }
 
 
 def timings(samples):
@@ -499,6 +548,22 @@ def analyze(args, refs, plan):
             "stats": replay["stats"],
             **benchmark(bench),
         }
+        if args.precision:
+            high = {}
+            for image in PRECISION_CASES:
+                meta = {
+                    "ref": refs["requested", 480],
+                    "worker": actual["requested", 480],
+                    "manifest": manifest,
+                    "script_hash": sha(script),
+                }
+                item = verify_precision(
+                    args.precision, image, backend, truth_ramp, meta, result["editorSha256"]
+                )
+                if retained.setdefault(("precision", image), item) != item:
+                    raise ValueError("high-precision backend disagreement")
+                high[image] = item
+            result[backend]["precision"] = high
         if args.noise:
             noisy = json.loads((args.noise / f"{backend}-bench.json").read_bytes())
             if noisy["editorSha256"] != sha(html) or noisy["sourceSha256"] == source_hash:
@@ -593,6 +658,7 @@ def main():
     p.add_argument("--noise-source", type=Path)
     p.add_argument("--ramp", type=Path)
     p.add_argument("--receipt", type=Path)
+    p.add_argument("--precision", type=Path, help="replay 16-bit PNG test inputs and exports")
     args = p.parse_args()
     plan = check_plan()
     if args.collect:
@@ -600,6 +666,8 @@ def main():
         return
     if not all((args.pixels, args.viewer, args.browser, args.source)):
         p.error("supply --pixels, --viewer, --browser and --source")
+    if args.precision and not args.ramp:
+        p.error("supply --ramp to compare high-bit inputs against direct D1")
     if args.ramp and args.noise and not args.noise_source:
         p.error("supply --noise-source for the dense comparison")
     result, scores = analyze(args, dict(references(args.directory, plan)), plan)
