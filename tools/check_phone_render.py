@@ -23,7 +23,7 @@ from tools.check_phone_editor import (
     score,
     verify_cases,
 )
-from tools.phone_photo_reference import PLAN, sha
+from tools.phone_photo_reference import PLAN, current_viewer, sha
 
 STOPS = tuple(i / 10 for i in range(-30, 31))
 INPUTS = np.arange(65536)
@@ -106,6 +106,8 @@ def check(refs, browser):
     plan = check_plan()
     manifest = json.loads((MOBILE / "phone.json").read_bytes())
     original = json.loads(PLAN.with_name("editor-results-v4.json").read_bytes())
+    if original["editorSha256"] != sha(current_viewer()):
+        raise ValueError("published report uses another editor")
     scores = score(dict(references(refs, plan)), manifest)
     identity = plan["files"]["phone.json"]
     for backend in ("cpu", "webgl"):

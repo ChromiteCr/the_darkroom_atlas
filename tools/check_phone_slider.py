@@ -17,7 +17,7 @@ from tools.check_phone_editor import (
     timings,
     verify_cases,
 )
-from tools.phone_photo_reference import levels, sha
+from tools.phone_photo_reference import current_viewer, levels, sha
 
 # Selected after the v2 solver freeze. No runtime code reads this test plan.
 SEED = 2918506659
@@ -132,7 +132,7 @@ def trace(group, pairs, records, images):
 
 
 def evaluate(args, selection, scores):
-    viewer_hash = sha(args.viewer.read_bytes())
+    viewer_hash = sha(current_viewer(args.viewer))
     source_hash = sha(args.source.read_bytes())
     identity = check_plan()["files"]["phone.json"]
     pairs = selection["metol_kbr_g_per_l"]

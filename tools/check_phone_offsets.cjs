@@ -2,6 +2,7 @@
 // Small high-precision exposure test. The Python driver supplies the
 // exact input and checks each saved image against independent D1 columns.
 const fs=require("node:fs"), assert=require("node:assert/strict");
+const {setTimeout: delay}=require("node:timers/promises");
 const {run,ready,pixels,save}=require("./phone_browser.cjs");
 
 // Exhaustive diagnostic for PNG serialization of a confirmed 16F surface.
@@ -30,6 +31,7 @@ async function calibration(page,backend,name) {
 async function exercise({page,open,info,name,pairs,backend}) {
   await open();
   const captures=[];
+  let nextDownload=0;
   for (const [key,time] of [["joint-00",0],["joint-00",1],["joint-00",2],
                             ["zero-0",1],["requested",1]]) {
     const [met,br]=pairs[key];
@@ -69,7 +71,14 @@ async function exercise({page,open,info,name,pairs,backend}) {
       fs.writeFileSync(path("-preview.png"),Buffer.from(state.png,"base64"));
       const surface=await pixels(page,path("-preview.raw"));
       assert.equal(state.id,surface.revision);
+      // In the isolated small-image test, Chromium reported only ten
+      // downloads during a rapid burst. Space this correctness-only replay.
+      // Every click must still produce its own file. The timed 12 MP tests
+      // use the unchanged save helper directly, with no pacing or retries.
+      const remaining=nextDownload-performance.now();
+      if (remaining>0) await delay(remaining);
       const file=await save(page,path(".png"));
+      nextDownload=performance.now()+150;
       assert.equal(file.revision,state.id);
       assert.equal(file.checksum,first);
       assert.equal(file.ev,ev);

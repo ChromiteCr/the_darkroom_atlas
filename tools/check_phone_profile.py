@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from tools.check_phone_editor import benchmark, check_plan, check_workload, display_codes, timings
-from tools.phone_photo_reference import PLAN, levels, sha
+from tools.phone_photo_reference import PLAN, current_viewer, levels, sha
 
 URL = "https://offline.invalid/viewer"
 VIEW = ("other", "worker", "lookup", "display", "plot", "frame", "total")
@@ -118,6 +118,7 @@ def evaluate(args):
     if (
         inputs["drawSha256"] != sha(PLAN.read_bytes())
         or inputs["solver"] != draw["solver"]
+        or inputs["editorSha256"] != sha(current_viewer())
         or sha(args.source.read_bytes()) != inputs["sourceSha256"]
         or inputs["sourceSha256"] != start["sourceSha256"]
     ):

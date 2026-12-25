@@ -7,7 +7,6 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import numpy as np
 from PIL import Image
@@ -15,18 +14,14 @@ from scipy.interpolate import PchipInterpolator
 
 from darkroom_atlas.mobile import response
 from darkroom_atlas.mobile.integrity import _canonical
-from darkroom_atlas.mobile.viewer import write_viewer
 from darkroom_atlas.readout.scan import SCAN_D_REF, SCAN_G_REF, SCAN_Y_REF, scan_inversion
-from tools.phone_photo_reference import crc, levels
+from tools.phone_photo_reference import crc, current_viewer, levels
 
 
 def check(source: Path, export: Path):
     table = Path(response.__file__).with_name("trix.json").read_bytes()
     data = json.loads(table)
-    with TemporaryDirectory() as directory:
-        viewer = Path(directory) / "current.html"
-        write_viewer(viewer)
-        script = viewer.read_bytes().split(b"<script>", 1)[1].split(b"</script>", 1)[0]
+    script = current_viewer().split(b"<script>", 1)[1].split(b"</script>", 1)[0]
     # Pillow's convert("RGB") drops low bits of RGB16 and can saturate
     # scalar gray16. Decode the actual channels before computing linear Y.
     luminance = levels(source)
@@ -103,7 +98,7 @@ def check(source: Path, export: Path):
         if set(record) != set(expected_record) | {"revision", "encoding"}:
             raise ValueError("unexpected stock PNG fields")
         for key, expected_value in expected_record.items():
-            if record[key] != expected_value:
+            if _canonical(record[key]) != _canonical(expected_value):
                 raise ValueError(f"stock PNG mismatch in {key}")
 
         # Compute all 65,536 possible input responses independently in Python.
@@ -122,7 +117,7 @@ def check(source: Path, export: Path):
             bottom = min(top + 64, dst.height)
             expected = lut[luminance[top:bottom]]
             maximum = max(maximum, int(np.max(abs(expected - result[top:bottom]))))
-        if maximum > 1:
+        if maximum:
             raise ValueError(f"stock PNG maximum code error {maximum}")
         print(f"{dst.width} × {dst.height}, edit {record['revision']}, max code error {maximum}")
 

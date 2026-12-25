@@ -27,7 +27,7 @@ from tools.check_phone_editor import (
     verify_photo,
 )
 from tools.mobile_reference import TIMES, measure, model, setup
-from tools.phone_photo_reference import PLAN, crc, levels, recipe, sha
+from tools.phone_photo_reference import PLAN, crc, current_viewer, levels, recipe, sha
 
 CASES = (
     ("joint-00", 360),
@@ -116,7 +116,7 @@ def check(args):
         for k, v in references(args.references, {**plan, "metol_kbr_g_per_l": needed})
         if k in CASES
     }
-    html = args.viewer.read_bytes()
+    html = current_viewer(args.viewer)
     script = sha(html.split(b"<script>")[1].split(b"</script>")[0])
     manifest = json.loads((MOBILE / "phone.json").read_bytes())
     scores = score(refs, manifest)
@@ -183,6 +183,7 @@ def check(args):
                 "source_crc": crc(y),
                 "source_info": {"decoder": "png-srgb", "bits": 16, "type": 2},
                 "expected_ev": ev,
+                "expected_revision": row["id"],
             }
             file = args.output / f"{backend}-{i}"
             output = verify_photo(

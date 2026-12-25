@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -18,7 +19,16 @@ from tools.check_exposure import javascript
 from tools.check_phone_strip import compare
 from tools.mobile_editor_draw import BUNDLE_FILES, FROZEN
 from tools.mobile_reference import TIMES, collect, metol_only, model, probes
-from tools.phone_photo_reference import EXPORTS, PLAN, PRECISION_CASES, crc, direct, levels, sha
+from tools.phone_photo_reference import (
+    EXPORTS,
+    PLAN,
+    PRECISION_CASES,
+    crc,
+    current_viewer,
+    direct,
+    levels,
+    sha,
+)
 from tools.phone_strip import Result
 
 
@@ -135,6 +145,30 @@ def chosen(pair):
     return next((row for row in pair if row["accepted"]), None)
 
 
+def check_worker_receipts(entries):
+    # Check the exact bytes the browser hashed. Python and ECMAScript use
+    # different decimal spelling for some binary64 values. Pass the numbers
+    # as JSON data, never executable code, and replay JSON.stringify in Node.
+    if not entries:
+        return
+    script = """
+    const fs = require('node:fs'), crypto = require('node:crypto');
+    const records = JSON.parse(fs.readFileSync(0, 'utf8'));
+    const sums = records.map(r => {
+      if (r.key!==JSON.stringify(JSON.parse(r.key))) return null;
+      return crypto.createHash('sha256').update(JSON.stringify(r)).digest('hex');
+    });
+    process.stdout.write(JSON.stringify(sums));
+    """
+    data = json.dumps([entry["record"] for entry in entries], allow_nan=False)
+    run = subprocess.run(
+        ["node", "-e", script], input=data, capture_output=True, text=True, check=True
+    )
+    for entry, digest in zip(entries, json.loads(run.stdout), strict=True):
+        if not digest or entry.get("checksum") != digest:
+            raise ValueError("changed worker record or noncanonical key")
+
+
 def verify_cases(records, scores, identity, module="strip-simd.wasm"):
     if module not in MODULES:
         raise ValueError("unknown Wasm module")
@@ -152,14 +186,32 @@ def verify_cases(records, scores, identity, module="strip-simd.wasm"):
             raise ValueError(f"selected curve changes a clipping decision at {key}")
         record = entry["record"]
         if (
-            record["identity"] != identity
+            set(record)
+            != {
+                "identity",
+                "moduleName",
+                "key",
+                "seconds",
+                "curve",
+                "bulk",
+                "stats",
+                "refined",
+                "exposurePct",
+                "indicator",
+                "estimatePct",
+                "status",
+                "precision",
+                "interpolation",
+            }
+            or record["identity"] != identity
             or record["moduleName"] != module
-            or json.loads(record["key"]) != [identity, module, key[1], expected["vector"]]
+            or _canonical(json.loads(record["key"]))
+            != _canonical([identity, module, key[1], expected["vector"]])
             or record["seconds"] != key[1]
-            or record["refined"] != expected["refined"]
-            or record["curve"] != expected["curve"]
-            or record["bulk"] != expected["bulk"]
-            or record["stats"] != expected["diagnostics"]
+            or record["refined"] is not expected["refined"]
+            or _canonical(record["curve"]) != _canonical(expected["curve"])
+            or _canonical(record["bulk"]) != _canonical(expected["bulk"])
+            or _canonical(record["stats"]) != _canonical(expected["diagnostics"])
             or record["precision"] != "binary64"
             or record["interpolation"] != "logH-pchip-linear-fog-v1"
             or record["status"] != "experimental"
@@ -174,6 +226,7 @@ def verify_cases(records, scores, identity, module="strip-simd.wasm"):
         )
         if expected["stats"]["combined_pct"] > expected["estimate"]:
             raise ValueError(f"underestimated error at {key}")
+    check_worker_receipts([entry for entry in records if "record" in entry])
     return actual
 
 
@@ -224,6 +277,10 @@ def verify_record(
     source_info=None,
     *,
     expected_ev=0,
+    expected_storage="rgba16f",
+    expected_encoding="deflate",
+    white_pixels,
+    expected_revision,
 ):
     data = dict(record)
     integrity = data.pop("integrity")
@@ -231,7 +288,7 @@ def verify_record(
     expected = {"format": tag, "sha256": sha((tag + "\n" + _canonical(data)).encode())}
     if integrity != expected:
         raise ValueError("PNG run integrity mismatch")
-    for key in (
+    model_fields = (
         "base",
         "solverHash",
         "inputHash",
@@ -248,30 +305,55 @@ def verify_record(
         "dilution",
         "film",
         "format",
-    ):
-        if data[key] != manifest["model"][key]:
-            raise ValueError(f"stale PNG {key}")
+    )
+    height, width = shape
+    factor = min(1, 1100 / max(shape))
+    revision = expected_revision
     if (
-        data["version"] != 4
-        or data["input"] != (source_info or {"decoder": "png-srgb", "bits": 8, "type": 2})
-        or data["mode"] != "local"
-        or data["status"] != "experimental"
-        or data["seed"] is not None
-        or data["grain"] is not False
-        or data["temperatureC"] != 20
-        or data["tableSha256"] != manifest["files"]["trix.json"]
-        or data["editorSha256"] != script_hash
-        or data["amounts"] != ref["amounts"]
-        or data["seconds"] != ref["time"]
-        or data["curve"] != worker["record"]["curve"]
-        or data["local"]
-        != {"manifest": manifest, "record": worker["record"], "checksum": worker["checksum"]}
-        or data["scan"] != {"density": SCAN_D_REF, "gradient": SCAN_G_REF, "grey": SCAN_Y_REF}
-        or data["luminanceCRC32"] != source_crc
-        or data["ev"] != expected_ev
-        or shape != (data["height"], data["width"])
+        type(data.get("revision")) is not int
+        or type(revision) is not int
+        or revision < 1
+        or expected_storage not in ("rgba16f", "rgba8")
+        or expected_encoding not in ("deflate", "deflate-stored")
     ):
-        raise ValueError("PNG does not replay the selected result")
+        raise ValueError("invalid local PNG run")
+    # Even a save without a separate canvas readback must describe the
+    # correct preview dimensions, precision, encoding and complete readout.
+    required = {
+        **{key: manifest["model"][key] for key in model_fields},
+        "revision": revision,
+        "version": 4,
+        "input": source_info or {"decoder": "png-srgb", "bits": 8, "type": 2},
+        "mode": "local",
+        "status": "experimental",
+        "seed": None,
+        "grain": False,
+        "temperatureC": 20,
+        "tableSha256": manifest["files"]["trix.json"],
+        "editorSha256": script_hash,
+        "amounts": ref["amounts"],
+        "seconds": ref["time"],
+        "curve": worker["record"]["curve"],
+        "local": {"manifest": manifest, "record": worker["record"], "checksum": worker["checksum"]},
+        "scan": {"density": SCAN_D_REF, "gradient": SCAN_G_REF, "grey": SCAN_Y_REF},
+        "luminanceCRC32": source_crc,
+        "ev": expected_ev,
+        "height": height,
+        "width": width,
+        "preview": {
+            "width": max(1, int(width * factor + 0.5)),
+            "height": max(1, int(height * factor + 0.5)),
+            "storage": expected_storage,
+        },
+        "encoding": expected_encoding,
+        "readout": "sRGB gray, 16 bit, tone only",
+        "whitePixels": white_pixels,
+    }
+    if data.keys() != required.keys():
+        raise ValueError("unexpected local PNG fields")
+    for key, value in required.items():
+        if _canonical(data[key]) != _canonical(value):
+            raise ValueError(f"local PNG mismatch in {key}")
 
 
 def decode(code, max_code):
@@ -379,9 +461,9 @@ def verify_photo(y, truth, png, preview, metadata):
         actual = np.asarray(image)
         if actual.dtype != np.uint16 or image.info["srgb"] != 0 or y.shape != actual.shape:
             raise ValueError("not a full-size 16-bit sRGB gray PNG")
-        verify_record(record, **metadata, shape=y.shape)
-    if np.count_nonzero(actual == 65535) != record["whitePixels"]:
-        raise ValueError("incorrect white pixel count")
+        verify_record(
+            record, **metadata, shape=y.shape, white_pixels=int(np.count_nonzero(actual == 65535))
+        )
     used = np.flatnonzero(np.bincount(y.ravel()))
     codes, view, target, result = readout(record, used, truth)
     low = np.full(65536, 65535, dtype=np.uint16)
@@ -392,7 +474,7 @@ def verify_photo(y, truth, png, preview, metadata):
     if not np.array_equal(low[used], high[used]):
         raise ValueError("same input produced multiple output codes")
     result["export_code_error"] = int(np.max(np.abs(codes[used] - low[used])))
-    if result["export_code_error"] > 1:
+    if result["export_code_error"] != 0:
         raise ValueError("decoded PNG differs from its curve")
     output = decode(low[used], 65535)
     result["export_render_pct"] = max_pct(output, view)
@@ -456,10 +538,17 @@ def verify_precision(root, name, backend, truth, meta, editor_sha):
         truth,
         folder / f"{backend}-capture.png",
         folder / f"{backend}-preview.png",
-        {**meta, "source_crc": checksum, "source_info": info},
+        {
+            **meta,
+            "source_crc": checksum,
+            "source_info": info,
+            "expected_revision": capture["capture"]["revision"],
+        },
     )
     if (
         result["revision"] != capture["capture"]["revision"]
+        or result["revision"] != capture["saved"]["revision"]
+        or result["revision"] != capture["preview"]["revision"]
         or result["sha256"] != capture["saved"]["sha256"]
         or result["storage"] != "rgba16f"
         or result["direct_codes"] != capture["capture"]["distinct"]
@@ -653,7 +742,7 @@ def benchmark(report, interval=100):
 
 
 def analyze(args, refs, plan):
-    html = args.viewer.read_bytes()
+    html = current_viewer(args.viewer)
     script = html.split(b"<script>")[1].split(b"</script>")[0]
     manifest = json.loads((MOBILE / "phone.json").read_bytes())
     scores = score(refs, manifest)
@@ -730,7 +819,9 @@ def analyze(args, refs, plan):
                 used = np.isfinite(truth)
                 np.testing.assert_allclose(truth[used], truth_ramp[used], rtol=0, atol=1e-10)
             png = root / f"{backend}-{key}.png"
+            trace = next(e for e in replay["exports"] if e["label"] == key)
             metadata = {
+                "expected_revision": trace["revision"],
                 "ref": ref,
                 "worker": actual[key, 480],
                 "manifest": manifest,
@@ -750,7 +841,7 @@ def analyze(args, refs, plan):
                     truth,
                     alt_png,
                     args.scalar / f"{backend}-{key}-preview.png",
-                    {**metadata, "worker": captured},
+                    {**metadata, "worker": captured, "expected_revision": captured["revision"]},
                 )
                 if (
                     scalar[key]["sha256"] != captured["sha256"]
@@ -764,14 +855,18 @@ def analyze(args, refs, plan):
                 with Image.open(alt_png) as a, Image.open(png) as b:
                     np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
             if args.fallback:
+                captured = next(e for e in low["exports"] if e["label"] == key)
                 fallback[key] = verify_photo(
                     y,
                     truth,
                     args.fallback / f"{backend}-{key}.png",
                     args.fallback / f"{backend}-{key}-preview.png",
-                    metadata,
+                    {
+                        **metadata,
+                        "expected_storage": "rgba8",
+                        "expected_revision": captured["revision"],
+                    },
                 )
-                captured = next(e for e in low["exports"] if e["label"] == key)
                 if (
                     fallback[key]["storage"] != "rgba8"
                     or images[key]["storage"] != "rgba16f"
@@ -794,13 +889,12 @@ def analyze(args, refs, plan):
                 summary["vs_d1_pct"] = max_pct(decode(lut, 65535), d1)
                 summary["gray8_limit"] = gray8_limit(linear)
                 if (
-                    summary["export_code_error"] > 1
+                    summary["export_code_error"] != 0
                     or summary["render_pct"] >= 0.8
                     or summary["clip_mismatch_levels"]
                     or result.setdefault("ramp", summary) != summary
                 ):
                     raise ValueError("inconsistent full lookup")
-            trace = next(e for e in replay["exports"] if e["label"] == key)
             if (
                 trace["sha256"] != images[key]["sha256"]
                 or trace["revision"] != images[key]["revision"]
@@ -895,12 +989,17 @@ def analyze(args, refs, plan):
                     "script_hash": sha(script),
                     "source_crc": crc(pixels),
                     "source_info": {"decoder": "png-srgb", "bits": bits, "type": 2},
+                    "expected_encoding": encoding,
                 }
                 for edit, label in ((False, "save"), (True, "editing")):
-                    item = verify_photo(
-                        pixels, truth_ramp, folder / f"{backend}-{label}.png", None, metadata
-                    )
                     last = next(r for r in reversed(run["saves"]) if r["editing"] == edit)
+                    item = verify_photo(
+                        pixels,
+                        truth_ramp,
+                        folder / f"{backend}-{label}.png",
+                        None,
+                        {**metadata, "expected_revision": last["revision"]},
+                    )
                     if (
                         item["encoding"] != encoding
                         or last["sha256"] != item["sha256"]
