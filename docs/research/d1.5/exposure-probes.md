@@ -54,7 +54,9 @@ At 12 minutes with stock D-76, three linear estimates reached or exceeded 1%. Th
 
 ## Reproduction
 
-Use a checkout of the reference revision with the repository lockfile. After `uv sync --locked`, run this Python block from the root with `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1`. The script uses internal interfaces tied to that revision. Table or solver identity differences require investigation before comparing results.
+Use a checkout of the reference revision with the repository lockfile. After `uv sync --locked`, run this Python block from the root with `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1`. The script uses internal interfaces tied to that revision. The artifact digests identify that reference run; they are not cross-platform numerical tolerances. In particular, the exposure hash includes the exact floating-point bytes and can differ between hosts even with the same source and lockfile. Stop for any other metadata mismatch. If only the exposure hash differs, print both identities and calculate fresh controls locally. Compare the stock and removal-preset densities with the bundled table to within 10⁻¹⁰ D before accepting the numerical comparison. Compare the reported errors with the tables above to their stated precision. This is a research-only reproduction path: no digest is rewritten, and a response from a different exposure identity is not compatible with the existing viewer. For imports, regenerate the [table](../../d1.5-response.md) and [viewer](../../d1.5-preview.md) together on the same solver environment; do not relax integrity checks.
+
+An independent run on Linux x86-64 (AMD EPYC 7763, the same pinned Python/NumPy/SciPy versions) produced exposure hash `f1c08184dda5b589b7e4b89006f5258cab6ac8116261fe8c85c80f806f6351d6` and edited strip digest `f60524d9aa69a7f75bab70d3ba4d1283e40eecdeca12abfb50fae1cf77544657`. The maximum stock density difference from the bundled table was 8.88 × 10⁻¹⁶ D; the removal preset and both probe controls passed the 10⁻¹⁰ D check. All published substitution and interpolation results reproduced to their stated precision. This confirms the numerical comparisons, not bitwise identity, physical accuracy or phone performance.
 
 ```python
 import json
@@ -79,7 +81,11 @@ from darkroom_atlas.validate import sensitometer as sen
 
 solver = StripSolver(Library(), Path("docs/research/d1/d1-start-values.json"))
 table = json.loads(Path("src/darkroom_atlas/mobile/trix.json").read_text())
-assert all(table[k] == v for k, v in solver.metadata().items())
+metadata = solver.metadata()
+mismatched = {k for k, v in metadata.items() if table[k] != v}
+assert mismatched <= {"exposureHash"}, mismatched
+print("Reference exposure hash:", table["exposureHash"])
+print("Local exposure hash:", metadata["exposureHash"])
 edits = [
     IngredientEdit(species="hydroquinone", amount=0),
     IngredientEdit(species="metol-sulfate", amount=1.625),
@@ -172,6 +178,9 @@ def probe(name, changes, control):
             )
 
 
-probe("Stock", [], table["grid"][2][2])
+stock = np.array(solver.response([])["curves"])
+print("Stock max density diff", np.max(np.abs(stock - table["grid"][2][2])))
+np.testing.assert_allclose(stock, table["grid"][2][2], rtol=0, atol=1e-10)
+probe("Stock", [], stock)
 probe("Trial", edits, target)
 ```
