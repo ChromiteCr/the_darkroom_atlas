@@ -96,6 +96,7 @@ data/reference/<材料>/*.csv      从厂商手册数字化的参考曲线
 ## 文档
 
 - [D1.5 至 D2 路线图](docs/d1.5-to-d2-roadmap.md)（英文），涵盖移动端黑白模拟的精度要求、性能目标和彩色胶片开发计划。
+- [手机端新配方求解计划](docs/d1.5-phone-solver.md)（英文），列出首个本地求解实验、误差对照与实拍验证步骤。
 - [D1.5 实施清单](docs/d1.5-checklist.md)（英文），按阶段列出依赖、测试和验收依据。
 - [docs/d1-status.md](docs/d1-status.md)：D1 的现状、未解决的问题、在另一台机器上怎么继续。
 - [docs/physics.md](docs/physics.md)：约定、模型方程、已知的不物理之处、参考文献。
