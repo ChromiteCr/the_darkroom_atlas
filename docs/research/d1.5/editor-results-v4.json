@@ -1,0 +1,2105 @@
+{
+  "drawSha256": "227d92cc04d30677bede0665c0c2ea63230279781055342d406b7eae5682c39c",
+  "editorSha256": "b9bf9f7814abf09ed3d0feb53e255295574e1692bfdfac921cec3625fd5b6f2f",
+  "solver": "9005325a6e547dd9f5ca67e0040063909d9640fd",
+  "numerical": {
+    "primary": {
+      "curves": 392,
+      "points": 68992,
+      "worst": [
+        "low-metol-4",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.2146590100002621,
+        "fog_pct": 0.001815475058020155,
+        "random_pct": 0.2102191386282093,
+        "quarter_pct": 0.2146590100002621,
+        "knots_pct": 0.21235031529160953,
+        "max_delta_D": 0.0005226223807003327,
+        "silver_g_m2": 0.00042422520816498555,
+        "bulk_mol_L": 1.2935754096848277e-09,
+        "balance_mol_L_um": 3.551955840563892e-09,
+        "silver_closure_g_m2": 8.449729631265779e-16
+      },
+      "clip_mismatches": 0,
+      "clipped": 2839,
+      "counts_by_seconds": {
+        "360": 98,
+        "480": 98,
+        "600": 98,
+        "720": 98
+      },
+      "refined": 0
+    },
+    "refined": {
+      "curves": 392,
+      "points": 68992,
+      "worst": [
+        "joint-60",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.45634865250921974,
+        "fog_pct": 0.0028967340623631266,
+        "random_pct": 0.43998257602471114,
+        "quarter_pct": 0.4543753830765218,
+        "knots_pct": 0.45634865250921974,
+        "max_delta_D": 0.0011124024808122357,
+        "silver_g_m2": 0.0009145696767577371,
+        "bulk_mol_L": 2.738911950700678e-09,
+        "balance_mol_L_um": 3.6270240144631316e-09,
+        "silver_closure_g_m2": 8.515865963787395e-16
+      },
+      "clip_mismatches": 6,
+      "clipped": 2839,
+      "counts_by_seconds": {
+        "360": 98,
+        "480": 98,
+        "600": 98,
+        "720": 98
+      },
+      "refined": 392
+    },
+    "shown": {
+      "curves": 284,
+      "points": 49984,
+      "worst": [
+        "joint-53",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.34549402279243635,
+        "fog_pct": 0.0017337352445023768,
+        "random_pct": 0.3293534167332912,
+        "quarter_pct": 0.34302241131708433,
+        "knots_pct": 0.34549402279243635,
+        "max_delta_D": 0.0008417133000110377,
+        "silver_g_m2": 0.0006912827745037542,
+        "bulk_mol_L": 1.9719151550350034e-09,
+        "balance_mol_L_um": 2.4314952273840618e-09,
+        "silver_closure_g_m2": 8.133413647443133e-16
+      },
+      "clip_mismatches": 0,
+      "clipped": 0,
+      "counts_by_seconds": {
+        "360": 98,
+        "480": 98,
+        "600": 88,
+        "720": 0
+      },
+      "refined": 20
+    },
+    "joint-00": 0.0813587758225709,
+    "requested": 0.16182828254833748,
+    "removed": 0.07552802801588099
+  },
+  "sourceSha256": "5faba969f244c69b484a8191383b2425f1d293081c7d3a95ad82540b6c26852a",
+  "ramp": {
+    "direct_codes": 65536,
+    "numerical_pct": 0.1142324364770464,
+    "clip_mismatch_levels": 0,
+    "export_code_error": 0,
+    "render_pct": 0.01193639562506732,
+    "vs_d1_pct": 0.1207303715574426,
+    "gray8_limit": {
+      "worst_input": 481,
+      "target_y": 0.010025782461888007,
+      "adjacent_codes": [
+        25,
+        26
+      ],
+      "adjacent_errors_pct": [
+        3.037819170802214,
+        3.032586921716174
+      ],
+      "best_possible_pct": 3.032586921716174,
+      "over_0_8_pct": 37360
+    }
+  },
+  "cpu": {
+    "trace": [
+      {
+        "label": "HQ still present",
+        "id": 4,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "cold novel",
+        "id": 5,
+        "pair": [
+          2.198072,
+          0.063021
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "a154ed7be0653e938a0f0e6e626873eceb85b82ad0631ce44dd55f8a306ee8d5",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "unrelated change while encoding",
+        "id": 6,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "undo draft",
+        "id": 7,
+        "pair": [
+          2.198072,
+          0.063021
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "a154ed7be0653e938a0f0e6e626873eceb85b82ad0631ce44dd55f8a306ee8d5",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "remove KBr",
+        "id": 8,
+        "pair": [
+          2.198072,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "612a46ef4ab9f678e91236216781acc1a1991da70e7631f1f9d0e72291fcaf8a",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "add KBr",
+        "id": 9,
+        "pair": [
+          2.198072,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "e6e07ddae2024c60589ef2e56488bdc573defddf37e48e7fdb92a475385c0938",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "requested",
+        "id": 10,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "edit while encoding",
+        "id": 11,
+        "pair": [
+          1.75,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "a5727ce5fa94f21608dec99d31c03fbc7bdc23c819806db50b2bb5ed6c64745d",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "undo new recipe",
+        "id": 12,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "example button",
+        "id": 14,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "exact old preset",
+        "id": 15,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "fbfc17aaa77e0a3ac386b4c344c963ea768c041e92a3a373b704f9a15c46b214",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "change time",
+        "id": 16,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": false,
+        "seconds": 360,
+        "checksum": "287968e34f4fce70e36ba4aacbb358949299f1c98c6ca5117bcf71d79d198653",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "return time",
+        "id": 17,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "fbfc17aaa77e0a3ac386b4c344c963ea768c041e92a3a373b704f9a15c46b214",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "last agent",
+        "id": 18,
+        "reason": "Add a developing agent to continue."
+      },
+      {
+        "label": "unsupported ingredient",
+        "id": 20,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "outside family",
+        "id": 22,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "refined boundary",
+        "id": 24,
+        "pair": [
+          1.5,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "afbea44b9d363b0aa5861d50866db3e6b2a60974c0a10853d212e0fba520bcd4",
+        "refined": true,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "uncertain time",
+        "id": 25,
+        "reason": "Local highlight uncertainty across the full strip. Load a matching desktop curve."
+      },
+      {
+        "label": "back to eight minutes",
+        "id": 26,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "newer reply",
+        "id": 28,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "b778b0c673fcc19bc82ab0be12ef7e6ca9bb687050f158274690af76f33c3084",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "late reply discarded",
+        "id": 28,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "b778b0c673fcc19bc82ab0be12ef7e6ca9bb687050f158274690af76f33c3084",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "rapid slider",
+        "id": 68,
+        "pair": [
+          1.887,
+          0.04
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "a79ce1e065b0db4e0694448c6c1d49b51443edfcc1d3bbf1eac247b7d7a20c3d",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "undo whole gesture",
+        "id": 69,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "b778b0c673fcc19bc82ab0be12ef7e6ca9bb687050f158274690af76f33c3084",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "resume",
+        "id": 72,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "freeze",
+        "id": 74,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "memorypressure",
+        "id": 75,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "damaged cache reply",
+        "id": 76,
+        "reason": "Local solver unavailable. Load a matching desktop curve."
+      },
+      {
+        "label": "clean restart",
+        "id": 77,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "no runtime",
+        "id": 78,
+        "reason": "Local solver unavailable. Load a matching desktop curve."
+      },
+      {
+        "label": "runtime returned",
+        "id": 79,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "visible again",
+        "id": 82,
+        "pair": [
+          2.236,
+          0.08
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "b490dd9d91fd703c31b2f81d27ead35c1f1de2e1397fda303742563600638bd2",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "undo after resume",
+        "id": 83,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "cancel",
+        "message": "Export cancelled."
+      },
+      {
+        "label": "quota",
+        "message": "Export failed. Simulated full storage"
+      },
+      {
+        "label": "hide",
+        "message": "Export cancelled."
+      },
+      {
+        "label": "CPU surface loss",
+        "id": 87,
+        "reason": "Preview surface lost. Waiting for recovery."
+      },
+      {
+        "label": "CPU surface restored",
+        "id": 88,
+        "pair": [
+          2.361,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "89b8af5f0b04050d2515eb7912d46d471c34e8cacfafc1f41a078f69062ff8f7",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "undo after CPU recovery",
+        "id": 89,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "fixed slider 390",
+        "id": 90,
+        "pair": [
+          1.5,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "afbea44b9d363b0aa5861d50866db3e6b2a60974c0a10853d212e0fba520bcd4",
+        "refined": true,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "restored layout 390",
+        "id": 91,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "fixed slider 320",
+        "id": 92,
+        "pair": [
+          1.5,
+          0
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "afbea44b9d363b0aa5861d50866db3e6b2a60974c0a10853d212e0fba520bcd4",
+        "refined": true,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "restored layout 320",
+        "id": 93,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      }
+    ],
+    "images": {
+      "joint-00": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.0818888593166367,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011946280217822736,
+        "export_vs_d1_pct": 0.08839870290623386,
+        "sha256": "ad86058f3d58b87bd58c01ff02dee3b86cde48e7c17f098f37c80277ca162d9f",
+        "revision": 5,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09645048490569685,
+        "preview_vs_d1_pct": 0.17049394208514812
+      },
+      "requested": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.11423235480595428,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011906850629750387,
+        "export_vs_d1_pct": 0.12061617965004601,
+        "sha256": "3f15d3aa708f10a28bfa5cdc3ffb8c3e4d344a523d1252a490b51be9bb252ce4",
+        "revision": 10,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.08326476082576306,
+        "preview_vs_d1_pct": 0.15972836109207078
+      },
+      "removed": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.07569015846311533,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011868706432316412,
+        "export_vs_d1_pct": 0.08310234756336854,
+        "sha256": "214b88366deca25be3ec8bb8040b573af8f0c6240578e82f6b23ff59d9746ea0",
+        "revision": 15,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09643107568391152,
+        "preview_vs_d1_pct": 0.1556759804414054
+      }
+    },
+    "fallback": {
+      "joint-00": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.0818888593166367,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011946280217822736,
+        "export_vs_d1_pct": 0.08839870290623386,
+        "sha256": "c93892ad604cdb181a6593b79e0f28731ef6162b67a5f32a2d30787afecb0e75",
+        "revision": 5,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.871803014343577,
+        "preview_vs_d1_pct": 2.845635257742374
+      },
+      "requested": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.11423235480595428,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011906850629750387,
+        "export_vs_d1_pct": 0.12061617965004601,
+        "sha256": "8cafd6cfc388a9c4b68d6b7bace5e614ba5911359afb8aea495ec8c8616b9eb1",
+        "revision": 10,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.9280021759028996,
+        "preview_vs_d1_pct": 2.9319382971879637
+      },
+      "removed": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.07569015846311533,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011868706432316412,
+        "export_vs_d1_pct": 0.08310234756336854,
+        "sha256": "eaa8de7fef98eb8226460063e12026af1a8e852bc5360fd58ac4fbccc19d5324",
+        "revision": 15,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.8492400109669913,
+        "preview_vs_d1_pct": 2.854544665768899
+      }
+    },
+    "scalar": {
+      "joint-00": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.0818888593166367,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011946280217822736,
+        "export_vs_d1_pct": 0.08839870290623386,
+        "sha256": "277cf1421395623433b6bb63d9a58e429a71f2ff67bd457259e065ade0caa3ad",
+        "revision": 5,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09645048490569685,
+        "preview_vs_d1_pct": 0.17049394208514812
+      },
+      "requested": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.11423235480595428,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011906850629750387,
+        "export_vs_d1_pct": 0.12061617965004601,
+        "sha256": "09b93abb69e1b2f1ed90e40bab3df817bc0ca55fce26b1bd592ac96be203c197",
+        "revision": 10,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.08326476082576306,
+        "preview_vs_d1_pct": 0.15972836109207078
+      },
+      "removed": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.07569015846311533,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011868706432316412,
+        "export_vs_d1_pct": 0.08310234756336854,
+        "sha256": "05bb8fecbabb8cdfea27e07189dd4dbbd8da3c18a2869fa19f3460416463f0a8",
+        "revision": 15,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09643107568391152,
+        "preview_vs_d1_pct": 0.1556759804414054
+      }
+    },
+    "stats": {
+      "completed": 34,
+      "cancelled": 43,
+      "hits": 14,
+      "discarded": 1,
+      "active": false
+    },
+    "chromium": "156.0.8078.79",
+    "module": "strip-simd.wasm",
+    "pss": {
+      "intervalMs": 100,
+      "maxGapMs": 323.224041999998,
+      "peak": 480496640,
+      "renderer": 216483840,
+      "gpu": 139318272,
+      "samples": 275,
+      "missing": 0,
+      "stages": {
+        "load": 401168384,
+        "editing": 460662784,
+        "save": 469929984,
+        "readback": 480496640
+      }
+    },
+    "timings": {
+      "uncached": {
+        "ms": {
+          "count": 98,
+          "median": 33.19999999925494,
+          "p95": 50.625000000372516,
+          "worst": 60.80000000074506
+        },
+        "worker_ms": {
+          "count": 98,
+          "median": 16.75,
+          "p95": 32.89000000068917,
+          "worst": 41.90000000037253
+        },
+        "changed": 98,
+        "fps": 29.37385726702578,
+        "elapsed_ms": 3336.300000000745
+      },
+      "cache": {
+        "ms": {
+          "count": 96,
+          "median": 16.59999999962747,
+          "p95": 18.87500000046566,
+          "worst": 20.800000000745058
+        },
+        "worker_ms": {
+          "count": 96,
+          "median": 0.19999999925494194,
+          "p95": 0.30000000074505806,
+          "worst": 0.5
+        },
+        "changed": 96,
+        "fps": 60.011252109798534,
+        "elapsed_ms": 1599.699999999255
+      },
+      "add": {
+        "ms": {
+          "count": 12,
+          "median": 31.200000000186265,
+          "p95": 33.51499999994412,
+          "worst": 33.899999998509884
+        },
+        "worker_ms": {
+          "count": 12,
+          "median": 14.550000000745058,
+          "p95": 18.144999998714773,
+          "worst": 20.399999998509884
+        },
+        "changed": 12,
+        "fps": null,
+        "elapsed_ms": null
+      },
+      "remove": {
+        "ms": {
+          "count": 8,
+          "median": 29.59999999962747,
+          "p95": 33.10000000083819,
+          "worst": 33.100000001490116
+        },
+        "worker_ms": {
+          "count": 8,
+          "median": 15.049999999813735,
+          "p95": 22.45499999960884,
+          "worst": 25.5
+        },
+        "changed": 8,
+        "fps": null,
+        "elapsed_ms": null
+      },
+      "cold": {
+        "ms": {
+          "count": 10,
+          "median": 51.59999999962747,
+          "p95": 63.66499999975785,
+          "worst": 64.69999999925494
+        },
+        "worker_ms": {
+          "count": 10,
+          "median": 27.850000000558794,
+          "p95": 32.70000000111759,
+          "worst": 32.70000000111759
+        },
+        "changed": 10,
+        "fps": null,
+        "elapsed_ms": null
+      },
+      "drag": {
+        "completed": 87,
+        "discarded": 2,
+        "ms": {
+          "count": 87,
+          "median": 31.199999999254942,
+          "p95": 36.57000000048429,
+          "worst": 56.29999999888241
+        },
+        "changed": 87,
+        "sent": 90,
+        "fps": 28.613714849531327,
+        "elapsed_ms": 3040.5,
+        "cancelled": 3
+      },
+      "save": {
+        "count": 10,
+        "median": 144.71060299999954,
+        "p95": 191.81799710000047,
+        "worst": 210.64563800000178,
+        "download_event": {
+          "count": 10,
+          "median": 140.44754250000005,
+          "p95": 163.7380008499991,
+          "worst": 164.04518299999836
+        },
+        "after_event": {
+          "count": 10,
+          "median": 4.560315499998978,
+          "p95": 28.884403600001452,
+          "worst": 47.28308200000174
+        }
+      },
+      "save_while_editing": {
+        "count": 10,
+        "median": 137.35314450000078,
+        "p95": 173.6932688999997,
+        "worst": 185.0798250000007,
+        "download_event": {
+          "count": 10,
+          "median": 134.97452899999917,
+          "p95": 165.1294335500015,
+          "worst": 173.71913300000233
+        },
+        "after_event": {
+          "count": 10,
+          "median": 2.78106200000002,
+          "p95": 9.454971249999831,
+          "worst": 11.36069199999838
+        }
+      }
+    },
+    "precision": {
+      "ramp": {
+        "direct_codes": 46719,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "eb0863efe429d0de7cdf16a1b8076f6f1cdbb3fc25b2f0d3c0de2fa6bc3d6c16",
+        "revision": 3,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.08810121735034482,
+        "preview_vs_d1_pct": 0.16253865247107813,
+        "inputSha256": "495b6a47613777d396df2f1af92a6d235a0f482427b32a06e615e6eadb97beba",
+        "luminanceCRC32": 3354911848,
+        "browser8": {
+          "distinct": 256,
+          "inputChanges": 64887,
+          "outputChanges": 62875,
+          "peakY": 579,
+          "peakPct": 0.8410625844642916
+        }
+      },
+      "rgb": {
+        "direct_codes": 28938,
+        "numerical_pct": 0.11023525338612616,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.00836407529440919,
+        "export_vs_d1_pct": 0.11657473522833639,
+        "sha256": "7f9a86f1b94d4209a602b2d5a603f2304d56fb0e805291ca8e34c7323f03235f",
+        "revision": 3,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.07242888216152377,
+        "preview_vs_d1_pct": 0.15983401887906812,
+        "inputSha256": "5b880c30f4444d4d76dbb5efc0a061f83aec1b58839149792640a19c3f08f392",
+        "luminanceCRC32": 529756074,
+        "browser8": {
+          "distinct": 252,
+          "inputChanges": 65225,
+          "outputChanges": 63395,
+          "peakY": 413,
+          "peakPct": 0.4050303636589092
+        }
+      },
+      "large": {
+        "direct_codes": 60865,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "78fddbd52fdba7848a5c4aac9704e1bf111038ff38309d13b36e56aa8a6d8d98",
+        "revision": 3,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.08810121735034482,
+        "preview_vs_d1_pct": 0.16274802843611047,
+        "inputSha256": "93c6f72925376356a3bc4e9ff4d57b06386bd84680c3416ec4b03b886c51817d",
+        "luminanceCRC32": 3096987092,
+        "browser8": {
+          "distinct": 48924,
+          "inputChanges": 11909659,
+          "outputChanges": 11561772,
+          "peakY": 523,
+          "peakPct": 0.8272050943625042
+        }
+      }
+    },
+    "stress": {
+      "sourceSha256": "2b9b79dbe967eb2966238b38757996347c5a2e05f960533c562b95a2786eb55e",
+      "chromium": "156.0.8078.79",
+      "module": "strip-simd.wasm",
+      "pss": {
+        "intervalMs": 100,
+        "maxGapMs": 175.2430589999999,
+        "peak": 482498560,
+        "renderer": 229380096,
+        "gpu": 126345216,
+        "samples": 81,
+        "missing": 0,
+        "stages": {
+          "load": 433929216,
+          "save": 482498560,
+          "readback": 468300800
+        }
+      },
+      "timings": {
+        "save": {
+          "count": 10,
+          "median": 283.02042600000004,
+          "p95": 318.9753052499998,
+          "worst": 327.3446009999998,
+          "download_event": {
+            "count": 10,
+            "median": 186.2811580000007,
+            "p95": 217.8596797,
+            "worst": 234.90442600000006
+          },
+          "after_event": {
+            "count": 10,
+            "median": 101.01745349999965,
+            "p95": 113.42364309999971,
+            "worst": 113.53455099999974
+          }
+        },
+        "save_while_editing": {
+          "count": 10,
+          "median": 246.11312000000044,
+          "p95": 299.7135405000002,
+          "worst": 304.5830130000004,
+          "download_event": {
+            "count": 10,
+            "median": 201.01860250000027,
+            "p95": 233.45128055,
+            "worst": 234.25936399999955
+          },
+          "after_event": {
+            "count": 10,
+            "median": 53.414653499999076,
+            "p95": 67.33614830000005,
+            "worst": 72.11938999999984
+          }
+        }
+      },
+      "save": {
+        "direct_codes": 63542,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "d74bc06f1e6b0cb46dd16d2e5717ccdecd71b279db872a4b0a8ab12f6aa4acb4",
+        "revision": 12,
+        "encoding": "deflate-stored"
+      },
+      "editing": {
+        "direct_codes": 63542,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "06bc74234d1426464aeb873f3494e092694ebc8dca21c5b9f42f3a6e5c79afc7",
+        "revision": 31,
+        "encoding": "deflate-stored"
+      }
+    },
+    "high_bit_saves": {
+      "sourceSha256": "93c6f72925376356a3bc4e9ff4d57b06386bd84680c3416ec4b03b886c51817d",
+      "chromium": "156.0.8078.79",
+      "module": "strip-simd.wasm",
+      "pss": {
+        "intervalMs": 100,
+        "maxGapMs": 208.01146700000027,
+        "peak": 475701248,
+        "renderer": 239281152,
+        "gpu": 115306496,
+        "samples": 109,
+        "missing": 0,
+        "stages": {
+          "load": 442511360,
+          "save": 458104832,
+          "readback": 475701248
+        }
+      },
+      "timings": {
+        "save": {
+          "count": 10,
+          "median": 432.8742195,
+          "p95": 487.404974,
+          "worst": 498.1146410000001,
+          "download_event": {
+            "count": 10,
+            "median": 415.83440850000034,
+            "p95": 471.43782855000006,
+            "worst": 483.75386100000014
+          },
+          "after_event": {
+            "count": 10,
+            "median": 14.535104500000216,
+            "p95": 17.61872009999986,
+            "worst": 17.930480999999872
+          }
+        },
+        "save_while_editing": {
+          "count": 10,
+          "median": 407.902736,
+          "p95": 447.0027159000002,
+          "worst": 451.37757000000056,
+          "download_event": {
+            "count": 10,
+            "median": 388.42952049999985,
+            "p95": 426.32693740000065,
+            "worst": 431.8197310000005
+          },
+          "after_event": {
+            "count": 10,
+            "median": 18.435591500000555,
+            "p95": 23.321578249999217,
+            "worst": 24.368383999999423
+          }
+        }
+      },
+      "save": {
+        "direct_codes": 60865,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "06b8cc03fc7e8b92e43c886c5b0b7b31865f53dfa90ceed5f999ca3ca87249a1",
+        "revision": 12,
+        "encoding": "deflate"
+      },
+      "editing": {
+        "direct_codes": 60865,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "f2f70026970c6898bb26843c14c2bb0ebd65b06a2f9fafd09d506395a7c7aa7e",
+        "revision": 31,
+        "encoding": "deflate"
+      }
+    }
+  },
+  "webgl": {
+    "trace": [
+      {
+        "label": "HQ still present",
+        "id": 4,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "cold novel",
+        "id": 5,
+        "pair": [
+          2.198072,
+          0.063021
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "a154ed7be0653e938a0f0e6e626873eceb85b82ad0631ce44dd55f8a306ee8d5",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "unrelated change while encoding",
+        "id": 6,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "undo draft",
+        "id": 7,
+        "pair": [
+          2.198072,
+          0.063021
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "a154ed7be0653e938a0f0e6e626873eceb85b82ad0631ce44dd55f8a306ee8d5",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "remove KBr",
+        "id": 8,
+        "pair": [
+          2.198072,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "612a46ef4ab9f678e91236216781acc1a1991da70e7631f1f9d0e72291fcaf8a",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "add KBr",
+        "id": 9,
+        "pair": [
+          2.198072,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "e6e07ddae2024c60589ef2e56488bdc573defddf37e48e7fdb92a475385c0938",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "requested",
+        "id": 10,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "edit while encoding",
+        "id": 11,
+        "pair": [
+          1.75,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "a5727ce5fa94f21608dec99d31c03fbc7bdc23c819806db50b2bb5ed6c64745d",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "undo new recipe",
+        "id": 12,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "example button",
+        "id": 14,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "exact old preset",
+        "id": 15,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "fbfc17aaa77e0a3ac386b4c344c963ea768c041e92a3a373b704f9a15c46b214",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "change time",
+        "id": 16,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": false,
+        "seconds": 360,
+        "checksum": "287968e34f4fce70e36ba4aacbb358949299f1c98c6ca5117bcf71d79d198653",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "return time",
+        "id": 17,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "fbfc17aaa77e0a3ac386b4c344c963ea768c041e92a3a373b704f9a15c46b214",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "last agent",
+        "id": 18,
+        "reason": "Add a developing agent to continue."
+      },
+      {
+        "label": "unsupported ingredient",
+        "id": 20,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "outside family",
+        "id": 22,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "refined boundary",
+        "id": 24,
+        "pair": [
+          1.5,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "afbea44b9d363b0aa5861d50866db3e6b2a60974c0a10853d212e0fba520bcd4",
+        "refined": true,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "uncertain time",
+        "id": 25,
+        "reason": "Local highlight uncertainty across the full strip. Load a matching desktop curve."
+      },
+      {
+        "label": "back to eight minutes",
+        "id": 26,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "newer reply",
+        "id": 28,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "b778b0c673fcc19bc82ab0be12ef7e6ca9bb687050f158274690af76f33c3084",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "late reply discarded",
+        "id": 28,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "b778b0c673fcc19bc82ab0be12ef7e6ca9bb687050f158274690af76f33c3084",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "rapid slider",
+        "id": 68,
+        "pair": [
+          1.887,
+          0.04
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "a79ce1e065b0db4e0694448c6c1d49b51443edfcc1d3bbf1eac247b7d7a20c3d",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "undo whole gesture",
+        "id": 69,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "b778b0c673fcc19bc82ab0be12ef7e6ca9bb687050f158274690af76f33c3084",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "resume",
+        "id": 72,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "freeze",
+        "id": 74,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "memorypressure",
+        "id": 75,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "damaged cache reply",
+        "id": 76,
+        "reason": "Local solver unavailable. Load a matching desktop curve."
+      },
+      {
+        "label": "clean restart",
+        "id": 77,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "no runtime",
+        "id": 78,
+        "reason": "Local solver unavailable. Load a matching desktop curve."
+      },
+      {
+        "label": "runtime returned",
+        "id": 79,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "visible again",
+        "id": 82,
+        "pair": [
+          2.236,
+          0.08
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "b490dd9d91fd703c31b2f81d27ead35c1f1de2e1397fda303742563600638bd2",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "undo after resume",
+        "id": 83,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "cancel",
+        "message": "Export cancelled."
+      },
+      {
+        "label": "quota",
+        "message": "Export failed. Simulated full storage"
+      },
+      {
+        "label": "hide",
+        "message": "Export cancelled."
+      },
+      {
+        "label": "GPU loss",
+        "id": 86,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "CPU surface loss",
+        "id": 88,
+        "reason": "Preview surface lost. Waiting for recovery."
+      },
+      {
+        "label": "CPU surface restored",
+        "id": 89,
+        "pair": [
+          2.361,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "89b8af5f0b04050d2515eb7912d46d471c34e8cacfafc1f41a078f69062ff8f7",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "undo after CPU recovery",
+        "id": 90,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "fixed slider 390",
+        "id": 91,
+        "pair": [
+          1.5,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "afbea44b9d363b0aa5861d50866db3e6b2a60974c0a10853d212e0fba520bcd4",
+        "refined": true,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "restored layout 390",
+        "id": 92,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "fixed slider 320",
+        "id": 93,
+        "pair": [
+          1.5,
+          0
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "afbea44b9d363b0aa5861d50866db3e6b2a60974c0a10853d212e0fba520bcd4",
+        "refined": true,
+        "moduleName": "strip-simd.wasm"
+      },
+      {
+        "label": "restored layout 320",
+        "id": 94,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "2369aa5c819277a84f457062af234283788339aa948cbb477ed5334d003a2089",
+        "refined": false,
+        "moduleName": "strip-simd.wasm"
+      }
+    ],
+    "images": {
+      "joint-00": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.0818888593166367,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011946280217822736,
+        "export_vs_d1_pct": 0.08839870290623386,
+        "sha256": "ad86058f3d58b87bd58c01ff02dee3b86cde48e7c17f098f37c80277ca162d9f",
+        "revision": 5,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09645048490569685,
+        "preview_vs_d1_pct": 0.17049394208514812
+      },
+      "requested": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.11423235480595428,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011906850629750387,
+        "export_vs_d1_pct": 0.12061617965004601,
+        "sha256": "3f15d3aa708f10a28bfa5cdc3ffb8c3e4d344a523d1252a490b51be9bb252ce4",
+        "revision": 10,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.08326476082576306,
+        "preview_vs_d1_pct": 0.15972836109207078
+      },
+      "removed": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.07569015846311533,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011868706432316412,
+        "export_vs_d1_pct": 0.08310234756336854,
+        "sha256": "214b88366deca25be3ec8bb8040b573af8f0c6240578e82f6b23ff59d9746ea0",
+        "revision": 15,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09643107568391152,
+        "preview_vs_d1_pct": 0.1556759804414054
+      }
+    },
+    "fallback": {
+      "joint-00": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.0818888593166367,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011946280217822736,
+        "export_vs_d1_pct": 0.08839870290623386,
+        "sha256": "c93892ad604cdb181a6593b79e0f28731ef6162b67a5f32a2d30787afecb0e75",
+        "revision": 5,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.871803014343577,
+        "preview_vs_d1_pct": 2.845635257742374
+      },
+      "requested": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.11423235480595428,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011906850629750387,
+        "export_vs_d1_pct": 0.12061617965004601,
+        "sha256": "8cafd6cfc388a9c4b68d6b7bace5e614ba5911359afb8aea495ec8c8616b9eb1",
+        "revision": 10,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.9280021759028996,
+        "preview_vs_d1_pct": 2.9319382971879637
+      },
+      "removed": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.07569015846311533,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011868706432316412,
+        "export_vs_d1_pct": 0.08310234756336854,
+        "sha256": "eaa8de7fef98eb8226460063e12026af1a8e852bc5360fd58ac4fbccc19d5324",
+        "revision": 15,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.8492400109669913,
+        "preview_vs_d1_pct": 2.854544665768899
+      }
+    },
+    "scalar": {
+      "joint-00": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.0818888593166367,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011946280217822736,
+        "export_vs_d1_pct": 0.08839870290623386,
+        "sha256": "277cf1421395623433b6bb63d9a58e429a71f2ff67bd457259e065ade0caa3ad",
+        "revision": 5,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09645048490569685,
+        "preview_vs_d1_pct": 0.17049394208514812
+      },
+      "requested": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.11423235480595428,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011906850629750387,
+        "export_vs_d1_pct": 0.12061617965004601,
+        "sha256": "09b93abb69e1b2f1ed90e40bab3df817bc0ca55fce26b1bd592ac96be203c197",
+        "revision": 10,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.08326476082576306,
+        "preview_vs_d1_pct": 0.15972836109207078
+      },
+      "removed": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.07569015846311533,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011868706432316412,
+        "export_vs_d1_pct": 0.08310234756336854,
+        "sha256": "05bb8fecbabb8cdfea27e07189dd4dbbd8da3c18a2869fa19f3460416463f0a8",
+        "revision": 15,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09643107568391152,
+        "preview_vs_d1_pct": 0.1556759804414054
+      }
+    },
+    "stats": {
+      "completed": 35,
+      "cancelled": 43,
+      "hits": 15,
+      "discarded": 1,
+      "active": false
+    },
+    "chromium": "156.0.8078.79",
+    "module": "strip-simd.wasm",
+    "pss": {
+      "intervalMs": 100,
+      "maxGapMs": 238.01610000000073,
+      "peak": 469143552,
+      "renderer": 194255872,
+      "gpu": 144716800,
+      "samples": 302,
+      "missing": 0,
+      "stages": {
+        "load": 406546432,
+        "editing": 452958208,
+        "save": 453570560,
+        "readback": 469143552
+      }
+    },
+    "timings": {
+      "uncached": {
+        "ms": {
+          "count": 98,
+          "median": 35.09999999869615,
+          "p95": 51.995000000577406,
+          "worst": 82.20000000111759
+        },
+        "worker_ms": {
+          "count": 98,
+          "median": 21.649999999441206,
+          "p95": 36.604999999888236,
+          "worst": 39.30000000074506
+        },
+        "changed": 98,
+        "fps": 26.47646836331932,
+        "elapsed_ms": 3701.4000000003725
+      },
+      "cache": {
+        "ms": {
+          "count": 96,
+          "median": 19.899999999441206,
+          "p95": 33.450000000651926,
+          "worst": 48.09999999962747
+        },
+        "worker_ms": {
+          "count": 96,
+          "median": 0.19999999925494194,
+          "p95": 0.30000000074505806,
+          "worst": 0.7000000011175871
+        },
+        "changed": 96,
+        "fps": 45.000703136010074,
+        "elapsed_ms": 2133.2999999988824
+      },
+      "add": {
+        "ms": {
+          "count": 12,
+          "median": 32.99999999906868,
+          "p95": 35.00499999979511,
+          "worst": 35.5
+        },
+        "worker_ms": {
+          "count": 12,
+          "median": 16.949999999254942,
+          "p95": 25.414999999292196,
+          "worst": 25.799999998882413
+        },
+        "changed": 12,
+        "fps": null,
+        "elapsed_ms": null
+      },
+      "remove": {
+        "ms": {
+          "count": 8,
+          "median": 32.60000000055879,
+          "p95": 44.000000000279385,
+          "worst": 49.59999999962747
+        },
+        "worker_ms": {
+          "count": 8,
+          "median": 15.750000000931323,
+          "p95": 23.950000000093127,
+          "worst": 27.800000000745058
+        },
+        "changed": 8,
+        "fps": null,
+        "elapsed_ms": null
+      },
+      "cold": {
+        "ms": {
+          "count": 10,
+          "median": 64.0,
+          "p95": 73.86999999983234,
+          "worst": 79.0
+        },
+        "worker_ms": {
+          "count": 10,
+          "median": 24.799999999813735,
+          "p95": 34.515000000130385,
+          "worst": 35.09999999962747
+        },
+        "changed": 10,
+        "fps": null,
+        "elapsed_ms": null
+      },
+      "drag": {
+        "completed": 81,
+        "discarded": 2,
+        "ms": {
+          "count": 81,
+          "median": 33.30000000074506,
+          "p95": 42.90000000037253,
+          "worst": 48.09999999962747
+        },
+        "changed": 81,
+        "sent": 90,
+        "fps": 26.83007618416694,
+        "elapsed_ms": 3019,
+        "cancelled": 9
+      },
+      "save": {
+        "count": 10,
+        "median": 155.75593650000155,
+        "p95": 203.91178765000183,
+        "worst": 216.8180229999998,
+        "download_event": {
+          "count": 10,
+          "median": 150.1311545000026,
+          "p95": 194.9404455000007,
+          "worst": 207.70916399999987
+        },
+        "after_event": {
+          "count": 10,
+          "median": 5.275751500001206,
+          "p95": 9.204114050000863,
+          "worst": 9.282050000001618
+        }
+      },
+      "save_while_editing": {
+        "count": 10,
+        "median": 142.6413665,
+        "p95": 161.10757100000262,
+        "worst": 168.96143000000302,
+        "download_event": {
+          "count": 10,
+          "median": 138.03652699999657,
+          "p95": 150.0876049500057,
+          "worst": 152.84736000000703
+        },
+        "after_event": {
+          "count": 10,
+          "median": 4.800483999999415,
+          "p95": 13.821138199996124,
+          "worst": 16.11406999999599
+        }
+      }
+    },
+    "precision": {
+      "ramp": {
+        "direct_codes": 46719,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "eb0863efe429d0de7cdf16a1b8076f6f1cdbb3fc25b2f0d3c0de2fa6bc3d6c16",
+        "revision": 3,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.08810121735034482,
+        "preview_vs_d1_pct": 0.16253865247107813,
+        "inputSha256": "495b6a47613777d396df2f1af92a6d235a0f482427b32a06e615e6eadb97beba",
+        "luminanceCRC32": 3354911848,
+        "browser8": {
+          "distinct": 256,
+          "inputChanges": 64887,
+          "outputChanges": 62875,
+          "peakY": 579,
+          "peakPct": 0.8410625844642916
+        }
+      },
+      "rgb": {
+        "direct_codes": 28938,
+        "numerical_pct": 0.11023525338612616,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.00836407529440919,
+        "export_vs_d1_pct": 0.11657473522833639,
+        "sha256": "7f9a86f1b94d4209a602b2d5a603f2304d56fb0e805291ca8e34c7323f03235f",
+        "revision": 3,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.07242888216152377,
+        "preview_vs_d1_pct": 0.15983401887906812,
+        "inputSha256": "5b880c30f4444d4d76dbb5efc0a061f83aec1b58839149792640a19c3f08f392",
+        "luminanceCRC32": 529756074,
+        "browser8": {
+          "distinct": 252,
+          "inputChanges": 65225,
+          "outputChanges": 63395,
+          "peakY": 413,
+          "peakPct": 0.4050303636589092
+        }
+      },
+      "large": {
+        "direct_codes": 60865,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "78fddbd52fdba7848a5c4aac9704e1bf111038ff38309d13b36e56aa8a6d8d98",
+        "revision": 3,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.08810121735034482,
+        "preview_vs_d1_pct": 0.16274802843611047,
+        "inputSha256": "93c6f72925376356a3bc4e9ff4d57b06386bd84680c3416ec4b03b886c51817d",
+        "luminanceCRC32": 3096987092,
+        "browser8": {
+          "distinct": 48924,
+          "inputChanges": 11909659,
+          "outputChanges": 11561772,
+          "peakY": 523,
+          "peakPct": 0.8272050943625042
+        }
+      }
+    },
+    "stress": {
+      "sourceSha256": "2b9b79dbe967eb2966238b38757996347c5a2e05f960533c562b95a2786eb55e",
+      "chromium": "156.0.8078.79",
+      "module": "strip-simd.wasm",
+      "pss": {
+        "intervalMs": 100,
+        "maxGapMs": 160.94015799999943,
+        "peak": 491757568,
+        "renderer": 235975680,
+        "gpu": 147101696,
+        "samples": 84,
+        "missing": 0,
+        "stages": {
+          "load": 451499008,
+          "save": 491757568,
+          "readback": 483457024
+        }
+      },
+      "timings": {
+        "save": {
+          "count": 10,
+          "median": 283.41250800000034,
+          "p95": 378.3074060499988,
+          "worst": 415.6639449999984,
+          "download_event": {
+            "count": 10,
+            "median": 197.7346024999997,
+            "p95": 270.2983876499994,
+            "worst": 298.12790999999925
+          },
+          "after_event": {
+            "count": 10,
+            "median": 70.54232400000001,
+            "p95": 127.41000954999953,
+            "worst": 135.48871599999984
+          }
+        },
+        "save_while_editing": {
+          "count": 10,
+          "median": 232.9097685000006,
+          "p95": 283.1952039000013,
+          "worst": 284.81384400000024,
+          "download_event": {
+            "count": 10,
+            "median": 175.55659800000012,
+            "p95": 205.63421244999986,
+            "worst": 226.1294170000001
+          },
+          "after_event": {
+            "count": 10,
+            "median": 54.968212000001586,
+            "p95": 91.36320140000058,
+            "worst": 106.81336999999985
+          }
+        }
+      },
+      "save": {
+        "direct_codes": 63542,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "d74bc06f1e6b0cb46dd16d2e5717ccdecd71b279db872a4b0a8ab12f6aa4acb4",
+        "revision": 12,
+        "encoding": "deflate-stored"
+      },
+      "editing": {
+        "direct_codes": 63542,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "06bc74234d1426464aeb873f3494e092694ebc8dca21c5b9f42f3a6e5c79afc7",
+        "revision": 31,
+        "encoding": "deflate-stored"
+      }
+    },
+    "high_bit_saves": {
+      "sourceSha256": "93c6f72925376356a3bc4e9ff4d57b06386bd84680c3416ec4b03b886c51817d",
+      "chromium": "156.0.8078.79",
+      "module": "strip-simd.wasm",
+      "pss": {
+        "intervalMs": 100,
+        "maxGapMs": 165.31922200000008,
+        "peak": 479154176,
+        "renderer": 233291776,
+        "gpu": 145681408,
+        "samples": 112,
+        "missing": 0,
+        "stages": {
+          "load": 447890432,
+          "save": 460617728,
+          "readback": 479154176
+        }
+      },
+      "timings": {
+        "save": {
+          "count": 10,
+          "median": 408.8240220000007,
+          "p95": 478.7522963500003,
+          "worst": 505.3220680000013,
+          "download_event": {
+            "count": 10,
+            "median": 392.523365,
+            "p95": 458.7551533499998,
+            "worst": 477.6525419999998
+          },
+          "after_event": {
+            "count": 10,
+            "median": 16.53400749999946,
+            "p95": 26.94046660000149,
+            "worst": 27.669526000001497
+          }
+        },
+        "save_while_editing": {
+          "count": 10,
+          "median": 429.2359104999996,
+          "p95": 508.7036384499997,
+          "worst": 528.7321929999998,
+          "download_event": {
+            "count": 10,
+            "median": 404.443814000002,
+            "p95": 482.9175593500007,
+            "worst": 501.8169369999996
+          },
+          "after_event": {
+            "count": 10,
+            "median": 23.56545399999959,
+            "p95": 38.99534470000198,
+            "worst": 42.23791600000186
+          }
+        }
+      },
+      "save": {
+        "direct_codes": 60865,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "06b8cc03fc7e8b92e43c886c5b0b7b31865f53dfa90ceed5f999ca3ca87249a1",
+        "revision": 12,
+        "encoding": "deflate"
+      },
+      "editing": {
+        "direct_codes": 60865,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "f2f70026970c6898bb26843c14c2bb0ebd65b06a2f9fafd09d506395a7c7aa7e",
+        "revision": 31,
+        "encoding": "deflate"
+      }
+    }
+  }
+}

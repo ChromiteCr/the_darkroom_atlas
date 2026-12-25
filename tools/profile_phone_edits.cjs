@@ -8,6 +8,7 @@ const {run,pixels}=require("./phone_browser.cjs");
 const {simulation_only}=require("../docs/research/d1.5/experiment-v1.json");
 const manifest=fs.readFileSync(require.resolve("../src/darkroom_atlas/mobile/phone.json"));
 const original=process.argv.includes("--original");
+const scheduling=process.argv.includes("--scheduling");
 // Compare only the exact archived first editor. Its one Wasm module
 // predates moduleName. Keep the original manifest and CSP intact.
 const prior=require("../docs/research/d1.5/editor-results-v1.json");
@@ -17,7 +18,7 @@ const selection={
   metol_kbr_g_per_l:simulation_only.solver_development_metol_kbr
 };
 
-async function observe({pairs,moduleName}) {
+async function observe({pairs,moduleName,scheduling}) {
   let row;
   const elapsed=()=>performance.now()-row.start;
   const instrument=(call,label)=>(...args)=>{
@@ -31,6 +32,18 @@ async function observe({pairs,moduleName}) {
   cachedLookup=instrument(cachedLookup,"lookup");
   display=instrument(display,"display");
   plot=instrument(plot,"plot");
+  // An error check must not be removed to win a benchmark. On a software
+  // implementation it may include a wait for earlier work in the GPU process.
+  if (scheduling && typeof WebGL2RenderingContext!=="undefined") {
+    const gl=WebGL2RenderingContext.prototype;
+    const error=gl.getError;
+    gl.getError=function(...args) {
+      const start=elapsed();
+      const result=error.apply(this,args);
+      row.errorCheck=(row.errorCheck||0)+elapsed()-start;
+      return result;
+    };
+  }
   const channel=new MessageChannel();
   function end() {
     return new Promise(resolve=>{
@@ -124,6 +137,16 @@ async function profile({browser,page,open,info,name,pairs}) {
   const {gpu}=await session.send("SystemInfo.getInfo");
   const renderer=gpu.auxAttributes.glRenderer;
   const snapshot=async()=>(await session.send("SystemInfo.getProcessInfo")).processInfo;
+  // Optional Linux-only diagnostic. These count quota periods for the
+  // entire cgroup. Run separately, with no competing jobs in the group.
+  const read=key=>fs.readFileSync("/sys/fs/cgroup/cpu."+key,"utf8").trim();
+  const clock=()=>scheduling ? {
+    ms:performance.now(),limit:read("max"),
+    ...Object.fromEntries(read("stat").split("\n").map(line=>{
+      const [key,value]=line.split(/\s+/);
+      return [key,Number(value)];
+    }))
+  } : null;
   function cpuMs(a,b) {
     const totals={};
     for (const {id,type,cpuTime} of b) {
@@ -133,9 +156,13 @@ async function profile({browser,page,open,info,name,pairs}) {
     return totals;
   }
   const begin=await snapshot();
-  const rows=await page.evaluate(observe,{pairs,moduleName:info.moduleName});
+  const start=clock();
+  const rows=await page.evaluate(observe,{pairs,moduleName:info.moduleName,scheduling});
+  const stop=clock();
   const middle=await snapshot();
+  const held=clock();
   const stable=await page.evaluate(stationary,rows.filter(r=>!r.cold));
+  if (scheduling) info.scheduler={start,stop,held,last:clock()};
   const end=await snapshot();
   const cpu={editor:cpuMs(begin,middle),stationary:cpuMs(middle,end)};
   const preview=await pixels(page);

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tools.check_phone_editor import benchmark, check_plan, check_workload, display_codes
+from tools.check_phone_editor import benchmark, check_plan, check_workload, display_codes, timings
 from tools.phone_photo_reference import PLAN, levels, sha
 
 URL = "https://offline.invalid/viewer"
@@ -66,6 +66,34 @@ def profile(data, pairs):
     return result
 
 
+def scheduling(data, reference):
+    """Linux quota counters are group-wide and do not locate a particular stall."""
+    group = data["scheduler"]
+    limit = group["start"]["limit"]
+    if any(mark["limit"] != limit for mark in group.values()):
+        raise ValueError("CPU quota changed during diagnostic")
+    rows = data["rows"]
+    for row, prior in zip(rows, reference["rows"], strict=True):
+        if row["checksum"] != prior["checksum"]:
+            raise ValueError("scheduler diagnostic changed the computation")
+    report = {"cpu_limit": limit}
+    for key, begin, end in (("editor", "start", "stop"), ("stationary", "held", "last")):
+        first, last = group[begin], group[end]
+        elapsed = last["ms"] - first["ms"]
+        counters = {
+            k: last[k] - first[k]
+            for k in ("usage_usec", "nr_periods", "nr_throttled", "throttled_usec")
+        }
+        if not 0 < elapsed < np.inf or min(counters.values()) < 0:
+            raise ValueError("invalid scheduler counters")
+        report[key] = {**counters, "elapsed_ms": elapsed}
+    if data["backend"] == "webgl":
+        if any(r["errorCheck"] > r["display"] + 1e-6 for r in rows):
+            raise ValueError("GPU check outside the draw")
+        report["gl_error_check_ms"] = timings([r["errorCheck"] for r in rows])
+    return report
+
+
 def match_benchmark(data, standard, folder, backend, interval):
     if data.get("records") != standard.get("records"):
         raise ValueError("different editor results or revisions")
@@ -96,12 +124,14 @@ def evaluate(args):
         raise ValueError("unmatched original, source, or draw")
     result = {"drawSha256": inputs["drawSha256"], "sourceSha256": inputs["sourceSha256"]}
 
+    dense = {"dense": "stress", "dense-high": "high_bit_saves"}
+
     def read(folder, backend, kind, label):
         raw = (folder / f"{backend}-{kind}.json").read_bytes()
         data = json.loads(raw)
         old = label == "original"
         digest = start["editorSha256"] if old else inputs["editorSha256"]
-        image = inputs[backend]["stress"] if label == "dense" else inputs
+        image = inputs[backend][dense[label]] if label in dense else inputs
         if (
             data["editorSha256"] != digest
             or data["sourceSha256"] != image["sourceSha256"]
@@ -121,13 +151,25 @@ def evaluate(args):
                 continue
             data, digest = read(args.directory / label, backend, "profile", label)
             entries[label] = {"traceSha256": digest, **profile(data, pairs)}
-        for label, base, interval in (("software", args.browser, 100), ("dense", args.noise, 20)):
-            if label == "software" and backend == "webgl":
+            if args.scheduling and label != "original":
+                folder = "quota" if label == "profile" else "quota-soft"
+                diagnostic, digest = read(args.directory / folder, backend, "profile", label)
+                entries[folder] = {
+                    "traceSha256": digest,
+                    **profile(diagnostic, pairs),
+                    "scheduler": scheduling(diagnostic, data),
+                }
+        for label, base, interval in (
+            ("software", args.browser, 100),
+            ("dense", args.noise, 20),
+            ("dense-high", args.high_saves, 20),
+        ):
+            if base is None or (label == "software" and backend == "webgl"):
                 continue
             folder = args.directory / label
             data, digest = read(folder, backend, "bench", label)
-            standard, _ = read(base, backend, "bench", "dense" if label == "dense" else "profile")
-            reference = inputs[backend] if label == "software" else inputs[backend]["stress"]
+            standard, _ = read(base, backend, "bench", label if label in dense else "profile")
+            reference = inputs[backend][dense[label]] if label in dense else inputs[backend]
             if benchmark(standard)["timings"] != reference["timings"]:
                 raise ValueError("timing reference changed")
             if label == "software":
@@ -146,6 +188,8 @@ def evaluate(args):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("directory", type=Path)
+    p.add_argument("--scheduling", action="store_true", help="include Linux quota diagnostics")
+    p.add_argument("--high-saves", type=Path, help="also check the dense RGB16 repeat")
     for name in ("results", "browser", "noise", "source"):
         p.add_argument("--" + name, type=Path, required=True)
     print(json.dumps(evaluate(p.parse_args()), indent=2, allow_nan=False))

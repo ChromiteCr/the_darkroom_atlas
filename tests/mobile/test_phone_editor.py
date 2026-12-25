@@ -122,7 +122,7 @@ def test_replay_cannot_omit_drafts_or_relabel_a_result():
         verify_cases([entry], {("unresolved", 720): [blocked, mismatched]}, "a")
 
 
-@pytest.mark.parametrize("version", ("v1",))
+@pytest.mark.parametrize("version", ("v1", "v4"))
 def test_archived_editor_errors_cover_all_cases_and_shown_clipping_decisions(version):
     draw = PLAN.with_name(f"editor-draw-{version}.json")
     plan = json.loads(draw.read_bytes())

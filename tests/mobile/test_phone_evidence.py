@@ -7,9 +7,9 @@ import pytest
 
 from tools.check_phone_editor import check_plan, check_rate, timings
 from tools.check_phone_highlights import DRAW_HASH, prior
-from tools.check_phone_profile import STILL, phases
+from tools.check_phone_profile import STILL, phases, scheduling
 from tools.check_phone_times import THIRD_DRAW, audit, third_draw
-from tools.phone_photo_reference import PLAN
+from tools.phone_photo_reference import PLAN, sha
 
 
 def result(name):
@@ -86,6 +86,33 @@ def test_third_freeze_was_rejected_despite_its_regression_pass():
     assert error["referenceY"] < 1 < error["solverY"]
 
 
+def test_scheduler_check_needs_stable_quota_and_matching_solutions():
+    counters = {
+        label: {
+            "limit": "400000 100000",
+            "ms": 100 * i,
+            "usage_usec": 391000 * i,
+            "nr_periods": i,
+            "nr_throttled": i,
+            "throttled_usec": 3500 * i,
+        }
+        for i, label in enumerate(("start", "stop", "held", "last"))
+    }
+    reference = {"rows": [{"checksum": "a"}]}
+    row = {"checksum": "a", "errorCheck": 3, "display": 4}
+    data = {"backend": "webgl", "scheduler": counters, "rows": [row]}
+    record = scheduling(data, reference)
+    assert record["editor"]["nr_throttled"] == 1
+    assert record["stationary"]["elapsed_ms"] == 100
+    assert record["gl_error_check_ms"]["median"] == 3
+    for bad in ({"checksum": "b"}, {"errorCheck": 5}, {"errorCheck": float("nan")}):
+        with pytest.raises(ValueError):
+            scheduling({**data, "rows": [{**row, **bad}]}, reference)
+    counters["stop"]["limit"] = "max 100000"
+    with pytest.raises(ValueError, match="quota"):
+        scheduling(data, reference)
+
+
 def test_full_wedge_guard_rechecks_rejected_edits_and_requires_fresh_draw():
     manifest = check_plan()["files"]["phone.json"]
     old = result("editor-regression-v3.json")
@@ -131,3 +158,59 @@ def test_recorded_joint_regression_was_scored_before_and_after():
         assert new["numerical"][stage] == old["numerical"][stage]
     assert new["numerical"]["shown"]["clip_mismatches"] == 0
     assert new["by_time"]["480"]["shown"] == 98
+
+
+def test_recorded_fourth_draw_has_linked_performance_and_fidelity_receipts():
+    main = result("editor-results-v4.json")
+    report = result("editor-profile-v4.json")
+    original = result("editor-results-v1.json")
+    assert main["drawSha256"] == report["drawSha256"] == sha(PLAN.read_bytes())
+    assert main["sourceSha256"] == report["sourceSha256"] == original["sourceSha256"]
+    assert main["ramp"]["gray8_limit"]["best_possible_pct"] > 0.8
+    assert main["ramp"]["gray8_limit"]["over_0_8_pct"] > 0
+    assert main["cpu"]["precision"] == main["webgl"]["precision"]
+    for backend in ("cpu", "webgl"):
+        evidence = report[backend]
+        for group, old in (("original", True), ("profile", False)):
+            version = original if old else main
+            entry = evidence[group]
+            assert entry["editorSha256"] == version["editorSha256"]
+            assert entry["ms"]["cold"]["count"] == 9
+            assert "SwiftShader" in entry["renderer"]
+            assert sum(v["count"] for v in entry["stationaryMs"].values()) == 45
+        for name in ("dense_replay", "dense-high_replay"):
+            dense = evidence[name]
+            assert dense["pss"]["intervalMs"] == 20 and dense["pss"]["missing"] == 0
+            assert dense["timings"]["save"]["count"] == 10
+            assert dense["timings"]["save_while_editing"]["count"] == 10
+        assert evidence["quota"]["editorSha256"] == main["editorSha256"]
+        for stage in ("editor", "stationary"):
+            interval = evidence["quota"]["scheduler"][stage]
+            assert interval["nr_periods"] > 0 and interval["usage_usec"] > 0
+        assert main[backend]["pss"]["intervalMs"] == 100
+        for series in (main[backend], main[backend]["stress"], main[backend]["high_bit_saves"]):
+            assert series["pss"]["peak"] == max(series["pss"]["stages"].values())
+            assert series["pss"]["missing"] == 0
+            for phase in ("save", "save_while_editing"):
+                timing = series["timings"][phase]
+                assert (
+                    timing["count"] == 10 and timing["download_event"]["worst"] <= timing["worst"]
+                )
+        for image in main[backend]["precision"].values():
+            assert image["export_code_error"] == image["paired_preview_code_error"] == 0
+            assert image["clip_mismatch_levels"] == 0 and image["numerical_pct"] < 1
+            assert max(image["preview_render_pct"], image["export_render_pct"]) < 0.8
+        for image in main[backend]["scalar"].values():
+            assert image["export_code_error"] == 0
+            assert image["clip_mismatch_levels"] == 0
+        assert main[backend]["fallback"]["requested"]["preview_render_pct"] > 0.8
+    assert report["cpu"]["software_replay"]["compositor"] == "disable-gpu"
+    assert report["cpu"]["quota-soft"]["compositor"] == "disable-gpu"
+    assert report["webgl"]["quota"]["scheduler"]["gl_error_check_ms"]["count"] == 54
+    for path in (main["cpu"], main["webgl"], report["cpu"]["software_replay"]):
+        for phase in ("uncached", "cache", "drag"):
+            row = path["timings"][phase]
+            assert row["fps"] == 1000 * row["changed"] / row["elapsed_ms"]
+        drag = path["timings"]["drag"]
+        assert drag["completed"] == drag["ms"]["count"]
+        assert drag["sent"] == drag["completed"] + drag["cancelled"] == 90
