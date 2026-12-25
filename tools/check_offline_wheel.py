@@ -41,7 +41,7 @@ def check(directory: Path) -> None:
                 raise ValueError(f"{path}: asset differs from its source")
         mobile = ROOT / "src" / "darkroom_atlas" / "mobile"
         for path in mobile.rglob("*"):
-            if path.suffix in {".json", ".html", ".js", ".css"}:
+            if path.suffix in {".json", ".html", ".js", ".css", ".wasm"}:
                 name = path.relative_to(ROOT / "src").as_posix()
                 if archive.read(name) != path.read_bytes():
                     raise ValueError(f"{path}: mobile asset differs from its source")
@@ -68,6 +68,8 @@ def check(directory: Path) -> None:
     html = viewer.read_text(encoding="utf-8")
     if "ATLAS_SCRIPT" in html or "ATLAS_TONE" in html or table["inputHash"] not in html:
         raise ValueError("installed offline editor has incomplete runtime assets")
+    if "ATLAS_LOCAL" in html or "atlas-wasm" not in html or "worker-src blob:" not in html:
+        raise ValueError("installed offline editor is missing its local solver")
     response = json.loads(
         run(
             atlas,

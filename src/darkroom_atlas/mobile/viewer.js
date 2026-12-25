@@ -11,6 +11,7 @@ let settings = stock, current, revision = 0, queued = 0, loading = 0, importing 
 let source, exporting = false;
 
 /* ATLAS_TONE */
+/* ATLAS_LOCAL */
 
 // The GPU only applies the tone response. Both paths index the same 16-bit
 // lookup table, avoiding shader math and texture filtering differences.

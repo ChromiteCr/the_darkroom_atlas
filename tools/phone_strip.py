@@ -72,9 +72,9 @@ class Result(ct.Structure):
 
 
 class Native:
-    def __init__(self, directory: Path, solver, mesh=PORTABLE):
+    def __init__(self, directory: Path, solver, mesh=PORTABLE, *, frozen=None):
         directory.mkdir(parents=True, exist_ok=True)
-        header, self.metadata = film_header(solver, mesh)
+        header, self.metadata = film_header(solver, mesh, frozen=frozen)
         (directory / "film.h").write_text(header)
         lib = ct.CDLL(str(native_build(directory, solver, sources=SOURCES).resolve()))
         self.lib = lib

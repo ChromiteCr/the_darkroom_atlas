@@ -463,8 +463,20 @@ static int finish(const Frame *frame, const Bath *bath, const double initial[NC]
     return OK;
 }
 
-int strip_solve(void *workspace, size_t bytes, const double *amounts, int count, double temperature,
-                int seconds, double max_step, double tolerance, StripResult *out) {
+// One interruptible unit per event. Each boundary already resets BDF
+// history. Native and Wasm therefore execute exactly the same trajectory.
+enum { MORE = 9 };
+typedef struct {
+    Work *work;
+    Frame *old, *curr, *next;
+    double initial[NC], max_step, tolerance;
+    int seconds, event;
+    StripResult *result;
+} Cursor;
+
+static int begin(Cursor *run, void *workspace, size_t bytes, const double *amounts, int count,
+                 double temperature, int seconds, double max_step, double tolerance,
+                 StripResult *out) {
     if (!workspace || bytes < sizeof(Work) || (uintptr_t)workspace % _Alignof(Work) || !out ||
         !(max_step >= 0.05 && max_step <= 30 && tolerance > 0 && tolerance <= 1))
         return INVALID;
@@ -481,45 +493,103 @@ int strip_solve(void *workspace, size_t bytes, const double *amounts, int count,
     status = initialize(w, curr, out);
     if (status)
         return status;
-    double initial[NC];
-    inventory(curr, initial);
-    double t = 0;
-    for (int event = 0; event < EVENTS && t < seconds; ++event) {
-        int agit = (int)agitated[event];
-        ++out->discontinuities;
-        if (agit && (status = mix(curr)))
-            return status;
-        // Discard BDF history at jumps. No step straddles an agitation edge.
-        double h = fmin(agit ? 0.05 : 0.5, max_step), prev_h = 0;
-        while (t < event_end[event]) {
-            double left = event_end[event] - t;
-            h = fmin(h, left);
-            if (left > h && left < 1.3 * h)
-                h = left / 2;
-            Step step;
-            status = coefficients(&step, w, old, curr, t, h, prev_h, agit);
-            if (!status)
-                status = trial(w, &step, old, curr, next, tolerance, out);
-            if (status) {
-                ++out->refinements;
-                if (h < 1e-6 || out->refinements > 2000)
-                    return status;
-                h *= 0.5;
-                continue;
-            }
-            Frame *free_frame = old;
-            old = curr;
-            curr = next;
-            next = free_frame;
-            t = h == left ? event_end[event] : t + h;
-            ++out->steps;
-            if (out->steps > 20000)
-                return UNRESOLVED;
-            prev_h = h;
-            h = fmin(max_step, h * 1.6);
-        }
-    }
-    if (t != seconds)
-        return UNSUPPORTED;
-    return finish(curr, &w->bath, initial, out);
+    *run = (Cursor){.work = w,
+                    .old = old,
+                    .curr = curr,
+                    .next = next,
+                    .max_step = max_step,
+                    .tolerance = tolerance,
+                    .seconds = seconds,
+                    .event = 0,
+                    .result = out};
+    inventory(curr, run->initial);
+    return MORE;
 }
+
+static int advance_event(Cursor *run) {
+    int status, event = run->event;
+    Work *w = run->work;
+    Frame *old = run->old, *curr = run->curr, *next = run->next;
+    StripResult *out = run->result;
+    double tolerance = run->tolerance, max_step = run->max_step;
+    if (event >= EVENTS || event_end[event] > run->seconds)
+        return UNSUPPORTED;
+    double t = event ? event_end[event - 1] : 0;
+    int agit = (int)agitated[event];
+    ++out->discontinuities;
+    if (agit && (status = mix(curr)))
+        return status;
+    // Discard BDF history at jumps. No step straddles an agitation edge.
+    double h = fmin(agit ? 0.05 : 0.5, max_step), prev_h = 0;
+    while (t < event_end[event]) {
+        double left = event_end[event] - t;
+        h = fmin(h, left);
+        if (left > h && left < 1.3 * h)
+            h = left / 2;
+        Step step;
+        status = coefficients(&step, w, old, curr, t, h, prev_h, agit);
+        if (!status)
+            status = trial(w, &step, old, curr, next, tolerance, out);
+        if (status) {
+            ++out->refinements;
+            if (h < 1e-6 || out->refinements > 2000)
+                return status;
+            h *= 0.5;
+            continue;
+        }
+        Frame *free_frame = old;
+        old = curr;
+        curr = next;
+        next = free_frame;
+        t = h == left ? event_end[event] : t + h;
+        ++out->steps;
+        if (out->steps > 20000)
+            return UNRESOLVED;
+        prev_h = h;
+        h = fmin(max_step, h * 1.6);
+    }
+    run->old = old;
+    run->curr = curr;
+    run->next = next;
+    ++run->event;
+    if (t == run->seconds)
+        return finish(curr, &w->bath, run->initial, out);
+    return MORE;
+}
+
+int strip_solve(void *workspace, size_t bytes, const double *amounts, int count, double temperature,
+                int seconds, double max_step, double tolerance, StripResult *out) {
+    Cursor run;
+    int status = begin(&run, workspace, bytes, amounts, count, temperature, seconds, max_step,
+                       tolerance, out);
+    while (status == MORE)
+        status = advance_event(&run);
+    return status;
+}
+
+#ifdef ATLAS_WASM
+// One worker owns this instance. No allocation, files or host imports.
+static Work storage;
+static Cursor cursor;
+static double formula[N_AMOUNTS];
+static StripResult output;
+static int state = INVALID;
+_Static_assert(sizeof(StripResult) == 212 * sizeof(double), "unexpected result ABI");
+
+double *strip_inputs(void) { return formula; }
+int strip_begin(int seconds, int refined) {
+    state = INVALID;
+    if (refined != 0 && refined != 1)
+        return state;
+    state = begin(&cursor, &storage, sizeof(storage), formula, N_AMOUNTS, TEMP_C, seconds,
+                  refined ? REFINED_STEP : PORTABLE_STEP, PORTABLE_TOLERANCE, &output);
+    return state;
+}
+int strip_advance(void) {
+    if (state != MORE)
+        return INVALID;
+    state = advance_event(&cursor);
+    return state;
+}
+const StripResult *strip_result(void) { return state == OK ? &output : NULL; }
+#endif

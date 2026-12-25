@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ATLAS_SCRIPT_HASH' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src blob: data:">
 <title>Tri-X 400 · The Darkroom Atlas</title>
 <style>
 *{box-sizing:border-box}
@@ -113,6 +113,9 @@ summary{color:var(--muted);font-size:13px;padding-top:8px}
 </main>
 <footer>Local processing only. This preview applies simulated strip tones to sRGB luminance. White indicates the share of full-resolution pixels at maximum output. Lower exposure to retain more highlights. Spatial diffusion, grain and scene spectra are excluded. Physical accuracy and phone performance remain unverified.</footer>
 <script id="table" type="application/json">ATLAS_TABLE</script>
+<script id="atlas-build" type="application/octet-stream">ATLAS_LOCAL_BUILD</script>
+<script id="atlas-worker" type="application/octet-stream">ATLAS_LOCAL_WORKER</script>
+<script id="atlas-wasm" type="application/octet-stream">ATLAS_LOCAL_WASM</script>
 <script>
 /* ATLAS_SCRIPT */
 </script>
