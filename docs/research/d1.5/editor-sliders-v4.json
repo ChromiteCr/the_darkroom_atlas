@@ -1,0 +1,1149 @@
+{
+  "manifestSha256": "759ae075f540aaa9343eedd4f6dad59c23be8012c5a4546c88c8fcb1da2301ab",
+  "sourceSha256": "5faba969f244c69b484a8191383b2425f1d293081c7d3a95ad82540b6c26852a",
+  "editorSha256": "b9bf9f7814abf09ed3d0feb53e255295574e1692bfdfac921cec3625fd5b6f2f",
+  "seed": 2918506659,
+  "numerical": {
+    "primary": {
+      "curves": 451,
+      "points": 79376,
+      "worst": [
+        "met-310",
+        480
+      ],
+      "max": {
+        "combined_pct": 0.18024042278499408,
+        "fog_pct": 0.0014977599909204997,
+        "random_pct": 0.1588699524392223,
+        "quarter_pct": 0.18024042278499408,
+        "knots_pct": 0.17109710579996662,
+        "max_delta_D": 0.0004387490782589154,
+        "silver_g_m2": 0.00034339618132994687,
+        "bulk_mol_L": 1.099442359264542e-09,
+        "balance_mol_L_um": 2.4939941223323103e-09,
+        "silver_closure_g_m2": 9.24553402587014e-16
+      },
+      "clip_mismatches": 0,
+      "clipped": 0,
+      "counts_by_seconds": {
+        "360": 0,
+        "480": 451,
+        "600": 0,
+        "720": 0
+      },
+      "refined": 0
+    },
+    "refined": {
+      "curves": 451,
+      "points": 79376,
+      "worst": [
+        "met-500",
+        480
+      ],
+      "max": {
+        "combined_pct": 0.38253688036770095,
+        "fog_pct": 0.0022451500727549423,
+        "random_pct": 0.3604656663772854,
+        "quarter_pct": 0.38253688036770095,
+        "knots_pct": 0.3800379813783894,
+        "max_delta_D": 0.0009321324892463956,
+        "silver_g_m2": 0.0007658054750662169,
+        "bulk_mol_L": 2.4911025680690965e-09,
+        "balance_mol_L_um": 3.8159271298354724e-09,
+        "silver_closure_g_m2": 8.65681224621051e-16
+      },
+      "clip_mismatches": 0,
+      "clipped": 0,
+      "counts_by_seconds": {
+        "360": 0,
+        "480": 451,
+        "600": 0,
+        "720": 0
+      },
+      "refined": 451
+    },
+    "shown": {
+      "curves": 451,
+      "points": 79376,
+      "worst": [
+        "met-314",
+        480
+      ],
+      "max": {
+        "combined_pct": 0.36675242694527155,
+        "fog_pct": 0.0020896006057147254,
+        "random_pct": 0.34354010708098626,
+        "quarter_pct": 0.36538414713926937,
+        "knots_pct": 0.36675242694527155,
+        "max_delta_D": 0.0008935995618950532,
+        "silver_g_m2": 0.0007369974386161049,
+        "bulk_mol_L": 2.371002323280523e-09,
+        "balance_mol_L_um": 2.8880213776005803e-09,
+        "silver_closure_g_m2": 9.24553402587014e-16
+      },
+      "clip_mismatches": 0,
+      "clipped": 0,
+      "counts_by_seconds": {
+        "360": 0,
+        "480": 451,
+        "600": 0,
+        "720": 0
+      },
+      "refined": 15
+    },
+    "met-325": 0.15222658010799472,
+    "br-250": 0.16182828254833748
+  },
+  "cpu": {
+    "chromium": "156.0.8078.79",
+    "traceSha256": "000ce7e5300bba1253962f46fa289a98d399bc0f07f624048c2b96d2f7ba247e",
+    "groups": {
+      "met-serial": {
+        "sent": 201,
+        "completed": 201,
+        "cancelled": 0,
+        "superseded": 0,
+        "discarded": 0,
+        "opportunities": 201,
+        "changed16f": 201,
+        "changedBoth": 201,
+        "elapsed_ms": 6836.4000000003725,
+        "fps": 29.40143935404439,
+        "overlapping_tasks": 0,
+        "nonoverlap_changes": 201,
+        "nonoverlap_fps": 29.40143935404439,
+        "slowest": {
+          "key": "met-329",
+          "id": 33,
+          "met": 1.645,
+          "br": 0,
+          "start": 2424.2999999988824,
+          "readyMs": 69.5,
+          "workerMs": 56.40000000037253,
+          "checksum": "677db602e2423c36d79b7b2ab7fafcca4497720e1dbd4578393a1723f7255a04",
+          "rafMs": 69.59999999962747,
+          "frameMs": 71.30000000074506,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 201,
+          "median": 22.59999999962747,
+          "p95": 39.20000000111759,
+          "worst": 69.5
+        },
+        "callback_ms": {
+          "count": 201,
+          "median": 31.600000001490116,
+          "p95": 47.0,
+          "worst": 69.59999999962747
+        },
+        "after_callback_ms": {
+          "count": 201,
+          "median": 1.5,
+          "p95": 3.5,
+          "worst": 31.09999999962747
+        },
+        "frame_ms": {
+          "count": 201,
+          "median": 33.19999999925494,
+          "p95": 49.899999998509884,
+          "worst": 71.30000000074506
+        },
+        "worker_ms": {
+          "count": 201,
+          "median": 16.59999999962747,
+          "p95": 34.40000000037253,
+          "worst": 56.40000000037253
+        },
+        "input_interval_ms": {
+          "count": 200,
+          "median": 33.20000000111759,
+          "p95": 49.90499999858439,
+          "worst": 71.40000000037253
+        }
+      },
+      "met-30": {
+        "sent": 201,
+        "completed": 186,
+        "cancelled": 15,
+        "superseded": 10,
+        "discarded": 4,
+        "opportunities": 176,
+        "changed16f": 176,
+        "changedBoth": 176,
+        "elapsed_ms": 6696.39999999851,
+        "fps": 26.282778806528757,
+        "overlapping_tasks": 4,
+        "nonoverlap_changes": 172,
+        "nonoverlap_fps": 25.685442924562192,
+        "slowest": {
+          "key": "met-412",
+          "id": 318,
+          "met": 2.06,
+          "br": 0,
+          "start": 12296.599999999627,
+          "readyMs": 55.90000000037253,
+          "workerMs": 21.5,
+          "checksum": "0444f06b0326dc35e4d3c5d88ca866dbda7ea7370cecf4060b8e2e64c0e1365a",
+          "rafMs": 57.69999999925494,
+          "frameMs": 64.09999999962747,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 176,
+          "median": 22.200000000186265,
+          "p95": 29.62499999953434,
+          "worst": 55.90000000037253
+        },
+        "callback_ms": {
+          "count": 176,
+          "median": 26.899999998509884,
+          "p95": 29.899999999441206,
+          "worst": 57.69999999925494
+        },
+        "after_callback_ms": {
+          "count": 176,
+          "median": 1.599999999627471,
+          "p95": 3.300000000745058,
+          "worst": 6.400000000372529
+        },
+        "frame_ms": {
+          "count": 176,
+          "median": 28.40000000037253,
+          "p95": 32.0,
+          "worst": 64.09999999962747
+        },
+        "worker_ms": {
+          "count": 186,
+          "median": 16.700000000186265,
+          "p95": 24.699999999254942,
+          "worst": 30.299999998882413
+        },
+        "input_interval_ms": {
+          "count": 200,
+          "median": 33.5,
+          "p95": 35.00499999998137,
+          "worst": 62.69999999925494
+        }
+      },
+      "met-40": {
+        "sent": 201,
+        "completed": 173,
+        "cancelled": 28,
+        "superseded": 78,
+        "discarded": 2,
+        "opportunities": 95,
+        "changed16f": 95,
+        "changedBoth": 95,
+        "elapsed_ms": 5023.9000000003725,
+        "fps": 18.909612054378663,
+        "overlapping_tasks": 11,
+        "nonoverlap_changes": 84,
+        "nonoverlap_fps": 16.720078027029555,
+        "slowest": {
+          "key": "met-338",
+          "id": 446,
+          "met": 1.69,
+          "br": 0,
+          "start": 16416.89999999851,
+          "readyMs": 60.600000001490116,
+          "workerMs": 22.600000001490116,
+          "checksum": "bfd609c67085ebe34c1ac829e06ae0b4e024d39faece4ef5a1733da9fb308269",
+          "rafMs": 61.20000000111759,
+          "frameMs": 66.40000000037253,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 95,
+          "median": 19.799999998882413,
+          "p95": 26.75999999996274,
+          "worst": 60.600000001490116
+        },
+        "callback_ms": {
+          "count": 95,
+          "median": 22.799999998882413,
+          "p95": 27.839999999850985,
+          "worst": 61.20000000111759
+        },
+        "after_callback_ms": {
+          "count": 95,
+          "median": 1.599999999627471,
+          "p95": 3.320000000670551,
+          "worst": 5.199999999254942
+        },
+        "frame_ms": {
+          "count": 95,
+          "median": 24.200000001117587,
+          "p95": 29.709999999776482,
+          "worst": 66.40000000037253
+        },
+        "worker_ms": {
+          "count": 173,
+          "median": 15.199999999254942,
+          "p95": 19.640000000596046,
+          "worst": 22.600000001490116
+        },
+        "input_interval_ms": {
+          "count": 200,
+          "median": 24.90000000037253,
+          "p95": 29.129999999608835,
+          "worst": 65.40000000037253
+        }
+      },
+      "met-60": {
+        "sent": 201,
+        "completed": 81,
+        "cancelled": 120,
+        "superseded": 38,
+        "discarded": 53,
+        "opportunities": 43,
+        "changed16f": 43,
+        "changedBoth": 43,
+        "elapsed_ms": 3366.7999999988824,
+        "fps": 12.771771414997705,
+        "overlapping_tasks": 42,
+        "nonoverlap_changes": 0,
+        "nonoverlap_fps": 0.0,
+        "slowest": {
+          "key": "met-500",
+          "id": 810,
+          "met": 2.5,
+          "br": 0,
+          "start": 23957.199999999255,
+          "readyMs": 21.699999999254942,
+          "workerMs": 15.599999999627471,
+          "checksum": "a8e0ffc8ca4d1db8c31d76ce54a145d5ce156a7c81a5bcdbd67674807de0110f",
+          "rafMs": 31.90000000037253,
+          "frameMs": 33.19999999925494,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 43,
+          "median": 18.40000000037253,
+          "p95": 20.25999999884516,
+          "worst": 21.699999999254942
+        },
+        "callback_ms": {
+          "count": 43,
+          "median": 18.59999999962747,
+          "p95": 20.36999999862164,
+          "worst": 31.90000000037253
+        },
+        "after_callback_ms": {
+          "count": 43,
+          "median": 1.800000000745058,
+          "p95": 2.300000000745058,
+          "worst": 3.199999999254942
+        },
+        "frame_ms": {
+          "count": 43,
+          "median": 20.5,
+          "p95": 23.20999999884516,
+          "worst": 33.19999999925494
+        },
+        "worker_ms": {
+          "count": 81,
+          "median": 13.900000000372529,
+          "p95": 15.299999998882413,
+          "worst": 15.699999999254942
+        },
+        "input_interval_ms": {
+          "count": 200,
+          "median": 16.699999999254942,
+          "p95": 21.4050000003539,
+          "worst": 25.40000000037253
+        }
+      },
+      "br-serial": {
+        "sent": 251,
+        "completed": 251,
+        "cancelled": 0,
+        "superseded": 0,
+        "discarded": 0,
+        "opportunities": 251,
+        "changed16f": 251,
+        "changedBoth": 251,
+        "elapsed_ms": 7633.800000000745,
+        "fps": 32.88008593360784,
+        "overlapping_tasks": 0,
+        "nonoverlap_changes": 251,
+        "nonoverlap_fps": 32.88008593360784,
+        "slowest": {
+          "key": "br-227",
+          "id": 1039,
+          "met": 1.625,
+          "br": 0.227,
+          "start": 31028.599999999627,
+          "readyMs": 74.29999999888241,
+          "workerMs": 62.19999999925494,
+          "checksum": "663d44d5a64ed46abd66a42f71e03696b4079e66730ba8f83e3d4196a33b81d0",
+          "rafMs": 74.40000000037253,
+          "frameMs": 75.90000000037253,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 251,
+          "median": 20.600000001490116,
+          "p95": 27.84999999962747,
+          "worst": 74.29999999888241
+        },
+        "callback_ms": {
+          "count": 251,
+          "median": 31.100000001490116,
+          "p95": 32.19999999925494,
+          "worst": 74.40000000037253
+        },
+        "after_callback_ms": {
+          "count": 251,
+          "median": 1.5,
+          "p95": 2.400000000372529,
+          "worst": 5.899999998509884
+        },
+        "frame_ms": {
+          "count": 251,
+          "median": 32.69999999925494,
+          "p95": 34.69999999925494,
+          "worst": 75.90000000037253
+        },
+        "worker_ms": {
+          "count": 251,
+          "median": 15.400000000372529,
+          "p95": 21.500000000931323,
+          "worst": 62.19999999925494
+        },
+        "input_interval_ms": {
+          "count": 250,
+          "median": 32.75000000093132,
+          "p95": 34.89999999953434,
+          "worst": 76.29999999888241
+        }
+      },
+      "br-30": {
+        "sent": 251,
+        "completed": 247,
+        "cancelled": 4,
+        "superseded": 6,
+        "discarded": 2,
+        "opportunities": 241,
+        "changed16f": 241,
+        "changedBoth": 241,
+        "elapsed_ms": 8360.299999998882,
+        "fps": 28.82671674461828,
+        "overlapping_tasks": 2,
+        "nonoverlap_changes": 239,
+        "nonoverlap_fps": 28.587490879517716,
+        "slowest": {
+          "key": "br-209",
+          "id": 1273,
+          "met": 1.625,
+          "br": 0.209,
+          "start": 39062.699999999255,
+          "readyMs": 49,
+          "workerMs": 16.299999998882413,
+          "checksum": "9cd73752f9bfd375d666946eb6559967da639449d3478db6b178499fa52ba43d",
+          "rafMs": 49.19999999925494,
+          "frameMs": 52.09999999962747,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 241,
+          "median": 20.200000001117587,
+          "p95": 27.699999999254942,
+          "worst": 49.0
+        },
+        "callback_ms": {
+          "count": 241,
+          "median": 26.199999999254942,
+          "p95": 28.300000000745058,
+          "worst": 49.19999999925494
+        },
+        "after_callback_ms": {
+          "count": 241,
+          "median": 1.599999999627471,
+          "p95": 3.0,
+          "worst": 21.40000000037253
+        },
+        "frame_ms": {
+          "count": 241,
+          "median": 27.800000000745058,
+          "p95": 30.5,
+          "worst": 52.09999999962747
+        },
+        "worker_ms": {
+          "count": 247,
+          "median": 15.300000000745058,
+          "p95": 21.370000000484286,
+          "worst": 31.90000000037253
+        },
+        "input_interval_ms": {
+          "count": 250,
+          "median": 33.5,
+          "p95": 34.41000000033527,
+          "worst": 56.899999998509884
+        }
+      },
+      "br-40": {
+        "sent": 251,
+        "completed": 235,
+        "cancelled": 16,
+        "superseded": 108,
+        "discarded": 9,
+        "opportunities": 127,
+        "changed16f": 127,
+        "changedBoth": 127,
+        "elapsed_ms": 6274,
+        "fps": 20.24226968441186,
+        "overlapping_tasks": 14,
+        "nonoverlap_changes": 113,
+        "nonoverlap_fps": 18.010838380618424,
+        "slowest": {
+          "key": "br-206",
+          "id": 1522,
+          "met": 1.625,
+          "br": 0.206,
+          "start": 45782.39999999851,
+          "readyMs": 43,
+          "workerMs": 20.100000001490116,
+          "checksum": "9ef57d92a1260ae43db9047a6df61f516eb27608f8cfa4911f821b029fcbaf21",
+          "rafMs": 43.20000000111759,
+          "frameMs": 46.100000001490116,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 127,
+          "median": 19.59999999962747,
+          "p95": 25.119999998994164,
+          "worst": 43.0
+        },
+        "callback_ms": {
+          "count": 127,
+          "median": 23.0,
+          "p95": 25.750000000372523,
+          "worst": 43.20000000111759
+        },
+        "after_callback_ms": {
+          "count": 127,
+          "median": 1.5,
+          "p95": 2.3999999998137356,
+          "worst": 7.200000001117587
+        },
+        "frame_ms": {
+          "count": 127,
+          "median": 24.5,
+          "p95": 29.090000000409773,
+          "worst": 46.100000001490116
+        },
+        "worker_ms": {
+          "count": 235,
+          "median": 15.400000000372529,
+          "p95": 19.889999999105925,
+          "worst": 23.40000000037253
+        },
+        "input_interval_ms": {
+          "count": 250,
+          "median": 24.90000000037253,
+          "p95": 28.37000000067053,
+          "worst": 45.80000000074506
+        }
+      },
+      "br-60": {
+        "sent": 251,
+        "completed": 45,
+        "cancelled": 206,
+        "superseded": 43,
+        "discarded": 93,
+        "opportunities": 2,
+        "changed16f": 2,
+        "changedBoth": 2,
+        "elapsed_ms": 4192.4000000003725,
+        "fps": 0.4770537162484072,
+        "overlapping_tasks": 1,
+        "nonoverlap_changes": 0,
+        "nonoverlap_fps": 0.0,
+        "slowest": {
+          "key": "br-7",
+          "id": 1575,
+          "met": 1.625,
+          "br": 0.007,
+          "start": 47199.39999999851,
+          "readyMs": 22.600000001490116,
+          "workerMs": 12.700000001117587,
+          "checksum": "6b088ca65cedbe41d31e2eaae268312b55c355f759c75d58130ef7f489554036",
+          "rafMs": 22.90000000037253,
+          "frameMs": 26.800000000745058,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 2,
+          "median": 21.950000000186265,
+          "p95": 22.53500000135973,
+          "worst": 22.600000001490116
+        },
+        "callback_ms": {
+          "count": 2,
+          "median": 22.649999999441206,
+          "p95": 22.875000000279396,
+          "worst": 22.90000000037253
+        },
+        "after_callback_ms": {
+          "count": 2,
+          "median": 3.8500000005587935,
+          "p95": 3.8950000003911556,
+          "worst": 3.900000000372529
+        },
+        "frame_ms": {
+          "count": 2,
+          "median": 26.5,
+          "p95": 26.770000000670553,
+          "worst": 26.800000000745058
+        },
+        "worker_ms": {
+          "count": 45,
+          "median": 14.5,
+          "p95": 15.880000000074505,
+          "worst": 16.199999999254942
+        },
+        "input_interval_ms": {
+          "count": 250,
+          "median": 16.65000000037253,
+          "p95": 20.5,
+          "worst": 32.59999999962747
+        }
+      }
+    }
+  },
+  "webgl": {
+    "chromium": "156.0.8078.79",
+    "traceSha256": "d07f7c0d543b36e370a778d9e276c7d568686a690d2d0b7abe91f861779bce40",
+    "groups": {
+      "met-serial": {
+        "sent": 201,
+        "completed": 201,
+        "cancelled": 0,
+        "superseded": 0,
+        "discarded": 0,
+        "opportunities": 201,
+        "changed16f": 201,
+        "changedBoth": 201,
+        "elapsed_ms": 7326.4000000003725,
+        "fps": 27.435029482418347,
+        "overlapping_tasks": 0,
+        "nonoverlap_changes": 201,
+        "nonoverlap_fps": 27.435029482418347,
+        "slowest": {
+          "key": "met-369",
+          "id": 73,
+          "met": 1.845,
+          "br": 0,
+          "start": 3926,
+          "readyMs": 78.70000000111759,
+          "workerMs": 14.299999998882413,
+          "checksum": "0a6e0df42d7a4238af9de7cfe74d8a6b24bfb18bd64e8846cccbe24ac06cc04a",
+          "rafMs": 79.90000000037253,
+          "frameMs": 84.80000000074506,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 201,
+          "median": 29.199999999254942,
+          "p95": 44.29999999888241,
+          "worst": 78.70000000111759
+        },
+        "callback_ms": {
+          "count": 201,
+          "median": 31.800000000745058,
+          "p95": 48.5,
+          "worst": 79.90000000037253
+        },
+        "after_callback_ms": {
+          "count": 201,
+          "median": 1.700000001117587,
+          "p95": 2.700000001117587,
+          "worst": 8.900000000372529
+        },
+        "frame_ms": {
+          "count": 201,
+          "median": 33.69999999925494,
+          "p95": 50.0,
+          "worst": 84.80000000074506
+        },
+        "worker_ms": {
+          "count": 201,
+          "median": 21.699999999254942,
+          "p95": 35.59999999962747,
+          "worst": 45.899999998509884
+        },
+        "input_interval_ms": {
+          "count": 200,
+          "median": 33.75,
+          "p95": 50.109999999683346,
+          "worst": 85.0
+        }
+      },
+      "met-30": {
+        "sent": 201,
+        "completed": 187,
+        "cancelled": 14,
+        "superseded": 122,
+        "discarded": 3,
+        "opportunities": 65,
+        "changed16f": 65,
+        "changedBoth": 65,
+        "elapsed_ms": 6690.89999999851,
+        "fps": 9.714687112348784,
+        "overlapping_tasks": 9,
+        "nonoverlap_changes": 56,
+        "nonoverlap_fps": 8.36957658910049,
+        "slowest": {
+          "key": "met-386",
+          "id": 292,
+          "met": 1.93,
+          "br": 0,
+          "start": 11856.400000000373,
+          "readyMs": 70.59999999962747,
+          "workerMs": 21.300000000745058,
+          "checksum": "4372d11ca94987d126e64f61991c3f47e40c77afb975a860fb26dbaeb4741a98",
+          "rafMs": 70.80000000074506,
+          "frameMs": 73.59999999962747,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 65,
+          "median": 22.59999999962747,
+          "p95": 36.08000000081956,
+          "worst": 70.59999999962747
+        },
+        "callback_ms": {
+          "count": 65,
+          "median": 22.800000000745058,
+          "p95": 37.600000000372525,
+          "worst": 70.80000000074506
+        },
+        "after_callback_ms": {
+          "count": 65,
+          "median": 1.599999999627471,
+          "p95": 4.4800000011920895,
+          "worst": 10.600000001490116
+        },
+        "frame_ms": {
+          "count": 65,
+          "median": 24.40000000037253,
+          "p95": 44.980000000819544,
+          "worst": 73.59999999962747
+        },
+        "worker_ms": {
+          "count": 187,
+          "median": 18.59999999962747,
+          "p95": 27.23999999910593,
+          "worst": 32.90000000037253
+        },
+        "input_interval_ms": {
+          "count": 200,
+          "median": 33.5,
+          "p95": 36.04999999999998,
+          "worst": 73.0
+        }
+      },
+      "met-40": {
+        "sent": 201,
+        "completed": 119,
+        "cancelled": 82,
+        "superseded": 36,
+        "discarded": 29,
+        "opportunities": 83,
+        "changed16f": 83,
+        "changedBoth": 83,
+        "elapsed_ms": 5060.4000000003725,
+        "fps": 16.401865465179412,
+        "overlapping_tasks": 38,
+        "nonoverlap_changes": 45,
+        "nonoverlap_fps": 8.892577661844259,
+        "slowest": {
+          "key": "met-500",
+          "id": 608,
+          "met": 2.5,
+          "br": 0,
+          "start": 20843.200000001118,
+          "readyMs": 50.5,
+          "workerMs": 32.79999999888241,
+          "checksum": "a8e0ffc8ca4d1db8c31d76ce54a145d5ce156a7c81a5bcdbd67674807de0110f",
+          "rafMs": 50.69999999925494,
+          "frameMs": 52.90000000037253,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 83,
+          "median": 23.5,
+          "p95": 41.94999999944118,
+          "worst": 50.5
+        },
+        "callback_ms": {
+          "count": 83,
+          "median": 24.40000000037253,
+          "p95": 42.07999999914316,
+          "worst": 50.69999999925494
+        },
+        "after_callback_ms": {
+          "count": 83,
+          "median": 1.900000000372529,
+          "p95": 6.949999999999996,
+          "worst": 12.299999998882413
+        },
+        "frame_ms": {
+          "count": 83,
+          "median": 26.0,
+          "p95": 45.2300000006333,
+          "worst": 52.90000000037253
+        },
+        "worker_ms": {
+          "count": 119,
+          "median": 17.799999998882413,
+          "p95": 21.90000000037253,
+          "worst": 32.79999999888241
+        },
+        "input_interval_ms": {
+          "count": 200,
+          "median": 24.800000000745058,
+          "p95": 35.470000000298,
+          "worst": 47.30000000074506
+        }
+      },
+      "met-60": {
+        "sent": 201,
+        "completed": 52,
+        "cancelled": 149,
+        "superseded": 7,
+        "discarded": 64,
+        "opportunities": 45,
+        "changed16f": 45,
+        "changedBoth": 45,
+        "elapsed_ms": 3373.2000000011176,
+        "fps": 13.340448239056412,
+        "overlapping_tasks": 42,
+        "nonoverlap_changes": 3,
+        "nonoverlap_fps": 0.8893632159370942,
+        "slowest": {
+          "key": "met-500",
+          "id": 810,
+          "met": 2.5,
+          "br": 0,
+          "start": 24393.200000001118,
+          "readyMs": 27.199999999254942,
+          "workerMs": 17.699999999254942,
+          "checksum": "a8e0ffc8ca4d1db8c31d76ce54a145d5ce156a7c81a5bcdbd67674807de0110f",
+          "rafMs": 30.699999999254942,
+          "frameMs": 37.29999999888241,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 45,
+          "median": 18.199999999254942,
+          "p95": 24.579999999701975,
+          "worst": 27.199999999254942
+        },
+        "callback_ms": {
+          "count": 45,
+          "median": 18.200000001117587,
+          "p95": 24.759999999031425,
+          "worst": 30.699999999254942
+        },
+        "after_callback_ms": {
+          "count": 45,
+          "median": 2.0,
+          "p95": 6.76000000052154,
+          "worst": 9.5
+        },
+        "frame_ms": {
+          "count": 45,
+          "median": 20.700000001117587,
+          "p95": 27.840000000223515,
+          "worst": 37.29999999888241
+        },
+        "worker_ms": {
+          "count": 52,
+          "median": 14.5,
+          "p95": 16.094999999459827,
+          "worst": 18.5
+        },
+        "input_interval_ms": {
+          "count": 200,
+          "median": 16.600000001490116,
+          "p95": 22.63000000137835,
+          "worst": 28.09999999962747
+        }
+      },
+      "br-serial": {
+        "sent": 251,
+        "completed": 251,
+        "cancelled": 0,
+        "superseded": 0,
+        "discarded": 0,
+        "opportunities": 251,
+        "changed16f": 251,
+        "changedBoth": 251,
+        "elapsed_ms": 9219.799999998882,
+        "fps": 27.224017874577587,
+        "overlapping_tasks": 0,
+        "nonoverlap_changes": 251,
+        "nonoverlap_fps": 27.224017874577587,
+        "slowest": {
+          "key": "br-95",
+          "id": 907,
+          "met": 1.625,
+          "br": 0.095,
+          "start": 27859.5,
+          "readyMs": 158,
+          "workerMs": 19.800000000745058,
+          "checksum": "4bf1340bb41eafffccd03f3518e513a812ed817be9fd7759a97d9045bb9cbce3",
+          "rafMs": 158.10000000149012,
+          "frameMs": 159.80000000074506,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 251,
+          "median": 28.800000000745058,
+          "p95": 44.299999999813735,
+          "worst": 158.0
+        },
+        "callback_ms": {
+          "count": 251,
+          "median": 32.20000000111759,
+          "p95": 48.69999999925494,
+          "worst": 158.10000000149012
+        },
+        "after_callback_ms": {
+          "count": 251,
+          "median": 1.599999999627471,
+          "p95": 3.75,
+          "worst": 11.900000000372529
+        },
+        "frame_ms": {
+          "count": 251,
+          "median": 34.0,
+          "p95": 50.5,
+          "worst": 159.80000000074506
+        },
+        "worker_ms": {
+          "count": 251,
+          "median": 23.199999999254942,
+          "p95": 31.899999999441206,
+          "worst": 59.19999999925494
+        },
+        "input_interval_ms": {
+          "count": 250,
+          "median": 34.10000000055879,
+          "p95": 50.7550000000745,
+          "worst": 159.90000000037253
+        }
+      },
+      "br-30": {
+        "sent": 251,
+        "completed": 237,
+        "cancelled": 14,
+        "superseded": 51,
+        "discarded": 5,
+        "opportunities": 186,
+        "changed16f": 186,
+        "changedBoth": 186,
+        "elapsed_ms": 8383.5,
+        "fps": 22.186437645374845,
+        "overlapping_tasks": 28,
+        "nonoverlap_changes": 158,
+        "nonoverlap_fps": 18.846543806286157,
+        "slowest": {
+          "key": "br-250",
+          "id": 1314,
+          "met": 1.625,
+          "br": 0.25,
+          "start": 42596.800000000745,
+          "readyMs": 48.59999999962747,
+          "workerMs": 19.600000001490116,
+          "checksum": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59",
+          "rafMs": 48.69999999925494,
+          "frameMs": 50.40000000037253,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 186,
+          "median": 26.100000000558794,
+          "p95": 34.77500000037253,
+          "worst": 48.59999999962747
+        },
+        "callback_ms": {
+          "count": 186,
+          "median": 27.0,
+          "p95": 35.3249999997206,
+          "worst": 48.69999999925494
+        },
+        "after_callback_ms": {
+          "count": 186,
+          "median": 1.599999999627471,
+          "p95": 5.15000000083819,
+          "worst": 10.5
+        },
+        "frame_ms": {
+          "count": 186,
+          "median": 29.0,
+          "p95": 38.9499999997206,
+          "worst": 50.40000000037253
+        },
+        "worker_ms": {
+          "count": 237,
+          "median": 20.799999998882413,
+          "p95": 25.72000000104308,
+          "worst": 31.90000000037253
+        },
+        "input_interval_ms": {
+          "count": 250,
+          "median": 33.5,
+          "p95": 38.509999999962744,
+          "worst": 46.29999999888241
+        }
+      },
+      "br-40": {
+        "sent": 251,
+        "completed": 167,
+        "cancelled": 84,
+        "superseded": 79,
+        "discarded": 41,
+        "opportunities": 88,
+        "changed16f": 88,
+        "changedBoth": 88,
+        "elapsed_ms": 6289.4000000003725,
+        "fps": 13.991795719781662,
+        "overlapping_tasks": 33,
+        "nonoverlap_changes": 55,
+        "nonoverlap_fps": 8.74487232486354,
+        "slowest": {
+          "key": "br-163",
+          "id": 1479,
+          "met": 1.625,
+          "br": 0.163,
+          "start": 46896.5,
+          "readyMs": 81.70000000111759,
+          "workerMs": 16.59999999962747,
+          "checksum": "eb3b63f04ec18c6a5bb52b6e4ca5b082ab8de8d6be44752afc40288e197269e5",
+          "rafMs": 83.60000000149012,
+          "frameMs": 91.20000000111759,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 88,
+          "median": 22.0,
+          "p95": 33.959999999497086,
+          "worst": 81.70000000111759
+        },
+        "callback_ms": {
+          "count": 88,
+          "median": 22.300000000745058,
+          "p95": 34.16000000061467,
+          "worst": 83.60000000149012
+        },
+        "after_callback_ms": {
+          "count": 88,
+          "median": 1.5,
+          "p95": 6.300000000093132,
+          "worst": 7.599999999627471
+        },
+        "frame_ms": {
+          "count": 88,
+          "median": 24.0,
+          "p95": 36.755000000260765,
+          "worst": 91.20000000111759
+        },
+        "worker_ms": {
+          "count": 167,
+          "median": 17.799999998882413,
+          "p95": 22.049999999254936,
+          "worst": 24.699999999254942
+        },
+        "input_interval_ms": {
+          "count": 250,
+          "median": 24.850000000558794,
+          "p95": 32.35499999951571,
+          "worst": 88.10000000149012
+        }
+      },
+      "br-60": {
+        "sent": 251,
+        "completed": 64,
+        "cancelled": 187,
+        "superseded": 62,
+        "discarded": 70,
+        "opportunities": 2,
+        "changed16f": 2,
+        "changedBoth": 2,
+        "elapsed_ms": 4199.5999999996275,
+        "fps": 0.47623583198404074,
+        "overlapping_tasks": 1,
+        "nonoverlap_changes": 0,
+        "nonoverlap_fps": 0.0,
+        "slowest": {
+          "key": "br-250",
+          "id": 1818,
+          "met": 1.625,
+          "br": 0.25,
+          "start": 53414.10000000149,
+          "readyMs": 19.59999999962747,
+          "workerMs": 14.300000000745058,
+          "checksum": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59",
+          "rafMs": 29.199999999254942,
+          "frameMs": 33.09999999962747,
+          "stored": true,
+          "coarse": true
+        },
+        "ready_ms": {
+          "count": 2,
+          "median": 22.59999999962747,
+          "p95": 25.29999999962747,
+          "worst": 25.59999999962747
+        },
+        "callback_ms": {
+          "count": 2,
+          "median": 27.499999999068677,
+          "p95": 29.029999999236317,
+          "worst": 29.199999999254942
+        },
+        "after_callback_ms": {
+          "count": 2,
+          "median": 3.050000000745058,
+          "p95": 3.815000000409782,
+          "worst": 3.900000000372529
+        },
+        "frame_ms": {
+          "count": 2,
+          "median": 30.549999999813735,
+          "p95": 32.8449999996461,
+          "worst": 33.09999999962747
+        },
+        "worker_ms": {
+          "count": 64,
+          "median": 14.850000000558794,
+          "p95": 16.0,
+          "worst": 16.59999999962747
+        },
+        "input_interval_ms": {
+          "count": 250,
+          "median": 16.5,
+          "p95": 24.67500000037252,
+          "worst": 29.300000000745058
+        }
+      }
+    }
+  }
+}

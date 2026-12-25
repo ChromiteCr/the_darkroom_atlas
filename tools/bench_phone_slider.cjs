@@ -89,11 +89,13 @@ async function sweep({axis,hz,smoke}) {
       capture();
       if (failure) throw failure;
       const visible=current, row=rows[visible.id-first];
+      const callback=performance.now();
       const stamp=await afterRender();
       // A draw replaced even before the end-of-frame task is conservatively
       // classified as superseded. Timing includes the end-of-frame task.
       if (source.visible!==visible.id) continue;
       last=visible.id;
+      row.rafMs=callback-row.start;
       row.frameMs=stamp-row.start;
       Object.assign(row,compare(visible.lut,previous));
       previous=visible.lut;

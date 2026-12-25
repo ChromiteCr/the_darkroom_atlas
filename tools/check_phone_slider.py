@@ -46,7 +46,7 @@ def trace(group, pairs, records, images):
     previous = strict_previous = images[keys[-1]]
     completed = stored = changed = 0
     overlaps = settled = 0
-    frames, requested, workers = [], [], []
+    frames, requested, workers, ready, callback, after = [], [], [], [], [], []
     for i, r in enumerate(rows):
         key = r["key"]
         if (
@@ -65,15 +65,19 @@ def trace(group, pairs, records, images):
             completed += 1
             workers.append(r["workerMs"])
         if "frameMs" not in r:
-            if "stored" in r or "coarse" in r:
+            if any(k in r for k in ("stored", "coarse", "rafMs")):
                 raise ValueError("changed image without a frame")
             continue
         if (
             "checksum" not in r
-            or not 0 <= r["readyMs"] <= r["frameMs"]
+            or not 0 <= r["readyMs"] <= r["rafMs"] <= r["frameMs"]
+            or (i + 1 < len(rows) and r["start"] + r["rafMs"] > rows[i + 1]["start"] + 1e-6)
             or r["start"] - start + r["frameMs"] > elapsed + 1e-6
         ):
             raise ValueError("frame without completed result")
+        ready.append(r["readyMs"])
+        callback.append(r["rafMs"])
+        after.append(r["frameMs"] - r["rafMs"])
         frames.append(r["frameMs"])
         current = images[key]
         delta = [not np.array_equal(a, b) for a, b in zip(previous, current, strict=True)]
@@ -118,6 +122,9 @@ def trace(group, pairs, records, images):
         "nonoverlap_changes": settled,
         "nonoverlap_fps": 1000 * settled / elapsed,
         "slowest": max((r for r in rows if "frameMs" in r), key=lambda row: row["frameMs"]),
+        "ready_ms": timings(ready),
+        "callback_ms": timings(callback),
+        "after_callback_ms": timings(after),
         "frame_ms": timings(frames),
         "worker_ms": timings(workers),
         "input_interval_ms": timings(np.diff(requested)),

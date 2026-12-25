@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from tools.check_phone_editor import decode, gray8_limit
-from tools.check_phone_slider import plan, trace
-from tools.phone_photo_reference import PLAN
+from tools.check_phone_slider import SEED, plan, trace
+from tools.phone_photo_reference import PLAN, sha
 
 
 def test_8bit_bound_compares_all_possible_grayscale_outputs():
@@ -59,7 +59,7 @@ def test_cancelled_superseded_and_repeated_frames_do_not_inflate_fps():
     for i in range(1, 5):
         rows[i].update(checksum=keys[i], workerMs=9, readyMs=15)
         if i > 1:
-            rows[i].update(frameMs=23, stored=True, coarse=i != 3)
+            rows[i].update(rafMs=19, frameMs=23, stored=True, coarse=i != 3)
     result = trace(group, pairs, records, images)
     assert result["sent"] == 5 and result["completed"] == 4
     assert result["cancelled"] == result["superseded"] == 1
@@ -95,3 +95,79 @@ def test_cancelled_superseded_and_repeated_frames_do_not_inflate_fps():
         items[index] = {**rows[index], **patch}
         with pytest.raises(ValueError, match=message):
             trace({**group, "rows": items}, pairs, records, images)
+
+
+def test_recorded_sweep_keeps_all_requests_and_independent_probes():
+    report = json.loads(PLAN.with_name("editor-sliders-v4.json").read_bytes())
+    main = json.loads(PLAN.with_name("editor-results-v4.json").read_bytes())
+    assert report["seed"] == SEED
+    assert main["drawSha256"] == sha(PLAN.read_bytes())
+    assert report["manifestSha256"] == json.loads(PLAN.read_bytes())["files"]["phone.json"]
+    assert report["editorSha256"] == main["editorSha256"]
+    assert report["sourceSha256"] == main["sourceSha256"]
+    for stage in ("primary", "refined", "shown"):
+        num = report["numerical"][stage]
+        assert num["curves"] == 451 and num["points"] == 451 * 176
+        assert num["counts_by_seconds"]["480"] == 451
+        assert 0 < num["max"]["combined_pct"] < 1
+    assert report["numerical"]["shown"]["clip_mismatches"] == 0
+    for backend in ("cpu", "webgl"):
+        groups = report[backend]["groups"]
+        for axis, n in (("met", 201), ("br", 251)):
+            for hz in ("serial", 30, 40, 60):
+                row = groups[f"{axis}-{hz}"]
+                assert row["sent"] == row["completed"] + row["cancelled"] == n
+                assert row["completed"] == row["opportunities"] + row["superseded"]
+                assert 0 <= row["changedBoth"] <= row["changed16f"] <= row["opportunities"]
+                assert row["fps"] == 1000 * row["changedBoth"] / row["elapsed_ms"]
+                assert row["frame_ms"]["count"] == row["opportunities"]
+                assert row["slowest"]["frameMs"] == row["frame_ms"]["worst"]
+                assert 0 <= row["overlapping_tasks"] < row["opportunities"]
+                assert row["nonoverlap_changes"] <= row["opportunities"] - row["overlapping_tasks"]
+                assert row["nonoverlap_fps"] == 1000 * row["nonoverlap_changes"] / row["elapsed_ms"]
+                if hz == "serial":
+                    assert row["opportunities"] == n
+                    assert row["nonoverlap_fps"] == row["fps"]
+
+
+def test_additional_times_compare_every_available_slider_reference():
+    wider = json.loads(PLAN.with_name("editor-times-v4.json").read_bytes())
+    main = json.loads(PLAN.with_name("editor-sliders-v4.json").read_bytes())
+    assert wider["status"] == "passed" and not wider["exceptions"]
+    assert wider["pairs"] == 451
+    assert wider["seed"] == main["seed"] == SEED
+    assert wider["manifestSha256"] == main["manifestSha256"]
+    numerical = wider["numerical"]
+    for stage in ("primary", "refined"):
+        assert numerical[stage]["curves"] == 451 * 4
+        assert numerical[stage]["points"] == 451 * 4 * 176
+        assert numerical[stage]["max"]["combined_pct"] < 1
+    assert numerical["shown"]["clip_mismatches"] == 0
+    assert set(wider["by_time"]) == {"360", "480", "600", "720"}
+    for seconds, data in wider["by_time"].items():
+        assert data["shown"] + len(set(data["drafts"])) == 451
+        assert data["shown"] == numerical["shown"]["counts_by_seconds"][seconds]
+    assert not wider["by_time"]["480"]["drafts"]
+    assert wider["by_time"]["480"]["max_pct"] == main["numerical"]["shown"]["max"]["combined_pct"]
+
+
+def test_wider_replay_preserves_the_rejected_third_build():
+    old = json.loads(PLAN.with_name("editor-times-v3.json").read_bytes())
+    new = json.loads(PLAN.with_name("editor-times-v4.json").read_bytes())
+    third = json.loads(PLAN.with_name("editor-draw-v3.json").read_bytes())
+    assert old["status"] == "rejected" and old["exceptions"]
+    assert old["manifestSha256"] == third["files"]["phone.json"] != new["manifestSha256"]
+    assert old["pairs"] == new["pairs"] and old["seed"] == new["seed"]
+    for stage in ("primary", "refined"):
+        assert old["numerical"][stage] == new["numerical"][stage]
+    failures = {(r["case"], r["seconds"]): r for r in old["exceptions"]}
+    assert len(failures) == len(old["exceptions"])
+    assert ("met-388", 720) in failures
+    for (case, seconds), row in failures.items():
+        assert case in new["by_time"][str(seconds)]["drafts"]
+        assert not row["draft"] and row["clipping"]
+        for point in row["clipping"]:
+            assert (point["solverY"] >= 1) != (point["referenceY"] >= 1)
+    assert old["numerical"]["shown"]["clip_mismatches"] == sum(
+        len(r["clipping"]) for r in failures.values()
+    )
