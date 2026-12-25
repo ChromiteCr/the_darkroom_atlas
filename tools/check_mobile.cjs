@@ -13,14 +13,17 @@ async function test(browser, cpu, html, custom, photo, output) {
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   if (cpu) {
-    await page.evaluate(() => {
+    await page.addInitScript(() => {
       const get = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function(kind,...args) {
         return kind === "webgl2" ? null : get.call(this,kind,...args);
       };
     });
   }
-  await page.setContent(html);
+  // A synthetic secure origin supplies Web Crypto. No network requests.
+  const url = "https://offline.invalid/viewer";
+  await page.route(url, route=>route.fulfill({contentType:"text/html",body:html}));
+  await page.goto(url);
   const ready = () => page.waitForFunction(() => current && current.id === revision);
   await ready();
   const backend = cpu ? "CPU" : "WebGL 2";
@@ -85,7 +88,35 @@ async function test(browser, cpu, html, custom, photo, output) {
   await checkDraft();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth));
   assert.match(await page.innerText("#command"),/--set hydroquinone=0 --set potassium-bromide=0.25/);
-  const other = JSON.parse(fs.readFileSync(custom,"utf8"));
+  // Even a matching amount map cannot relabel a different strip.
+  const valid = JSON.parse(fs.readFileSync(custom,"utf8"));
+  const altered = structuredClone(valid);
+  altered.curves[0][2] = (altered.curves[0][1]+altered.curves[0][3])/2;
+  assert.notDeepEqual(altered,valid);
+  const off = await page.evaluate(()=>table.variants.off.curves);
+  for (const bad of [
+    {...valid,curves:off}, altered, {...valid,pH:valid.pH+0.1},
+    {...valid,integrity:undefined}, {...valid,integrity:null},
+    {...valid,integrity:{...valid.integrity,format:"atlas-strip-v0"}},
+    {...valid,integrity:{...valid.integrity,sha256:"xyz"}},
+    {...valid,solverHash:"0".repeat(64)}, {...valid,status:"verified"}
+  ]) {
+    await page.evaluate(()=>$("message").textContent="");
+    await page.setInputFiles("#curve",{
+      name:"bad.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(bad))
+    });
+    await page.waitForFunction(()=>$("message").textContent.startsWith("Recipe unchanged."));
+    await checkDraft();
+  }
+  // A valid response arriving after a refresh of the same draft is stale too.
+  await page.evaluate(async data=>{
+    const load = $("curve").onchange({target:{files:[{text:async()=>data,size:data.length}]}});
+    refresh();
+    await load;
+    if (settings.mode !== "draft") throw Error("A previous draft revision was accepted");
+  },JSON.stringify(valid));
+  await checkDraft();
+  const other = structuredClone(valid);
   other.amounts["potassium-bromide"] = 0.3;
   await page.setInputFiles("#curve",{
     name:"other.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(other))
@@ -96,11 +127,22 @@ async function test(browser, cpu, html, custom, photo, output) {
   await page.waitForFunction(()=>settings.mode==="custom");
   await compare();
   assert.equal(await page.evaluate(()=>current.amounts["potassium-bromide"]),0.25);
+  const customDownload = page.waitForEvent("download");
+  await page.click("#save");
+  const customPng = await customDownload;
+  const bytes = fs.readFileSync(await customPng.path());
+  const start = bytes.indexOf("tEXtAtlas\0");
+  assert.ok(start>4);
+  const record = JSON.parse(bytes.subarray(start+10,start+4+bytes.readUInt32BE(start-4)));
+  assert.equal(record.status,"experimental");
+  assert.deepEqual(record.strip,valid);
+  assert.deepEqual(record.amounts,valid.amounts);
+  assert.deepEqual(record.curve,valid.curves[valid.times.indexOf(record.seconds)]);
   // Deliberately finish a previous import after a newer edit.
   await page.evaluate(async () => {
     let finish;
     const pending = new Promise(resolve=>{finish=resolve;});
-    const data = JSON.stringify({...table,...settings.custom});
+    const data = JSON.stringify(settings.custom);
     const load = $("curve").onchange({target:{files:[{text:()=>pending,size:data.length}]}});
     $("remove").click();
     finish(data);
