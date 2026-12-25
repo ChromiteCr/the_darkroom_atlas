@@ -671,3 +671,67 @@ def assess_mobile_command(worksheet: Path) -> None:
     typer.echo(output)
     if not report["passed"]:
         raise typer.Exit(EXIT_PROBLEMS)
+
+
+def _ingredient_edits(changes: list[str]):
+    from darkroom_atlas.chemistry.editor import IngredientEdit
+
+    edits = []
+    for change in changes:
+        name, _, text = change.partition("=")
+        amount, separator, unit = text.partition(":")
+        try:
+            value = float(amount)
+        except ValueError as exc:
+            raise ValueError(f"expected SPECIES=AMOUNT[:UNIT], got {change!r}") from exc
+        edits.append(IngredientEdit(species=name, amount=value, unit=unit if separator else "g/L"))
+    return edits
+
+
+@app.command("developer")
+def developer_command(
+    developer: Annotated[str, typer.Argument(help="Stock developer id.")] = "d-76",
+    changes: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--set",
+            help="SPECIES=AMOUNT[:UNIT], default g/L. Set zero to remove. Repeat per species.",
+        ),
+    ] = None,
+    dilution: Annotated[str, typer.Option()] = "stock",
+    temperature: Annotated[float, typer.Option(help="Bath temperature in °C.")] = 20.0,
+    volume: Annotated[float, typer.Option(help="Final volume in L.")] = 1.0,
+    data: DataOption = None,
+) -> None:
+    """Resolve the chemistry of an edited developer and print its replayable recipe."""
+    import json
+
+    from darkroom_atlas.chemistry.editor import prepare_developer
+
+    try:
+        prepared = prepare_developer(
+            Library(data),
+            developer,
+            _ingredient_edits(changes or []),
+            dilution=dilution,
+            temperature_c=temperature,
+            volume_l=volume,
+        )
+        typer.echo(
+            json.dumps(
+                {
+                    "recipe": prepared.recipe.model_dump(mode="json"),
+                    "status": prepared.status,
+                    "warnings": prepared.warnings,
+                    "pH": prepared.solution.ph,
+                    "ionic_strength_mol_l": prepared.solution.ionic_strength,
+                    "buffer_capacity_mol_l_ph": prepared.buffer_capacity,
+                    "charge_residual_mol_l": prepared.charge_residual,
+                    "agents": prepared.kinetics.agent_ids,
+                },
+                allow_nan=False,
+                indent=2,
+            )
+        )
+    except (OSError, DataError, ValueError) as exc:
+        _fail(exc)
