@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from darkroom_atlas.chemistry.editor import MAX_WORKING_G_PER_L, DeveloperEditor
+from darkroom_atlas.data.library import Library
 from darkroom_atlas.readout.scan import SCAN_D_REF, SCAN_G_REF, SCAN_Y_REF
 
 
@@ -20,6 +22,12 @@ def write_viewer(target: Path) -> None:
     )
     scan = {"density": SCAN_D_REF, "gradient": SCAN_G_REF, "grey": SCAN_Y_REF}
     html = html.replace("ATLAS_SCAN", json.dumps(scan, allow_nan=False))
+    catalog = DeveloperEditor(Library(), "d-76").catalog
+    ingredients = {
+        key: bool(item.rates) for key, item in sorted(catalog.items()) if not item.exclusion
+    }
+    html = html.replace("ATLAS_INGREDIENTS", json.dumps(ingredients).replace("<", r"\u003c"))
+    html = html.replace("ATLAS_MAX_CONCENTRATION", str(MAX_WORKING_G_PER_L))
     html = html.replace("ATLAS_DIGEST", hashlib.sha256(table).hexdigest())
     html = html.replace("ATLAS_TABLE", table.decode().replace("<", r"\u003c"))
     target.parent.mkdir(exist_ok=True, parents=True)

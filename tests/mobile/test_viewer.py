@@ -22,6 +22,10 @@ def test_viewer_cli_bundles_complete_table_and_script(tmp_path):
     assert "fetch(" not in html
     assert "CompressionStream" in html
     assert "WebGL 2" in html
+    catalog = json.loads(html.split("const ingredients = ")[1].split(";")[0])
+    assert catalog["metol-sulfate"] and catalog["hydroquinone"]
+    assert not catalog["potassium-bromide"]
+    assert "bromide" not in catalog and "borate" not in catalog
 
 
 def test_viewer_never_overwrites_existing_files(tmp_path):

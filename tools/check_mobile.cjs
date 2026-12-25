@@ -44,6 +44,80 @@ async function test(browser, cpu, html, custom, photo, output) {
     assert.equal(error,0);
   }
   await compare();
+  await page.click("#mix summary");
+  async function setAmount(id, amount, unit="g/L") {
+    await page.selectOption("#species",id);
+    await page.selectOption("#units",unit);
+    await page.fill("#amount",String(amount));
+    await page.click("#apply");
+  }
+  await setAmount("metol-sulfate",1625,"mg/L");
+  await compare();
+  assert.equal(await page.evaluate(()=>current.amounts["metol-sulfate"]),1.625);
+  // Removing an agent after adjusting the other one must never select a stock preset.
+  await page.selectOption("#species","hydroquinone");
+  await page.click("#remove");
+  async function checkDraft() {
+    assert.ok(await page.locator("#photo").isHidden());
+    assert.ok(await page.locator("#save").isDisabled());
+    assert.equal(await page.evaluate(()=>current),null);
+  }
+  await checkDraft();
+  assert.match(await page.innerText("#command"),/--set hydroquinone=0 --set metol-sulfate=1.625/);
+  await page.click("#undo");
+  await compare();
+  await page.click("#reset");
+  await setAmount("potassium-bromide",200,"mg/L");
+  await compare();
+  assert.equal(await page.evaluate(()=>current.s.mode),"kbr");
+  await page.click("#remove");
+  await compare();
+  assert.equal(await page.evaluate(()=>current.s.mode),"grid");
+  await setAmount("hydroquinone",0);
+  await compare();
+  assert.equal(await page.evaluate(()=>current.s.mode),"off");
+  await setAmount("metol-sulfate",0);
+  await checkDraft();
+  assert.match(await page.innerText("#mixInfo"),/developing agent/);
+  assert.equal(await page.innerText("#command"),"");
+  await page.click("#undo");
+  await setAmount("potassium-bromide",250,"mg/L");
+  await checkDraft();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth));
+  assert.match(await page.innerText("#command"),/--set hydroquinone=0 --set potassium-bromide=0.25/);
+  const other = JSON.parse(fs.readFileSync(custom,"utf8"));
+  other.amounts["potassium-bromide"] = 0.3;
+  await page.setInputFiles("#curve",{
+    name:"other.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(other))
+  });
+  await page.waitForFunction(()=>$("message").textContent.includes("does not match"));
+  await checkDraft();
+  await page.setInputFiles("#curve",custom);
+  await page.waitForFunction(()=>settings.mode==="custom");
+  await compare();
+  assert.equal(await page.evaluate(()=>current.amounts["potassium-bromide"]),0.25);
+  // Deliberately finish a previous import after a newer edit.
+  await page.evaluate(async () => {
+    let finish;
+    const pending = new Promise(resolve=>{finish=resolve;});
+    const data = JSON.stringify({...table,...settings.custom});
+    const load = $("curve").onchange({target:{files:[{text:()=>pending,size:data.length}]}});
+    $("remove").click();
+    finish(data);
+    await load;
+    if (settings.mode !== "off") throw Error("A superseded import replaced the newer recipe");
+  });
+  await compare();
+  await page.click("#undo");
+  await compare();
+  await page.click("#remove");
+  await compare();
+  assert.equal(await page.evaluate(()=>current.s.mode),"off");
+  await setAmount("potassium-bromide",0.25);
+  await compare();
+  assert.equal(await page.evaluate(()=>current.s.mode),"custom");
+  await page.click("#reset");
+  await page.click("#mix summary");
   for (const key of ["off","kbr","off-m","grid"]) {
     await page.selectOption("#mode",key);
     await compare();

@@ -26,7 +26,7 @@ from darkroom_atlas.units import convert, parse_dilution
 # Engineering envelope of the D1 pilot, explained in docs/d1.5-ingredients.md.
 # Solubility in an arbitrary mixture can be much lower.
 _MAX_BASE_G_PER_L = 1200.0
-_MAX_WORKING_G_PER_L = 150.0
+MAX_WORKING_G_PER_L = 150.0
 
 
 class IngredientEdit(FrozenModel):
@@ -207,7 +207,7 @@ class DeveloperEditor:
             raise ValueError(f"expected a recipe derived from {self.parent.id!r}")
         mass = sum(c.amount for c in recipe.components)
         if mass > _MAX_BASE_G_PER_L or (
-            mass * parse_dilution(recipe.dilution) > _MAX_WORKING_G_PER_L
+            mass * parse_dilution(recipe.dilution) > MAX_WORKING_G_PER_L
         ):
             raise ValueError("total ingredient concentration exceeds the D1 pilot range")
         points = self.kfile.transport.water_viscosity.temperature.to("C")

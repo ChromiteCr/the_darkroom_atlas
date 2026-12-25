@@ -3,6 +3,8 @@ const $ = id => document.getElementById(id);
 const table = JSON.parse($("table").textContent);
 const digest = "ATLAS_DIGEST";
 const scan = ATLAS_SCAN;
+const ingredients = ATLAS_INGREDIENTS;
+const maxConcentration = ATLAS_MAX_CONCENTRATION;
 const stock = {met: 2, hq: 5, time: 1, ev: 0, mode: "grid", custom: null};
 const historyStack = [];
 let settings = stock, current, revision = 0, queued = 0, loading = 0, importing = 0;
@@ -171,6 +173,77 @@ $("file").onchange = async event => {
   } finally { if (bitmap) bitmap.close(); }
 };
 
+// A response belongs to the complete composition. Only two axes may be interpolated.
+function sameRecipe(a, b) {
+  return Object.keys(a).length === Object.keys(b).length &&
+    Object.entries(a).every(([id,v]) => b[id] === v);
+}
+function formula(s) {
+  if (s.mode === "draft") return s.draft;
+  if (s.mode === "grid") return {...table.stock,"metol-sulfate":s.met,hydroquinone:s.hq};
+  return (s.mode === "custom" ? s.custom : table.variants[s.mode]).amounts;
+}
+function formulaError(amounts) {
+  const entries = Object.entries(amounts);
+  if (!entries.every(([id,v]) => /^[a-z][a-z0-9-]+$/.test(id) &&
+      Object.hasOwn(ingredients,id) && Number.isFinite(v) && v>0)) {
+    return "Unknown ingredient or invalid concentration.";
+  }
+  if (!entries.some(([id])=>ingredients[id])) return "Add a developing agent to continue.";
+  if (entries.reduce((sum,[,v])=>sum+v,0)>maxConcentration) {
+    return "The model supports up to "+maxConcentration+" g/L total.";
+  }
+  return "";
+}
+function selectFormula(amounts) {
+  const met = amounts["metol-sulfate"], hq = amounts.hydroquinone;
+  if (met >= 1.5 && met <= 2.5 && hq >= 4 && hq <= 6 &&
+      sameRecipe(amounts,formula({mode:"grid",met,hq}))) {
+    return {mode:"grid",met,hq};
+  }
+  for (const [mode,entry] of Object.entries(table.variants)) {
+    if (sameRecipe(amounts,entry.amounts)) return {mode};
+  }
+  if (settings.custom && sameRecipe(amounts,settings.custom.amounts)) return {mode:"custom"};
+  return {mode:"draft",draft:amounts};
+}
+function solveCommand(amounts) {
+  const keys = [...new Set([...Object.keys(table.stock),...Object.keys(amounts)])].sort();
+  const edits = keys.filter(k=>amounts[k]!==table.stock[k]).map(k=>" --set "+k+"="+(amounts[k]||0));
+  return "uv run atlas mobile-curve --start docs/research/d1/d1-start-values.json"+
+    edits.join("")+" > curve.json";
+}
+for (const id of Object.keys(ingredients)) $("species").add(new Option(id,id));
+$("species").value = "metol-sulfate";
+let enteringAmount = false;
+function fillAmount() {
+  const value = formula(settings)[$("species").value];
+  enteringAmount = false;
+  $("amount").value = value ? value * ($("units").value==="mg/L" ? 1000 : 1) : "";
+  $("remove").disabled = !value;
+}
+$("species").onchange = fillAmount;
+$("amount").oninput = () => { enteringAmount = true; };
+$("units").onchange = () => { if (!enteringAmount) fillAmount(); };
+function editAmount(value) {
+  const id = $("species").value;
+  const amounts = {...formula(settings)};
+  if (value === 0) delete amounts[id];
+  else amounts[id] = value;
+  change(selectFormula(amounts));
+}
+$("mixForm").onsubmit = event => {
+  event.preventDefault();
+  const raw = $("amount").valueAsNumber;
+  const value = $("units").value==="mg/L" ? raw/1000 : raw;
+  if (!Number.isFinite(value) || value<0 || (raw>0 && !value)) {
+    $("mixInfo").textContent = "Enter a finite, nonnegative concentration.";
+    return;
+  }
+  editAmount(value);
+};
+$("remove").onclick = () => editAmount(0);
+
 function checkImported(data) {
   const {stock,variants,validation,grid,...required} = table;
   for (const key of Object.keys(required)) {
@@ -180,9 +253,10 @@ function checkImported(data) {
   }
   if (!Array.isArray(data.curves) || data.curves.length !== 4) throw Error("Expected four curves.");
   data.curves.forEach(validateCurve);
-  const entries = Object.entries(data.amounts || {});
-  if (!entries.length || !entries.every(([id,v]) => /^[a-z][a-z0-9-]+$/.test(id) && Number.isFinite(v) && v>0)) {
-    throw Error("Invalid recipe.");
+  const error = formulaError(data.amounts || {});
+  if (error) throw Error(error);
+  if (settings.mode === "draft" && !sameRecipe(data.amounts,settings.draft)) {
+    throw Error("Curve does not match this draft. Restore stock before loading another formula.");
   }
   return {amounts:data.amounts, curves:data.curves};
 }
@@ -224,6 +298,27 @@ function refresh() {
   for (const key of ["mode","met","hq","time","ev"]) $(key).value = s[key];
   $("met").disabled = $("hq").disabled = s.mode !== "grid";
   $("evVal").textContent = (s.ev>0?"+":"") + s.ev.toFixed(1) + " EV";
+  const mix = formula(s);
+  fillAmount();
+  $("metVal").textContent = (mix["metol-sulfate"] || 0) + " g/L";
+  $("hqVal").textContent = (mix.hydroquinone || 0) + " g/L";
+  $("recipe").textContent = Object.entries(mix).map(([k,v])=>k+"   "+v+" g/L").join("\n");
+  const draft = s.mode === "draft";
+  $("photo").hidden = $("chart").hidden = draft;
+  $("draftNote").hidden = !draft;
+  $("command").textContent = "";
+  $("mixInfo").textContent = "Set the total concentration in stock. Zero removes the ingredient.";
+  if (draft) {
+    current = null;
+    $("mix").open = true;
+    const error = formulaError(mix);
+    $("revision").textContent = "Draft " + id;
+    $("white").textContent = "Unavailable";
+    $("draftNote").textContent = error || "This formula needs a new curve before preview or export.";
+    $("mixInfo").textContent = error || "Run this in the project on a computer. If the chemistry passes, use Load curve to open curve.json.";
+    if (!error) $("command").textContent = solveCommand(mix);
+    return;
+  }
   $("revision").textContent = "Updating " + id;
   queued = requestAnimationFrame(() => {
     if (id !== revision) return;
@@ -235,9 +330,6 @@ function refresh() {
       const whiteCount = white < 0 ? 0 : src.counts[white];
       $("white").textContent = (100 * whiteCount / src.data.length).toFixed(1) + "% white";
       plot(lut);
-      $("metVal").textContent = (amounts["metol-sulfate"] || 0) + " g/L";
-      $("hqVal").textContent = (amounts.hydroquinone || 0) + " g/L";
-      $("recipe").textContent = Object.entries(amounts).map(([k,v])=>k+"   "+v+" g/L").join("\n");
       $("revision").textContent = backend + " · Edit " + id;
       current = {id, src, lut, s, amounts, curve, whiteCount};
       $("save").disabled = exporting;
@@ -261,7 +353,8 @@ for (const key of ["met","hq","ev"]) {
   const el = $(key);
   let previous = false;
   el.oninput = () => {
-    change({[key]:+el.value}, !previous);
+    const scale = key === "met" ? 200 : key === "hq" ? 100 : 10;
+    change({[key]:Math.round(+el.value * scale) / scale}, !previous);
     previous = true;
   };
   el.onchange = el.onblur = () => {previous = false;};
