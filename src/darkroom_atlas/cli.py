@@ -770,3 +770,15 @@ def mobile_curve_command(
         )
     except (OSError, ValueError, DataError, ArithmeticError, RuntimeError, KeyError) as exc:
         _fail(exc)
+
+
+@app.command("mobile-preview")
+def mobile_preview_command(output: Path) -> None:
+    """Create a standalone experimental Tri-X editor as a new HTML file."""
+    from darkroom_atlas.mobile.viewer import write_viewer
+
+    try:
+        write_viewer(output)
+    except (OSError, ValueError) as exc:
+        _fail(exc)
+    typer.echo(f"Experimental preview saved to {output}")

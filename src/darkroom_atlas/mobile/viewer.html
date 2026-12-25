@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:">
+<title>Tri-X 400 · The Darkroom Atlas</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#f1f0e9;--muted:#b4b5ac;--orange:#ffad6a;--line:#41413e;--board:#222321}
+body{margin:0;background:#141513;color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header,main,footer{max-width:1330px;margin:auto;padding:0 clamp(14px,4vw,54px)}
+header,.row,.line{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:76px;font-weight:600}
+header svg{vertical-align:middle;margin-right:8px}
+small,.tag,output,.fine{font:12px/1.5 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.tag{text-transform:uppercase;color:var(--orange);letter-spacing:.09em}
+main{display:grid;grid-template-columns:minmax(0,1fr) 355px;gap:20px}
+figure,section{margin:0;padding:20px;background:var(--board);border-radius:12px}
+figure{display:flex;flex-direction:column;gap:18px}
+.stage{background:#0b0c0b;display:flex;align-items:center;justify-content:center;flex:1;min-height:300px;overflow:hidden;border-radius:4px}
+#photo{display:block;max-width:100%;max-height:64vh;object-fit:contain}
+button,.button,select,summary{font:inherit;cursor:pointer}
+button,.button,select{display:inline-flex;justify-content:center;align-items:center;min-height:40px;padding:7px 13px;background:#31322f;border:1px solid #53534b;border-radius:7px;color:var(--ink);font-size:14px}
+button:hover,.button:hover,select:hover{border-color:var(--orange)}
+button:disabled{opacity:.52;cursor:default}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+label:focus-within,button:focus-visible,select:focus-visible{outline:2px solid var(--orange);outline-offset:3px}
+#save{width:100%;font-weight:650;background:var(--orange);color:#191915;border:0;margin-top:10px;min-height:48px}
+input[type=range]{width:100%;accent-color:var(--orange);margin:4px 0;height:28px;cursor:ew-resize}
+input:disabled{opacity:.4}
+h1{font:normal 34px/1.16 Georgia,serif;letter-spacing:-.8px;margin:7px 0 4px}
+h2{font-size:15px;font-weight:600;margin:0}
+p{margin:8px 0;color:var(--muted)}
+output{color:var(--orange);font-size:14px}
+small,.fine{color:var(--muted)}
+section>div+div{margin-top:14px}
+.line{border-top:1px solid var(--line);padding:14px 0 0}
+select{width:100%;margin-top:7px}
+#message{min-height:22px;font-size:13px;overflow-wrap:anywhere}
+#name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:60%}
+#recipe{white-space:pre-line;overflow-wrap:anywhere}
+#chart{width:100%;height:64px;display:block;margin-top:10px}
+footer{padding-top:18px;padding-bottom:28px;color:var(--muted);font-size:13px}
+summary{color:var(--muted);font-size:13px;padding-top:8px}
+@media(max-width:840px){
+ main{grid-template-columns:1fr;gap:10px}
+ header{height:58px;font-size:14px}
+ header .tag{font-size:10px}
+ figure{padding:12px;gap:10px}
+ section{padding:16px}
+ .stage{min-height:160px;height:34vh;flex:none}
+ #photo{max-height:34vh}
+ h1{font-size:28px}
+ section>div+div{margin-top:10px}
+ .line{padding-top:10px}
+}
+</style>
+</head>
+<body>
+<header><span><svg width="27" height="27" viewBox="0 0 30 30" fill="none" aria-hidden="true"><rect x="2" y="2" width="26" height="26" rx="5" stroke="#ffad6a" stroke-width="2"/><circle cx="15" cy="15" r="8" stroke="#ffad6a" stroke-width="2"/><path d="M15 7a8 8 0 0 0 0 16Z" fill="#ffad6a"/></svg>The Darkroom Atlas</span><span class="tag">Experimental</span></header>
+<main>
+<figure>
+<div class="row"><span id="name">Exposure test chart</span><label class="button">Open photo<input id="file" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
+<div class="stage"><canvas id="photo" aria-label="Monochrome scan preview"></canvas></div>
+<figcaption class="row"><small id="size"></small><small id="revision"></small></figcaption>
+</figure>
+<section>
+<div class="row"><div><span class="tag">35 mm · 20 °C</span><h1>Tri-X 400</h1></div><button id="undo" disabled>Undo</button></div>
+<div class="line"><h2>Developer</h2><label class="button">Load curve<input type="file" id="curve" accept=".json,application/json"></label></div>
+<select id="mode" aria-label="Formula">
+<option value="grid">D-76 · Adjust concentrations</option>
+<option value="off">D-76 · Remove hydroquinone</option>
+<option value="off-m">D-76 · Remove Metol</option>
+<option value="kbr">D-76 · Add 0.2 g/L KBr</option>
+</select>
+<div><div class="row"><label for="met">Metol sulfate</label><output id="metVal"></output></div>
+<input type="range" id="met" min="1.5" max="2.5" step=".005" value="2"></div>
+<div><div class="row"><label for="hq">Hydroquinone</label><output id="hqVal"></output></div>
+<input type="range" id="hq" min="4" max="6" step=".01" value="5"></div>
+<div class="line"><label for="time">Development</label><select style="width:auto;margin:0" id="time"><option value="0">6 min</option><option value="1" selected>8 min</option><option value="2">10 min</option><option value="3">12 min</option></select></div>
+<div><div class="row"><label for="ev">Exposure</label><output id="evVal"></output></div>
+<input type="range" id="ev" min="-3" max="3" step=".1" value="0"></div>
+<div class="line"><div><small>Scan response</small><br><small id="white"></small></div><button id="reset">Restore stock</button></div>
+<canvas id="chart" width="640" height="128" aria-label="Linear scan response against exposure"></canvas>
+<details><summary>Show working formula and limits</summary><p id="recipe" class="fine"></p><p>Each addition or removal preset starts from stock. Load an Atlas curve for another composition.</p></details>
+<button id="save">Export experimental PNG</button>
+<p id="message" role="status" aria-live="polite">16-bit monochrome · Recipe embedded</p>
+</section>
+</main>
+<footer>Local processing only. This preview applies simulated strip tones to sRGB luminance. White indicates the share of full-resolution pixels at maximum output. Lower exposure to retain more highlights. Spatial diffusion, grain and scene spectra are excluded. Physical accuracy and phone performance remain unverified.</footer>
+<script id="table" type="application/json">ATLAS_TABLE</script>
+<script>
+/* ATLAS_SCRIPT */
+</script>
+</body>
+</html>
