@@ -22,6 +22,10 @@ def test_viewer_cli_bundles_complete_table_and_script(tmp_path):
     assert "fetch(" not in html
     assert "CompressionStream" in html
     assert "WebGL 2" in html
+    catalog = json.loads(html.split("const ingredients = ")[1].split(";")[0])
+    assert catalog["metol-sulfate"] and catalog["hydroquinone"]
+    assert not catalog["potassium-bromide"]
+    assert "bromide" not in catalog and "borate" not in catalog
 
 
 def test_viewer_never_overwrites_existing_files(tmp_path):
@@ -75,3 +79,61 @@ def test_javascript_response_matches_reference_scan(tmp_path):
     linear = np.minimum(1, scan_inversion(density, table["base"]))
     srgb = np.where(linear <= 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
     np.testing.assert_allclose(actual, np.rint(65535 * srgb), atol=1, rtol=0)
+
+
+@pytest.mark.slow
+def test_host_strip_integrity_in_offline_script(tmp_path, packaged_root):
+    """A valid direct strip must survive Python -> JSON -> browser -> JSON."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("requires Node with Web Crypto")
+    start = Path(__file__).resolve().parents[2] / "docs/research/d1/d1-start-values.json"
+    result = CliRunner().invoke(
+        app,
+        [
+            "mobile-curve",
+            "--data",
+            str(packaged_root),
+            "--start",
+            str(start),
+            "--set",
+            "hydroquinone=0.25",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    path = tmp_path / "viewer.html"
+    write_viewer(path)
+    html = path.read_text(encoding="utf-8")
+    raw = html.split('<script id="table" type="application/json">')[1].split("</script>")[0]
+    js = html.split("<script>")[1].split("</script>")[0]
+    script = (
+        'const assert = require("node:assert/strict");\n'
+        f"const table={raw}, valid={result.stdout.strip()};\n"
+        + js[js.index("const ingredients = ") : js.index("const stock = ")]
+        + js[js.index("function validateCurve") : js.index("const srgb = ")]
+        + js[js.index("function sameRecipe") : js.index("function selectFormula")]
+        + js[js.index("function hex(") : js.index('$("curve").onchange')]
+        + """
+        const encode = s => new TextEncoder().encode(s);
+        const settings = {mode:"draft",draft:{...table.stock,hydroquinone:0.25}};
+        (async()=>{
+          const {stock,variants,validation,grid,...meta} = table;
+          const fake = {...meta,amounts:settings.draft,curves:variants.off.curves};
+          await assert.rejects(checkImported(fake));
+          await assert.rejects(checkImported({...valid,curves:variants.off.curves}),/checksum/);
+          await assert.rejects(checkImported({...valid,exposureHash:"stale"}),/metadata/);
+          await assert.rejects(checkImported({...valid,integrity:{}}),/integrity/);
+          const reversed = Object.fromEntries(Object.entries(valid).reverse());
+          const accepted = await checkImported(reversed);
+          assert.deepEqual(JSON.parse(JSON.stringify(accepted)),valid);
+          assert.ok(Object.isFrozen(accepted.curves[0]));
+          settings.draft.hydroquinone = 0.5;
+          await assert.rejects(checkImported(valid),/draft/);
+          await assert.rejects(checkImported({...valid,amounts:settings.draft}),/checksum/);
+        })().catch(err=>{console.error(err);process.exitCode=1;});
+        """
+    )
+    subprocess.run([node, "-"], input=script, text=True, check=True)

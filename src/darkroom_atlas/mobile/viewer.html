@@ -8,6 +8,7 @@
 <title>Tri-X 400 · The Darkroom Atlas</title>
 <style>
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 :root{--ink:#f1f0e9;--muted:#b4b5ac;--orange:#ffad6a;--line:#41413e;--board:#222321}
 body{margin:0;background:#141513;color:var(--ink);font:15px/1.45 system-ui,sans-serif}
 header,main,footer{max-width:1330px;margin:auto;padding:0 clamp(14px,4vw,54px)}
@@ -41,11 +42,19 @@ select{width:100%;margin-top:7px}
 #message{min-height:22px;font-size:13px;overflow-wrap:anywhere}
 #name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:60%}
 #recipe{white-space:pre-line;overflow-wrap:anywhere}
+#mix[open]{margin:10px 0 14px}
+#mix summary{color:var(--orange);font-size:14px}
+#mix .row{margin-top:9px;gap:8px}
+#mix .row>*{flex:1;min-width:0;margin:0}
+#amount{background:#141513;color:var(--ink);border:1px solid #53534b;border-radius:7px;padding:8px;font:16px ui-monospace,monospace}
+#mixInfo,#command,#draftNote{overflow-wrap:anywhere;user-select:text}
+#command{display:block;white-space:pre-wrap;font-size:12px;margin-top:6px}
+#draftNote{max-width:32ch;padding:16px;text-align:center}
 #chart{width:100%;height:64px;display:block;margin-top:10px}
 footer{padding-top:18px;padding-bottom:28px;color:var(--muted);font-size:13px}
 summary{color:var(--muted);font-size:13px;padding-top:8px}
 @media(max-width:840px){
- main{grid-template-columns:1fr;gap:10px}
+ main{grid-template-columns:minmax(0,1fr);gap:10px}
  header{height:58px;font-size:14px}
  header .tag{font-size:10px}
  figure{padding:12px;gap:10px}
@@ -63,7 +72,7 @@ summary{color:var(--muted);font-size:13px;padding-top:8px}
 <main>
 <figure>
 <div class="row"><span id="name">Exposure test chart</span><label class="button">Open photo<input id="file" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
-<div class="stage"><canvas id="photo" aria-label="Monochrome scan preview"></canvas></div>
+<div class="stage"><canvas id="photo" aria-label="Monochrome scan preview"></canvas><p id="draftNote" hidden></p></div>
 <figcaption class="row"><small id="size"></small><small id="revision"></small></figcaption>
 </figure>
 <section>
@@ -74,11 +83,24 @@ summary{color:var(--muted);font-size:13px;padding-top:8px}
 <option value="off">D-76 · Remove hydroquinone</option>
 <option value="off-m">D-76 · Remove Metol</option>
 <option value="kbr">D-76 · Add 0.2 g/L KBr</option>
+<option value="draft" hidden disabled>Custom formula · No curve</option>
 </select>
+<details id="mix"><summary>Edit ingredients</summary>
+<form id="mixForm">
+<select id="species" aria-label="Ingredient"></select>
+<div class="row">
+<input id="amount" type="number" required min="0" step="any" inputmode="decimal" aria-label="Concentration">
+<select id="units" aria-label="Concentration units"><option>g/L</option><option>mg/L</option></select>
+</div>
+<div class="row"><button type="submit" id="apply">Apply amount</button><button type="button" id="remove">Remove</button></div>
+</form>
+<p class="fine" id="mixInfo" role="status"></p>
+<code id="command"></code>
+</details>
 <div><div class="row"><label for="met">Metol sulfate</label><output id="metVal"></output></div>
-<input type="range" id="met" min="1.5" max="2.5" step=".005" value="2"></div>
+<input type="range" id="met" min="1.5" max="2.5" step="any" value="2"></div>
 <div><div class="row"><label for="hq">Hydroquinone</label><output id="hqVal"></output></div>
-<input type="range" id="hq" min="4" max="6" step=".01" value="5"></div>
+<input type="range" id="hq" min="4" max="6" step="any" value="5"></div>
 <div class="line"><label for="time">Development</label><select style="width:auto;margin:0" id="time"><option value="0">6 min</option><option value="1" selected>8 min</option><option value="2">10 min</option><option value="3">12 min</option></select></div>
 <div><div class="row"><label for="ev">Exposure</label><output id="evVal"></output></div>
 <input type="range" id="ev" min="-3" max="3" step=".1" value="0"></div>

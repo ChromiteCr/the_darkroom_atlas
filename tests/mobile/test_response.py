@@ -121,3 +121,23 @@ def test_response_cache_canonical_edits_and_eviction(monkeypatch):
     solver.clear_responses()
     assert solver.solve(other) == again
     assert len(calls) == 13
+
+
+def test_strip_envelope_binary64_and_field_order():
+    """Independent wire vector with 20.0, a subnormal and a nested recipe."""
+    from hashlib import sha256
+
+    from darkroom_atlas.mobile.integrity import envelope
+
+    payload = {"temperature": 20.0, "amounts": {"agent": 0.25}, "curve": [5e-324]}
+    wire = (
+        b'atlas-strip-v1\n{"amounts":{"agent":d3fd0000000000000},'
+        b'"curve":[d0000000000000001],"temperature":d4034000000000000}'
+    )
+    assert envelope(payload)["integrity"] == {
+        "format": "atlas-strip-v1",
+        "sha256": sha256(wire).hexdigest(),
+    }
+    assert envelope(dict(reversed(payload.items()))) == envelope(payload)
+    with pytest.raises(ValueError):
+        envelope({"curve": [float("nan")]})

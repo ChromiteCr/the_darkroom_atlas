@@ -89,7 +89,7 @@ data/reference/<材料>/*.csv      从厂商手册数字化的参考曲线
 
 ## D1.5 移动端实验预览
 
-运行 `uv run atlas mobile-preview out/tri-x.html` 生成可离线打开的单文件编辑器。可在手机浏览器中载入照片、调整 D-76 的两种成分、切换增减成分的预设，并导出带配方记录的 16 位灰度 PNG。其他配方可用 `atlas mobile-curve` 在主机上求解后导入。操作与验证方法见 [D1.5 预览说明](docs/d1.5-preview.md)。
+运行 `uv run atlas mobile-preview out/tri-x.html` 生成可离线打开的单文件编辑器。可在手机浏览器中载入照片、调整 D-76 的两种成分、按 g/L 或 mg/L 增减其他成分，并导出带配方记录的 16 位灰度 PNG。没有对应曲线的配方会暂停预览和导出，按编辑器显示的 `atlas mobile-curve` 命令在主机上求解后即可导入。操作与验证方法见 [D1.5 预览说明](docs/d1.5-preview.md)。
 
 目前仅模拟色调，尚未加入空间扩散和颗粒，也没有完成实拍误差或手机性能验证。
 

@@ -18,6 +18,8 @@ from darkroom_atlas.calibrate.parameters import LibraryOverlay
 from darkroom_atlas.chemistry.editor import DeveloperEditor, IngredientEdit
 from darkroom_atlas.data.library import Library
 from darkroom_atlas.data.models import Agitation, Tank
+from darkroom_atlas.develop.step import PROFILE_SCHEDULES
+from darkroom_atlas.mobile.integrity import envelope, solver_hash
 from darkroom_atlas.pipeline import RunContext
 from darkroom_atlas.readout.densitometer import density_frame
 from darkroom_atlas.readout.products import scan_product
@@ -92,8 +94,18 @@ class StripSolver:
         digest = hashlib.sha256()
         for model in inputs:
             digest.update(model.model_dump_json().encode())
+        optical = hashlib.sha256()
+        for array in (self.ev, self.es):
+            optical.update(str(array.shape).encode())
+            optical.update(np.asarray(array, dtype="<f8").tobytes())
         return {
             "version": 1,
+            "solverHash": solver_hash(),
+            "exposureHash": optical.hexdigest(),
+            "schedule": list(PROFILE_SCHEDULES["calibration"]),
+            "tank": CONDITION.tank.model_dump(mode="json"),
+            "readout": "D50 scan density",
+            "units": "g/L",
             "status": "experimental",
             "film": CONDITION.material_id,
             "format": CONDITION.film_format,
@@ -111,6 +123,18 @@ class StripSolver:
             "illuminant": CONDITION.illuminant,
         }
 
+    def response(self, edits: list[IngredientEdit]) -> dict:
+        """Bind a direct solve to its own recipe, process and model."""
+        curve = self.solve(edits)
+        return envelope(
+            {
+                **self.metadata(),
+                **compact(curve),
+                "pH": curve["pH"],
+                "warning": "Experimental strip response. Mixture solubility is unverified.",
+            }
+        )
+
     def solve(self, edits: list[IngredientEdit]) -> dict:
         prepared = self.editor.prepare(edits, volume_l=CONDITION.tank.volume_ml / 1000)
         # Use the complete resolved recipe, never a parent ID or an output
@@ -118,8 +142,6 @@ class StripSolver:
         digest = hashlib.sha256()
         digest.update(json.dumps(self.metadata(), sort_keys=True, allow_nan=False).encode())
         digest.update(prepared.recipe.model_dump_json().encode())
-        digest.update(np.ascontiguousarray(self.ev))
-        digest.update(np.ascontiguousarray(self.es))
         key = digest.hexdigest()
         if key in self._responses:
             self._responses.move_to_end(key)

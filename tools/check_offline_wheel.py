@@ -68,6 +68,22 @@ def check(directory: Path) -> None:
     html = viewer.read_text(encoding="utf-8")
     if "ATLAS_SCRIPT" in html or "ATLAS_TONE" in html or table["inputHash"] not in html:
         raise ValueError("installed offline editor has incomplete runtime assets")
+    response = json.loads(
+        run(
+            atlas,
+            "mobile-curve",
+            "--start",
+            ROOT / "docs/research/d1/d1-start-values.json",
+            "--set",
+            "hydroquinone=0",
+            cwd=directory,
+        )
+    )
+    for key in table.keys() - {"grid", "stock", "validation", "variants"}:
+        if response[key] != table[key]:
+            raise ValueError(f"installed solver differs from shipped table at {key}")
+    if response["integrity"]["format"] != "atlas-strip-v1":
+        raise ValueError("installed solver omitted response integrity")
     print(f"Offline editor SHA-256 {hashlib.sha256(viewer.read_bytes()).hexdigest()}")
     result = json.loads(
         run(
