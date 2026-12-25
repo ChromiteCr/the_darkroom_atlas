@@ -56,9 +56,11 @@ async function test({page,browser,backend,open,name,info,html,pairs}) {
         throw Error("Inconsistent displayed revision "+id);
       return {id,pair:[s.met,s.br],cached:local.cached,seconds:local.record.seconds,
         checksum:local.checksum,identity:local.record.identity,refined:local.record.refined,
+        moduleName:local.record.moduleName,
         estimate:local.record.estimatePct,workerMs:local.workerMs};
     });
     assert.deepEqual(state.pair,expected);
+    assert.equal(state.moduleName,info.moduleName);
     if (cached!==undefined) assert.equal(state.cached,cached);
     trace.push({label,...state});
     return state;
@@ -88,9 +90,10 @@ async function test({page,browser,backend,open,name,info,html,pairs}) {
     assert.equal(await page.locator("#coarse").isVisible(),preview.storage==="rgba8");
     const data=await page.evaluate(()=>$("photo").toDataURL("image/png").split(",")[1]);
     fs.writeFileSync(name(label+"-preview.png"),Buffer.from(data,"base64"));
+    const record=await page.evaluate(()=>current.local.record);
     const saved=await save(page,name(label+".png"),edit);
     assert.equal(preview.revision,saved.revision);
-    exports.push({label,preview,...saved});
+    exports.push({label,preview,record,...saved});
   }
 
   const novel=pairs["joint-00"], target=pairs.requested;
@@ -268,8 +271,48 @@ async function test({page,browser,backend,open,name,info,html,pairs}) {
     assert.equal((await check("GPU loss",[2.236,.027],true)).checksum,resumed.checksum);
   }
   await pixels(page);
-  await page.setViewportSize({width:320,height:740});
-  await check("narrow phone layout",[2.236,.027]);
+  // Both paths now have a CPU surface. Lose it while a new edit is
+  // pending and require a fresh draw before re-enabling the download.
+  await page.evaluate(()=>{
+    const photo=$("photo"),ctx=photo.getContext("2d");
+    change({met:2.361});
+    ctx.isContextLost=()=>true;
+    photo.dispatchEvent(new Event("contextlost"));
+    if (current || source.visible || !$("save").disabled || !photo.hidden)
+      throw Error("Lost surface retained a visible revision");
+  });
+  await draft("CPU surface loss",/Preview surface lost/);
+  await page.evaluate(()=>{
+    const photo=$("photo");
+    delete photo.getContext("2d").isContextLost;
+    photo.dispatchEvent(new Event("contextrestored"));
+  });
+  await check("CPU surface restored",[2.361,.027],true);
+  await pixels(page);
+  await page.click("#undo");
+  assert.equal((await check("undo after CPU recovery",[2.236,.027],true)).checksum,resumed.checksum);
+  for (const [width,height] of [[390,844],[320,740]]) {
+    await page.setViewportSize({width,height});
+    await page.evaluate(async()=>{
+      $("mix").open=false;
+      const y=()=>$("met").getBoundingClientRect().top;
+      const frame=()=>new Promise(requestAnimationFrame);
+      await frame();
+      const before=y();
+      change({met:1.5,br:0});
+      if (y()!==before) throw Error("Status moved a pending slider");
+      const start=performance.now();
+      while(current?.id!==revision) {
+        await frame();
+        if (performance.now()-start>15000) throw Error("Incomplete layout check");
+      }
+      if (!current.local.record.refined || y()!==before)
+        throw Error("Refinement moved a slider");
+    });
+    await check("fixed slider "+width,[1.5,0]);
+    await page.click("#undo");
+    await check("restored layout "+width,[2.236,.027]);
+  }
   const stats=await page.evaluate(()=>phoneSolver.diagnostics());
   fs.writeFileSync(name("test.json"),JSON.stringify({...info,trace,exports,stats},null,2)+"\n");
   console.log(backend,JSON.stringify({stats,burst,exports:exports.map(r=>[r.label,r.ms,r.sha256])}));

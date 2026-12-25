@@ -12,14 +12,15 @@ async function main(){
   try {
     const wasm=fs.readFileSync(input.wasm);
     const build=new TextEncoder().encode(JSON.stringify(input.manifest));
-    const engine=await initialize({identity:await sha(build),build,wasm});
+    const engine=await initialize({identity:await sha(build),build,wasm,moduleName:input.moduleName});
     const results=[];
     for(const {vector,seconds,refined} of input.jobs){
       const start=performance.now();
       const result=await integrate(engine,vector,seconds,refined,()=>true,async()=>{});
       const ms=performance.now()-start;
       const policy=input.manifest.gate.primary ? screen(result,input.manifest.gate,refined) : {};
-      results.push({values:Array.from(result.values),indicator:result.indicator,
+      // The byte digest catches signed zero and checks all 212 fields before JSON conversion.
+      results.push({values:Array.from(result.values),bytes:await sha(result.values),indicator:result.indicator,
         exposurePct:result.exposurePct,ms,...policy});
     }
     process.stdout.write(JSON.stringify({results,memory:engine.api.memory.buffer.byteLength}));

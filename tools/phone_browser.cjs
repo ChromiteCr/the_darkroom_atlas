@@ -19,14 +19,18 @@ function forceRGBA8() {
   };
 }
 
-const plan = require("../docs/research/d1.5/editor-draw-v1.json");
-async function run(check) {
+const plan = ()=>require("../docs/research/d1.5/editor-draw-v4.json");
+const moduleName=process.argv.includes("--scalar") ? "strip.wasm" : "strip-simd.wasm";
+async function run(check, selection=plan()) {
   const [viewer, photo, out] = process.argv.slice(2);
   const html = fs.readFileSync(viewer,"utf8");
   fs.mkdirSync(out,{recursive:true});
-  for (const backend of ["cpu","webgl"]) {
+  // The standard CPU path draws on a 2D canvas but Chromium can still
+  // composite that canvas in SwiftShader. Isolate this cost separately.
+  const software=process.argv.includes("--software-compositor");
+  for (const backend of (software ? ["cpu"] : ["cpu","webgl"])) {
     const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM,
-      args:["--enable-unsafe-swiftshader","--use-angle=swiftshader"]});
+      args:software ? ["--disable-gpu"] : ["--enable-unsafe-swiftshader","--use-angle=swiftshader"]});
     try {
       const page = await browser.newPage({offline:true,acceptDownloads:true,
         serviceWorkers:"block",viewport:{width:390,height:844}});
@@ -38,6 +42,10 @@ async function run(check) {
         HTMLCanvasElement.prototype.getContext = function(kind,...args) {
           return kind==="webgl2" ? null : get.call(this,kind,...args);
         };
+      });
+      if (process.argv.includes("--scalar")) await page.addInitScript(()=>{
+        WebAssembly.validate=()=>false;
+        Object.defineProperty(Uint8Array,"fromBase64",{value:undefined});
       });
       if (process.argv.includes("--rgba8"))
         await page.addInitScript(forceRGBA8);
@@ -52,7 +60,7 @@ async function run(check) {
         await page.goto(url);
         assert.deepEqual(errors,[]);
         await ready(page);
-        assert.equal(await page.evaluate(()=>phoneSolver.identity),plan.files["phone.json"]);
+        assert.equal(await page.evaluate(()=>phoneSolver.identity),selection.files["phone.json"]);
         assert.equal(await page.evaluate(()=>navigator.onLine),false);
         const display = backend==="cpu" ? "CPU" : "WebGL 2";
         assert.ok((await page.innerText("#revision")).startsWith(display));
@@ -63,9 +71,10 @@ async function run(check) {
           {completed:0,cancelled:0,hits:0,discarded:0,active:false});
       }
       const name = key=>path.join(out,backend+"-"+key);
-      const info = {backend,chromium:browser.version(),editorSha256:sha(html),
+      const info = {backend,moduleName,chromium:browser.version(),editorSha256:sha(html),
+        compositor:software ? "disable-gpu" : "swiftshader",
         sourceSha256:sha(fs.readFileSync(photo)),requests};
-      await check({page,browser,backend,open,name,info,html,pairs:plan.metol_kbr_g_per_l});
+      await check({page,browser,backend,open,name,info,html,pairs:selection.metol_kbr_g_per_l});
       assert.deepEqual(requests,[url]);
       assert.deepEqual(errors,[]);
     } finally { await browser.close(); }
@@ -120,6 +129,7 @@ async function save(page,path,edit) {
     return {revision:id,amounts,seconds:table.times[s.time],ev:s.ev,checksum:local.checksum};
   },edit);
   const file = await download;
+  const handoffMs = performance.now()-start;
   await file.saveAs(path);
   const ms = performance.now()-start;
   assert.equal(file.suggestedFilename(),"tri-x-experimental-"+snapshot.revision+".png");
@@ -132,8 +142,12 @@ async function save(page,path,edit) {
   for (const key of ["revision","seconds","amounts","ev"]) assert.deepEqual(snapshot[key],record[key]);
   assert.deepEqual(record.curve,record.local.record.curve);
   assert.equal(record.status,"experimental");
-  assert.equal(record.local.record.identity,plan.files["phone.json"]);
-  return {...snapshot,ms,bytes:bytes.length,sha256:sha(bytes)};
+  assert.equal(record.local.record.identity,plan().files["phone.json"]);
+  assert.equal(record.local.record.moduleName,moduleName);
+  const {ingredients}=record.local.manifest;
+  assert.deepEqual(JSON.parse(record.local.record.key),[record.local.record.identity,
+    moduleName,record.seconds,ingredients.map(k=>record.amounts[k]??0)]);
+  return {...snapshot,ms,handoffMs,bytes:bytes.length,sha256:sha(bytes)};
 }
 
 module.exports={ready,pixels,save,run,forceRGBA8};

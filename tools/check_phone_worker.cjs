@@ -5,7 +5,12 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const {chromium}=require("playwright");
 
-async function check(page,html) {
+async function check(page,html,scalar) {
+  if (scalar) await page.addInitScript(()=>{
+    // Simulate an engine without Wasm SIMD or the typed base64 decoder.
+    WebAssembly.validate=()=>false;
+    Object.defineProperty(Uint8Array,"fromBase64",{value:undefined});
+  });
   const url="https://offline.invalid/strip";
   const errors=[], requests=[];
   page.on("pageerror",e=>errors.push(e.message));
@@ -57,6 +62,9 @@ async function check(page,html) {
   });
   if (!result.a) throw Error(JSON.stringify({result,errors}));
   const {a,b,adjacent,differentTime,zero,clean,uncertain,queue}=result;
+  const moduleName=scalar ? "strip.wasm" : "strip-simd.wasm";
+  assert.equal(a.record.moduleName,moduleName);
+  assert.equal(JSON.parse(a.record.key)[1],moduleName);
   assert.equal(a.cached,false);
   assert.equal(a.record.refined,false);
   assert.equal(a.record.curve.length,36);
@@ -83,9 +91,28 @@ async function check(page,html) {
     assert.deepEqual(result[k].record,a.record);
   }
   assert.equal(result.stats.cancelled,20);
+  // Damage the unused module, then the preferred one. Neither can be
+  // misreported as an unsupported browser. Restore the actual content and
+  // prove that a new verified worker can subsequently run the same recipe.
+  for (const id of ["atlas-wasm","atlas-simd"]) {
+    const check=await page.evaluate(async id=>{
+      const element=$(id), original=element.textContent;
+      const solve=()=>phoneSolver.solve(localFormula(1.625,.25),480,44);
+      element.textContent=(original.startsWith("A")?"B":"A")+original.slice(1);
+      const damaged=await solve();
+      element.textContent=original;
+      const restored=await solve();
+      phoneSolver.close();
+      return {damaged,restored};
+    },id);
+    assert.equal(check.damaged.kind,"draft");
+    assert.ok(!check.damaged.record);
+    assert.deepEqual(check.restored.record,a.record);
+    assert.equal(check.restored.cached,false);
+  }
   assert.deepEqual(requests,[url]);
   assert.deepEqual(errors,[]);
-  return {identity:a.record.identity,firstMs:a.workerMs,hitMs:b.workerMs,
+  return {identity:a.record.identity,moduleName,firstMs:a.workerMs,hitMs:b.workerMs,
     estimatePct:a.record.estimatePct,refinedPct:zero.record.estimatePct,stats:result.stats,requests};
 }
 
@@ -94,7 +121,10 @@ async function check(page,html) {
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM,
     args:["--enable-unsafe-swiftshader","--use-angle=swiftshader"]});
   try {
-    const page=await browser.newPage({offline:true,viewport:{width:390,height:844}});
-    console.log(JSON.stringify(await check(page,html),null,2));
+    for (const scalar of [false,true]) {
+      const page=await browser.newPage({offline:true,viewport:{width:390,height:844}});
+      console.log(JSON.stringify(await check(page,html,scalar),null,2));
+      await page.close();
+    }
   } finally {await browser.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;});

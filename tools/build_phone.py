@@ -17,7 +17,7 @@ import numpy as np
 from scipy.interpolate import PchipInterpolator
 
 from darkroom_atlas.mobile.response import TABLE
-from darkroom_atlas.readout.scan import SCAN_G_REF
+from darkroom_atlas.readout.scan import SCAN_D_REF, SCAN_G_REF, SCAN_Y_REF, scan_inversion
 from darkroom_atlas.validate.sensitometer import POST_STEPS
 from tools.check_exposure import javascript, relative
 from tools.check_phone_strip import compare, controls, read_controls
@@ -28,10 +28,11 @@ from tools.phone_strip import ERRORS, SOURCES, STATISTICS, Native, Result
 from tools.profile_phone_strip import PLAN
 
 MOBILE = TABLE.parent
-RECEIPT = PLAN.with_name("wasm-gate-v1.json")
+RECEIPT = PLAN.with_name("wasm-gate-v4.json")
 INPUTS = SOURCE / "fixed-film.json"
-ABI = ("strip_inputs", "strip_begin", "strip_advance", "strip_result")
+ABI = ("strip_inputs", "strip_begin", "strip_advance", "strip_consumption", "strip_result")
 ZIG = "0.14.1"
+MODULES = {"strip.wasm": (), "strip-simd.wasm": ("-msimd128",)}
 FLAGS = (
     "-target",
     "wasm32-wasi",
@@ -60,7 +61,7 @@ def encode(data):
     ).encode()
 
 
-def compile_module(directory, solver, *, native=False):
+def compile_modules(directory, solver, *, native=False):
     zig = os.environ.get("ATLAS_ZIG", "zig")
     if subprocess.check_output([zig, "version"], text=True).strip() != ZIG:
         raise ValueError(f"expected Zig {ZIG}")
@@ -72,15 +73,48 @@ def compile_module(directory, solver, *, native=False):
         generated, geometry = film_header(solver, PORTABLE, frozen=snapshot.read_bytes())
     (directory / "film.h").write_text(generated, encoding="utf-8", newline="\n")
     (directory / "model.h").write_text(header(solver), encoding="utf-8", newline="\n")
-    output = directory / "strip.wasm"
-    subprocess.run(
-        [zig, "cc", *FLAGS, "-I", directory, *(SOURCE / name for name in SOURCES), "-o", output],
-        check=True,
+    for name, extra in MODULES.items():
+        subprocess.run(
+            [
+                zig,
+                "cc",
+                *FLAGS,
+                *extra,
+                "-I",
+                directory,
+                *(SOURCE / path for path in SOURCES),
+                "-o",
+                directory / name,
+            ],
+            check=True,
+        )
+    return geometry
+
+
+def initial_gate(meta):
+    """Fix the supported exposure interval and scan before fitting any limits."""
+    return {
+        "version": 3,
+        "highlights": {
+            "limit": 0.99,
+            "cover": len(meta["logH"]),  # last positive knot, counting fog at index 0
+            "grey": SCAN_Y_REF,
+            "base": meta["base"] + SCAN_D_REF,
+            "gradient": SCAN_G_REF,
+        },
+    }
+
+
+def highlight_safe(curve, meta):
+    """Independent implementation of the 1% white guard on both attempts."""
+    full = scan_inversion(np.asarray(curve), meta["base"])
+    cover = initial_gate(meta)["highlights"]["cover"]
+    return bool(
+        full.shape == (cover + 1,) and np.all(np.isfinite(full) & (full > 0) & (full < 0.99))
     )
-    return output, geometry
 
 
-def describe(directory, solver, wasm, geometry):
+def describe(directory, solver, geometry):
     table = json.loads(TABLE.read_bytes())
     meta = solver.metadata()
     if solver.exposure_source != "frozen" or any(table.get(k) != v for k, v in meta.items()):
@@ -89,9 +123,15 @@ def describe(directory, solver, wasm, geometry):
         raise ValueError("worker must use the very same optical inputs")
     files = {
         p.name: sha256(p.read_bytes())
-        for p in (TABLE, MOBILE / "tone.js", MOBILE / "local.js", MOBILE / "worker.js", wasm)
+        for p in (
+            TABLE,
+            MOBILE / "tone.js",
+            MOBILE / "local.js",
+            MOBILE / "worker.js",
+            *(directory / name for name in MODULES),
+        )
     }
-    sources = [SOURCE / x for x in (*SOURCES, "chemistry.h", "strip.h")]
+    sources = [SOURCE / x for x in (*SOURCES, "chemistry.h", "strip.h", "moments.h")]
     sources.extend(
         [
             ROOT / "tools" / x
@@ -99,8 +139,8 @@ def describe(directory, solver, wasm, geometry):
         ]
     )
     return {
-        "version": 1,
-        "engine": "finite-strip-sbdf2-v1",
+        "version": 2,
+        "engine": "finite-strip-sbdf2-v3",
         "model": meta,
         "geometry": geometry,
         "fixedFilmSha256": sha256((directory / INPUTS.name).read_bytes()),
@@ -108,7 +148,7 @@ def describe(directory, solver, wasm, geometry):
         "ingredients": list(RECIPE),
         "statistics": list(STATISTICS),
         "errors": list(ERRORS),
-        "compiler": {"zig": ZIG, "flags": list(FLAGS)},
+        "compiler": {"zig": ZIG, "flags": {k: [*FLAGS, *v] for k, v in MODULES.items()}},
         "sourceSha256": {p.relative_to(ROOT).as_posix(): sha256(p.read_bytes()) for p in sources},
         "headerSha256": {k: sha256((directory / k).read_bytes()) for k in ("film.h", "model.h")},
         "planSha256": sha256(PLAN.read_bytes()),
@@ -121,7 +161,7 @@ def describe(directory, solver, wasm, geometry):
             "loadCm2": [1] * 36,
             "post": [[bath, seconds] for _, bath, seconds in POST_STEPS],
         },
-        "gate": {"version": 1},
+        "gate": initial_gate(meta),
     }
 
 
@@ -132,6 +172,7 @@ def run_wasm(wasm, manifest, jobs):
             {
                 "worker": str(MOBILE / "worker.js"),
                 "wasm": str(wasm),
+                "moduleName": wasm.name,
                 "manifest": manifest,
                 "jobs": jobs,
             }
@@ -140,6 +181,17 @@ def run_wasm(wasm, manifest, jobs):
         stdout=subprocess.PIPE,
     )
     return json.loads(result.stdout)
+
+
+def matched_wasm(directory, manifest, jobs):
+    """Require both modules to agree bit for bit on every complete response."""
+    scalar, paired = [run_wasm(directory / name, manifest, jobs) for name in MODULES]
+    for a, b, job in zip(scalar["results"], paired["results"], jobs, strict=True):
+        if {k: v for k, v in a.items() if k != "ms"} != {k: v for k, v in b.items() if k != "ms"}:
+            raise ValueError(f"inconsistent Wasm results at {job}")
+        a["simd_ms"] = b["ms"]
+    scalar["simd_memory"] = paired["memory"]
+    return scalar
 
 
 def leave_one_out(x, d):
@@ -161,7 +213,7 @@ def fit(rows):
     }
 
 
-def evaluate(directory, controls_dir, wasm, manifest, split):
+def evaluate(directory, controls_dir, manifest, split):
     refs = list(read_controls(controls_dir, split))
     native = Native(directory, model(), frozen=(directory / INPUTS.name).read_bytes())
     jobs = []
@@ -174,8 +226,13 @@ def evaluate(directory, controls_dir, wasm, manifest, split):
                     "refined": refined,
                 }
             )
-    response = run_wasm(wasm, manifest, jobs)
-    report = {"primary": [], "refined": [], "memory": response["memory"]}
+    response = matched_wasm(directory, manifest, jobs)
+    report = {
+        "primary": [],
+        "refined": [],
+        "memory": response["memory"],
+        "simd_memory": response["simd_memory"],
+    }
     requests, predictions = [], []
     for n, (job, result) in enumerate(zip(jobs, response["results"], strict=True)):
         ref = refs[n // 2]
@@ -205,10 +262,18 @@ def evaluate(directory, controls_dir, wasm, manifest, split):
             indicator=result["indicator"],
             leave_out_pct=error,
             ms=result["ms"],
+            simd_ms=result["simd_ms"],
             native_delta_D=float(delta),
         )
         if "accepted" in result:
-            row.update(accepted=result["accepted"], estimate_pct=result["estimatePct"])
+            safe = highlight_safe(np.roll(out.density, 1), manifest["model"])
+            if result["highlightSafe"] != safe or (
+                result["accepted"] and (not safe or row["clip_mismatches"])
+            ):
+                raise ValueError("inconsistent or unsafe clipping decision")
+            row.update(
+                accepted=result["accepted"], estimate_pct=result["estimatePct"], highlight_safe=safe
+            )
         if not row["combined_pct"] < 1:
             raise ValueError(f"unclipped numerical budget exceeded: {row}")
         report["refined" if job["refined"] else "primary"].append(row)
@@ -237,7 +302,10 @@ def derive_gate(manifest, raw):
     receipt = json.loads(raw)
     if receipt["version"] != 1 or receipt["build"] != sha256(encode(manifest)):
         raise ValueError("stale calibration, regenerate on the matching build")
-    gate = {"version": 1, "evidenceSha256": sha256(raw)}
+    initial = initial_gate(manifest["model"])
+    if manifest["gate"] != initial:
+        raise ValueError("invalid highlight rule")
+    gate = {**initial, "evidenceSha256": sha256(raw)}
     fixed = json.loads(PLAN.read_bytes())["simulation_only"]
     expected = {
         (f"estimator-{i}", seconds)
@@ -293,14 +361,17 @@ def main():
     manifest_file = MOBILE / "phone.json"
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        wasm, geometry = compile_module(directory, model(), native=args.native_film)
-        manifest = describe(directory, model(), wasm, geometry)
+        geometry = compile_modules(directory, model(), native=args.native_film)
+        manifest = describe(directory, model(), geometry)
         if args.check:
             manifest["gate"] = derive_gate(manifest, RECEIPT.read_bytes())
             if (
                 not all(k in manifest["gate"] for k in ("primary", "refined"))
                 or encode(manifest) != manifest_file.read_bytes()
-                or wasm.read_bytes() != (MOBILE / wasm.name).read_bytes()
+                or any(
+                    (directory / name).read_bytes() != (MOBILE / name).read_bytes()
+                    for name in MODULES
+                )
             ):
                 raise ValueError("build mismatch, recalibrate and regenerate the matched asset set")
         else:
@@ -308,16 +379,16 @@ def main():
                 parser.error("--calibrate requires --report to archive measurements")
             for split in ("estimator", "development"):
                 controls(args.calibrate, split, args.workers)
-            training = evaluate(directory, args.calibrate, wasm, manifest, "estimator")
+            training = evaluate(directory, args.calibrate, manifest, "estimator")
             raw = evidence(manifest, training)
             manifest["gate"] = derive_gate(manifest, raw)
             report = {
                 "model": manifest["model"],
                 "gate": manifest["gate"],
-                "wasmSha256": manifest["files"]["strip.wasm"],
+                "wasmSha256": {name: manifest["files"][name] for name in MODULES},
             }
             for split in ("estimator", "development"):
-                report[split] = evaluate(directory, args.calibrate, wasm, manifest, split)
+                report[split] = evaluate(directory, args.calibrate, manifest, split)
                 for label in ("primary", "refined"):
                     rows = report[split][label]
                     if any(r["accepted"] and r["combined_pct"] > r["estimate_pct"] for r in rows):
@@ -327,13 +398,14 @@ def main():
             if args.native_film:
                 atomic(INPUTS, (directory / INPUTS.name).read_bytes())
             atomic(RECEIPT, raw)
-            atomic(MOBILE / wasm.name, wasm.read_bytes())
+            for name in MODULES:
+                atomic(MOBILE / name, (directory / name).read_bytes())
             atomic(manifest_file, encode(manifest))
         print(
             json.dumps(
                 {
-                    "wasm": manifest["files"]["strip.wasm"],
-                    "bytes": wasm.stat().st_size,
+                    "wasm": {name: manifest["files"][name] for name in MODULES},
+                    "bytes": {name: (directory / name).stat().st_size for name in MODULES},
                     "identity": sha256(encode(manifest)),
                     "gate": manifest["gate"],
                     "seconds": perf_counter() - started,

@@ -1,0 +1,204 @@
+{
+  "manifestSha256": "8d71e9dd283d7e82a722e0a32f82130dce9e8513269dec7ddc8d10e5eea00689",
+  "seed": 2388159032,
+  "pairs": 98,
+  "status": "rejected",
+  "exceptions": [
+    {
+      "draft": false,
+      "invalid": true,
+      "case": "joint-33",
+      "seconds": 720,
+      "refined": false,
+      "estimatePct": 0.8302856289637376,
+      "measuredPct": 0.08506721566525766,
+      "clipping": [
+        {
+          "index": 123,
+          "logH": 0.23750000000000004,
+          "referenceY": 0.999698353911024,
+          "solverY": 1.0000257629635154
+        }
+      ]
+    },
+    {
+      "draft": false,
+      "invalid": true,
+      "case": "joint-40",
+      "seconds": 720,
+      "refined": false,
+      "estimatePct": 0.82860641623375,
+      "measuredPct": 0.08865753837503654,
+      "clipping": [
+        {
+          "index": 124,
+          "logH": 0.2749999999999999,
+          "referenceY": 0.9995757000941172,
+          "solverY": 1.0000527295673107
+        }
+      ]
+    }
+  ],
+  "by_time": {
+    "360": {
+      "drafts": [],
+      "shown": 98,
+      "max_pct": 0.3432860638854285
+    },
+    "480": {
+      "drafts": [],
+      "shown": 98,
+      "max_pct": 0.2901537057063419
+    },
+    "600": {
+      "drafts": [
+        "joint-04",
+        "joint-07",
+        "joint-35",
+        "joint-59",
+        "low-metol-0",
+        "low-metol-1",
+        "low-metol-2",
+        "low-metol-3",
+        "low-metol-4",
+        "low-metol-5",
+        "low-metol-6",
+        "zero-7",
+        "low-metol-7"
+      ],
+      "shown": 85,
+      "max_pct": 0.10254555503993457
+    },
+    "720": {
+      "drafts": [
+        "joint-04",
+        "joint-06",
+        "joint-07",
+        "joint-08",
+        "joint-15",
+        "joint-19",
+        "joint-26",
+        "joint-30",
+        "joint-35",
+        "joint-36",
+        "joint-37",
+        "joint-38",
+        "joint-46",
+        "joint-49",
+        "joint-51",
+        "joint-54",
+        "joint-55",
+        "joint-59",
+        "joint-62",
+        "zero-0",
+        "near-zero-0",
+        "maximum-0",
+        "low-metol-0",
+        "zero-1",
+        "low-metol-1",
+        "low-metol-2",
+        "low-metol-3",
+        "near-zero-4",
+        "low-metol-4",
+        "zero-5",
+        "near-zero-5",
+        "low-metol-5",
+        "zero-6",
+        "low-metol-6",
+        "zero-7",
+        "low-metol-7"
+      ],
+      "shown": 62,
+      "max_pct": 0.09121628310448937
+    }
+  },
+  "numerical": {
+    "primary": {
+      "curves": 392,
+      "points": 68992,
+      "worst": [
+        "zero-7",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.21340972974932537,
+        "fog_pct": 0.0018148660714922826,
+        "random_pct": 0.20266576123310065,
+        "quarter_pct": 0.21340972974932537,
+        "knots_pct": 0.2112563587595373,
+        "max_delta_D": 0.0005195775528138435,
+        "silver_g_m2": 0.0004220032619053904,
+        "bulk_mol_L": 1.2843310868212044e-09,
+        "balance_mol_L_um": 3.6902827460494336e-09,
+        "silver_closure_g_m2": 8.8026374384098105e-16
+      },
+      "clip_mismatches": 4,
+      "clipped": 2823,
+      "counts_by_seconds": {
+        "360": 98,
+        "480": 98,
+        "600": 98,
+        "720": 98
+      },
+      "refined": 0
+    },
+    "refined": {
+      "curves": 392,
+      "points": 68992,
+      "worst": [
+        "joint-54",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.4553422059251466,
+        "fog_pct": 0.002900007748607436,
+        "random_pct": 0.4337928892437781,
+        "quarter_pct": 0.4534398753010982,
+        "knots_pct": 0.4553422059251466,
+        "max_delta_D": 0.0011099435443551187,
+        "silver_g_m2": 0.000912585380454578,
+        "bulk_mol_L": 2.7402650970825143e-09,
+        "balance_mol_L_um": 5.096784327918158e-09,
+        "silver_closure_g_m2": 8.918376020322638e-16
+      },
+      "clip_mismatches": 3,
+      "clipped": 2823,
+      "counts_by_seconds": {
+        "360": 98,
+        "480": 98,
+        "600": 98,
+        "720": 98
+      },
+      "refined": 392
+    },
+    "shown": {
+      "curves": 343,
+      "points": 60368,
+      "worst": [
+        "low-metol-5",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.3432860638854285,
+        "fog_pct": 0.0017867693667739104,
+        "random_pct": 0.32350149768760605,
+        "quarter_pct": 0.3408534714446909,
+        "knots_pct": 0.3432860638854285,
+        "max_delta_D": 0.0008363248783535004,
+        "silver_g_m2": 0.0006868897031285792,
+        "bulk_mol_L": 1.9603026979453375e-09,
+        "balance_mol_L_um": 3.2866100951878252e-09,
+        "silver_closure_g_m2": 8.8026374384098105e-16
+      },
+      "clip_mismatches": 2,
+      "clipped": 1850,
+      "counts_by_seconds": {
+        "360": 98,
+        "480": 98,
+        "600": 85,
+        "720": 62
+      },
+      "refined": 26
+    }
+  }
+}

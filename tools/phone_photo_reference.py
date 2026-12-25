@@ -12,16 +12,18 @@ import zlib
 from concurrent.futures import ProcessPoolExecutor
 from functools import cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import imagecodecs
 import numpy as np
 from PIL import Image
 
+from darkroom_atlas.mobile.viewer import write_viewer
 from tools.mobile_editor_draw import FROZEN
 from tools.mobile_reference import ROOT, TIMES, measure, metol_only, model, setup
 
-PLAN = ROOT / "docs/research/d1.5/editor-draw-v1.json"
+PLAN = ROOT / "docs/research/d1.5/editor-draw-v4.json"
 EXPORTS = ("joint-00", "requested", "removed")
 
 
@@ -30,6 +32,17 @@ def sha(data):
 
 
 PRECISION_CASES = ("ramp", "rgb", "large")
+
+
+def current_viewer(path=None):
+    """Require the actual checked-out HTML, even for self-consistent captures."""
+    with TemporaryDirectory() as directory:
+        target = Path(directory) / "editor.html"
+        write_viewer(target)
+        expected = target.read_bytes()
+    if path is not None and path.read_bytes() != expected:
+        raise ValueError("viewer differs from this checkout")
+    return expected
 
 
 def make_inputs(root):

@@ -50,23 +50,44 @@ static void carriers(const double c[NC], const Speciation *s, double value[DIFFU
     value[HYDROXIDE] = -s->oh;
 }
 
+// Evaluate 1 - exp(-u) without cancellation. At u <= 0.075 the alternating
+// Taylor remainder after degree 10 is at most u^11 / 11! (< 1.1e-20).
+// Preserve binary64 through the transition and use expm1 near zero beyond
+// this interval. For u > 0.5, subtraction no longer loses small signals.
+static double initiated(double u) {
+    if (u > 0.075)
+        return u > 0.5 ? 1 - exp(-u) : -expm1(-u);
+    double p = -1.0 / 3628800;
+    p = 1.0 / 362880 + u * p;
+    p = -1.0 / 40320 + u * p;
+    p = 1.0 / 5040 + u * p;
+    p = -1.0 / 720 + u * p;
+    p = 1.0 / 120 + u * p;
+    p = -1.0 / 24 + u * p;
+    p = 1.0 / 6 + u * p;
+    p = -0.5 + u * p;
+    return u * (1 + u * p);
+}
+
 // Initiation is shared by the fixed latent populations. Weighting G'_n
 // commutes with growth within a class. H (variance) has no path back to tone.
-static int rates(const Work *w, Column *col, int m, int z, const Speciation *s,
-                 const double cpos[NC]) {
+static int rates(const Work *w, Column *col, int m, int z, const double cpos[NC],
+                 double metol_fraction, double sulfite_fraction) {
     Grain *v = &col->grain[z], *r = &col->rate[z];
-    Surface surf = surface(&w->bath, s, cpos);
+    Surface surf = surface_at(&w->bath, cpos, metol_fraction, sulfite_fraction);
     col->kappa[z] = surf.kappa;
     col->cost[z] = surf.sulfite_cost;
     r->clock = surf.lambda;
     double e[BINS], active = 0, passive = 0, used = v->dissolved, dev_rate = 0;
     for (int n = 0; n < BINS; ++n)
-        e[n] = -expm1(-v->clock * w->hazards[n]);
+        e[n] = initiated(v->clock * w->hazards[n]);
+    double accum[GRAINS] = {0};
+    for (int n = 0; n < BINS; ++n) {
+        for (int k = 0; k < GRAINS; ++k)
+            accum[k] += probability[m][z][n][k] * e[n];
+    }
     for (int k = 0; k < GRAINS; ++k) {
-        double f = 0;
-        for (int n = 0; n < BINS; ++n)
-            f += probability[m][z][k][n] * e[n];
-        col->f[z][k] = f;
+        double f = col->f[z][k] = accum[k];
         if (!(v->x[k] >= 0 && v->x[k] <= f && f <= 1))
             return BALANCE;
         r->x[k] = surf.kappa * specific[k] * (f - v->x[k]);
@@ -113,7 +134,8 @@ static int initialize(Work *w, Frame *curr, StripResult *out) {
                 cpos[TOTH] = col->c[z][TOTH];
                 int status = speciate(&b->eq, cpos, gelatin[z], INITIAL_PH, &sp);
                 if (!status)
-                    status = rates(w, col, m, z, &sp, cpos);
+                    status =
+                        rates(w, col, m, z, cpos, sp.fraction[METOL][2], sp.fraction[SULFITE][2]);
                 if (status)
                     return status;
             }
@@ -176,43 +198,105 @@ static int coefficients(Step *p, const Work *w, const Frame *old, const Frame *c
     return OK;
 }
 
+#if defined(__wasm_simd128__)
+#define ATLAS_PARALLEL_PH
+#endif
+#include "moments.h"
+
+_Static_assert(COLUMNS % 2 == 0 && 2 % LANES == 0, "transport needs complete batches");
+static const double RESIDUAL_LIMIT = 4e-13;
+
+#if defined(ATLAS_PARALLEL_PH)
+static inline Row gather(const Column *col, int z, int j) {
+    return (Row){col[0].c[z][j], col[1].c[z][j]};
+}
+static inline Row initial_ph(const Column *col, int z) { return (Row){col[0].ph[z], col[1].ph[z]}; }
+static inline Row smooth(Row x) {
+    return 0.5 *
+           (x + (Row)wasm_f64x2_sqrt((v128_t)(x * x + CONCENTRATION_EPS * CONCENTRATION_EPS)));
+}
+static inline Row max_error(Row worst, Row residual, double dz) {
+    Row error = (Row)wasm_f64x2_abs((v128_t)residual) / dz;
+    return (Row)wasm_f64x2_max((v128_t)worst, (v128_t)error);
+}
+static inline Row correction(Row delta, Row worst) {
+    Row step = (Row)wasm_f64x2_max(wasm_f64x2_splat(-1.),
+                                   wasm_f64x2_min(wasm_f64x2_splat(1.), (v128_t)delta));
+    // Freeze each independent root at its first passing iterate.
+    for (int k = 0; k < LANES; ++k)
+        if (worst[k] <= RESIDUAL_LIMIT)
+            step[k] = 0;
+    return step;
+}
+#else
+static inline Row gather(const Column *col, int z, int j) { return col->c[z][j]; }
+static inline Row initial_ph(const Column *col, int z) { return col->ph[z]; }
+static inline Row smooth(Row x) { return positive(x); }
+static inline Row max_error(Row worst, Row residual, double dz) {
+    double error = fabs(residual) / dz;
+    if (!isfinite(error))
+        return INFINITY;
+    return error > worst ? error : worst;
+}
+static inline Row correction(Row delta, Row worst) {
+    (void)worst;
+    return delta < -1 ? -1 : delta > 1 ? 1 : delta;
+}
+#endif
+
 // Diffuse the mobile *bound* protons, H+ and -OH-, never the fixed gelatin.
 // At fixed component totals the only unknown at each level is pH. The
 // tridiagonal Newton Jacobian uses d(nbar)/dpH = -ln(10) variance.
 static int proton_solve(const Work *w, const Step *p, int m, Column *col, double flux[NC],
                         StripResult *out) {
-    double rhs[LEVELS], cpos[LEVELS][NC];
-    Speciation sp[LEVELS];
     int l = p->levels;
+    Row ph[LEVELS], cpos[LEVELS][NC], raw[LEVELS][NC];
     for (int z = 0; z < l; ++z) {
-        for (int j = 0; j < TOTH; ++j)
-            cpos[z][j] = positive(col->c[z][j]);
-        cpos[z][TOTH] = rhs[z] = col->c[z][TOTH];
-    }
-    for (int iter = 0; iter < 24; ++iter) {
-        ++out->iterations;
-        double residual[LEVELS], diag[LEVELS], upper[LEVELS], lower[LEVELS];
-        double value[LEVELS][DIFFUSANTS], deriv[LEVELS][DIFFUSANTS];
-        for (int z = 0; z < l; ++z) {
-            Speciation *s = &sp[z];
-            moments(&w->bath.eq, cpos[z], gelatin[z], col->ph[z], s);
-            carriers(col->c[z], s, value[z]);
-            for (int f = 0; f < GELATIN; ++f)
-                deriv[z][f] = LN10 * col->c[z][f] * s->variance[f];
-            deriv[z][PROTON] = LN10 * s->h;
-            deriv[z][HYDROXIDE] = LN10 * s->oh;
-            residual[z] = thickness[z] * s->residual;
-            diag[z] = thickness[z] * s->beta;
+        ph[z] = initial_ph(col, z);
+        for (int j = 0; j < (z < NZ ? TOTH : GELATIN); ++j) {
+            raw[z][j] = gather(col, z, j);
+            cpos[z][j] = smooth(raw[z][j]);
         }
-        double top = 0, worst = 0;
+        cpos[z][TOTH] = gather(col, z, TOTH);
+    }
+    int active = LANES;
+    for (int iter = 0; iter < 24; ++iter) {
+        // Report active Newton iterations, excluding rechecks of frozen roots.
+        out->iterations += active;
+        Row residual[LEVELS], diag[LEVELS], upper[LEVELS], lower[LEVELS];
+        Row value[LEVELS][DIFFUSANTS], deriv[LEVELS][DIFFUSANTS];
+        Row excess[LEVELS], metol[NZ], sulfite[NZ];
         for (int z = 0; z < l; ++z) {
-            double inflow = 0, a = 0, b = 0;
-            const double *other = z + 1 < l ? value[z + 1] : p->carrier;
+            Moments s;
+            batch_moments(&w->bath.eq, cpos[z], gelatin[z], ph[z], &s);
+            for (int f = 0; f < GELATIN; ++f) {
+                value[z][f] = raw[z][f] * s.mean[f];
+                deriv[z][f] = LN10 * raw[z][f] * s.variance[f];
+            }
+            value[z][PROTON] = s.h;
+            value[z][HYDROXIDE] = -s.oh;
+            deriv[z][PROTON] = LN10 * s.h;
+            deriv[z][HYDROXIDE] = LN10 * s.oh;
+            if (z < NZ) {
+                metol[z] = s.fraction[METOL][2];
+                sulfite[z] = s.fraction[SULFITE][2];
+            }
+            excess[z] = s.residual;
+            residual[z] = thickness[z] * s.residual;
+            diag[z] = thickness[z] * s.beta;
+        }
+        Row top = both(0), worst = both(0);
+        for (int z = 0; z < l; ++z) {
+            Row inflow = both(0), a = both(0), b = both(0);
+#if defined(__clang__)
+#pragma clang loop unroll(full)
+#endif
             for (int j = 0; j < DIFFUSANTS; ++j) {
                 if (j >= GELATIN && j < PROTON)
                     continue;
                 double d = p->face[z][j];
-                inflow += d * (other[j] - value[z][j]);
+                Row other = z + 1 < l ? value[z + 1][j] : both(p->carrier[j]);
+                inflow += d * (other - value[z][j]);
                 a += d * deriv[z][j];
                 if (z + 1 < l)
                     b += d * deriv[z + 1][j];
@@ -226,20 +310,30 @@ static int proton_solve(const Work *w, const Step *p, int m, Column *col, double
                 lower[z + 1] = a;
             } else
                 top = inflow;
-            double error = fabs(residual[z]) / thickness[z];
-            if (!isfinite(error))
-                return EQUILIBRIUM;
-            worst = fmax(worst, error);
+            worst = max_error(worst, residual[z], thickness[z]);
         }
-        if (worst <= 4e-13) {
-            out->max_proton_residual = fmax(out->max_proton_residual, worst);
-            flux[TOTH] += top;
-            for (int z = 0; z < l; ++z) {
-                col->c[z][TOTH] = rhs[z] + sp[z].residual;
-                if (z < NZ) {
-                    int status = rates(w, col, m, z, &sp[z], cpos[z]);
-                    if (status)
-                        return status;
+        active = 0;
+        for (int k = 0; k < LANES; ++k) {
+            if (!isfinite(lane(worst, k)))
+                return EQUILIBRIUM;
+            active += lane(worst, k) > RESIDUAL_LIMIT;
+        }
+        if (!active) {
+            for (int k = 0; k < LANES; ++k) {
+                out->max_proton_residual = fmax(out->max_proton_residual, lane(worst, k));
+                flux[TOTH] += lane(top, k);
+                for (int z = 0; z < l; ++z) {
+                    col[k].ph[z] = lane(ph[z], k);
+                    col[k].c[z][TOTH] = lane(cpos[z][TOTH] + excess[z], k);
+                    if (z < NZ) {
+                        double pos[NC];
+                        for (int j = 0; j < NC; ++j)
+                            pos[j] = lane(cpos[z][j], k);
+                        int status = rates(w, &col[k], m + k, z, pos, lane(metol[z], k),
+                                           lane(sulfite[z], k));
+                        if (status)
+                            return status;
+                    }
                 }
             }
             return OK;
@@ -249,18 +343,19 @@ static int proton_solve(const Work *w, const Step *p, int m, Column *col, double
                 diag[z] -= lower[z] * upper[z - 1];
                 residual[z] += lower[z] * residual[z - 1];
             }
-            if (!(diag[z] > 0))
-                return EQUILIBRIUM;
+            for (int k = 0; k < LANES; ++k)
+                if (!(lane(diag[z], k) > 0))
+                    return EQUILIBRIUM;
             upper[z] /= diag[z];
             residual[z] /= diag[z];
         }
-        double delta = 0;
+        Row delta = both(0);
         for (int z = l - 1; z >= 0; --z) {
             delta = residual[z] + upper[z] * delta;
-            // Damped Newton, including the initial hydration front.
-            col->ph[z] += fmax(-1, fmin(1, delta));
-            if (!(col->ph[z] >= 0 && col->ph[z] <= 14.5))
-                return EQUILIBRIUM;
+            ph[z] += correction(delta, worst);
+            for (int k = 0; k < LANES; ++k)
+                if (!(lane(ph[z], k) >= 0 && lane(ph[z], k) <= 14.5))
+                    return EQUILIBRIUM;
         }
     }
     return EQUILIBRIUM;
@@ -312,53 +407,82 @@ static int reaction_step(const Step *p, int z, const Column *old, const Column *
     return OK;
 }
 
+// Start Newton from this patch's pH plus the change estimated from
+// the preceding pair of patches already solved at this step. Fog is stored last and
+// starts from the darkest exposed patch's increment. No state or reaction
+// rate is shared. Every column must satisfy its own full residual.
+static double ph_guess(const Frame *curr, const Frame *next, int m, int z) {
+    double ph = curr->column[m].ph[z];
+    if (m < 2)
+        return ph;
+    // Use the same predictor in scalar and paired builds.
+    int i = m == COLUMNS - 1 ? 0 : (m & ~1) - 1;
+    double change = next->column[i].ph[z] - curr->column[i].ph[z];
+    double guess = ph + change;
+    if (i > 0)
+        guess += (m - i) * (change - (next->column[i - 1].ph[z] - curr->column[i - 1].ph[z]));
+    return guess >= 0 && guess <= 14.5 ? guess : ph;
+}
+
 static int trial(const Work *w, const Step *p, const Frame *old, const Frame *curr, Frame *next,
                  double tolerance, StripResult *out) {
     int l = p->levels;
     double flux[NC] = {0}, curvature = 0, depletion = 0;
-    for (int m = 0; m < COLUMNS; ++m) {
-        const Column *a = &old->column[m], *b = &curr->column[m];
-        Column *col = &next->column[m];
-        for (int z = 0; z < l; ++z) {
-            col->ph[z] = b->ph[z];
-            for (int j = 0; j < NC; ++j)
-                col->c[z][j] = b->c[z][j] + p->b * (b->c[z][j] - a->c[z][j]);
-            if (z < NZ) {
-                int status = reaction_step(p, z, a, b, col, &depletion);
-                if (status)
-                    return status;
+    for (int first = 0; first < COLUMNS; first += 2) {
+        for (int m = first; m < first + 2; ++m) {
+            const Column *a = &old->column[m], *b = &curr->column[m];
+            Column *col = &next->column[m];
+            for (int z = 0; z < l; ++z) {
+                col->ph[z] = ph_guess(curr, next, m, z);
+                for (int j = 0; j < NC; ++j)
+                    col->c[z][j] = b->c[z][j] + p->b * (b->c[z][j] - a->c[z][j]);
+                if (z < NZ) {
+                    int status = reaction_step(p, z, a, b, col, &depletion);
+                    if (status)
+                        return status;
+                }
             }
-        }
-        if (depletion > 0.5)
-            return EXHAUSTED;
-        for (int z = 0; z < l; ++z) {
-            for (int j = 0; j < TOTH; ++j) {
-                double rhs = col->c[z][j] * thickness[z];
-                if (z)
-                    rhs += p->face[z - 1][j] * col->c[z - 1][j];
-                col->c[z][j] = rhs * p->factor[z][j];
+            if (depletion > 0.5)
+                return EXHAUSTED;
+            for (int z = 0; z < l; ++z) {
+                for (int j = 0; j < TOTH; ++j) {
+                    double rhs = col->c[z][j] * thickness[z];
+                    if (z)
+                        rhs += p->face[z - 1][j] * col->c[z - 1][j];
+                    col->c[z][j] = rhs * p->factor[z][j];
+                }
             }
-        }
-        for (int z = l - 1; z >= 0; --z) {
-            const double *upper = z + 1 < l ? col->c[z + 1] : p->bath;
-            for (int j = 0; j < TOTH; ++j) {
-                double v = col->c[z][j] += p->upper[z][j] * upper[j];
-                if (!(v >= 0) || !isfinite(v))
-                    return EXHAUSTED;
-                out->min_concentration = fmin(out->min_concentration, v);
+            for (int z = l - 1; z >= 0; --z) {
+                const double *upper = z + 1 < l ? col->c[z + 1] : p->bath;
+                for (int j = 0; j < TOTH; ++j) {
+                    double v = col->c[z][j] += p->upper[z][j] * upper[j];
+                    if (!(v >= 0) || !isfinite(v))
+                        return EXHAUSTED;
+                    if (v < out->min_concentration)
+                        out->min_concentration = v;
+                }
             }
+            for (int j = 0; j < TOTH; ++j)
+                flux[j] += p->face[l - 1][j] * (p->bath[j] - col->c[l - 1][j]);
         }
-        for (int j = 0; j < TOTH; ++j)
-            flux[j] += p->face[l - 1][j] * (p->bath[j] - col->c[l - 1][j]);
-        int status = proton_solve(w, p, m, col, flux, out);
-        if (status)
-            return status;
-        for (int z = 0; z < NZ; ++z) {
-            double estimate = extrapolate(p, development(&b->rate[z]), development(&a->rate[z]));
-            double defect = fabs(estimate - p->a * development(&col->rate[z])) / AG_CONCENTRATION;
-            curvature = fmax(curvature, defect);
-            if (!(curvature <= tolerance))
-                return UNRESOLVED;
+        // Reject a step after the same pair in both builds, including the
+        // Newton work on rejected steps. Accumulate flux in column order.
+        for (int m = first; m < first + 2; m += LANES) {
+            int status = proton_solve(w, p, m, &next->column[m], flux, out);
+            if (status)
+                return status;
+        }
+        for (int m = first; m < first + 2; ++m) {
+            const Column *a = &old->column[m], *b = &curr->column[m], *col = &next->column[m];
+            for (int z = 0; z < NZ; ++z) {
+                double estimate =
+                    extrapolate(p, development(&b->rate[z]), development(&a->rate[z]));
+                double defect =
+                    fabs(estimate - p->a * development(&col->rate[z])) / AG_CONCENTRATION;
+                curvature = fmax(curvature, defect);
+                if (!(curvature <= tolerance))
+                    return UNRESOLVED;
+            }
         }
     }
     double scale = (TANK_COEF / COLUMNS) / (1 + (l < LEVELS ? TANK_COEF * HELD_UM : 0));
@@ -520,7 +644,16 @@ static int advance_event(Cursor *run) {
     if (agit && (status = mix(curr)))
         return status;
     // Discard BDF history at jumps. No step straddles an agitation edge.
-    double h = fmin(agit ? 0.05 : 0.5, max_step), prev_h = 0;
+    // Start dry film at 50 ms. For hydrated film, restart at one tenth
+    // of the cap on mixing and three tenths on release. Keep the same
+    // rejection, curvature and local half-supply tests at every attempt.
+    double restart = fmin(5.0, max_step) / 10;
+    // The full 720 s wedge reaches scan white. Preserve the original
+    // smaller restarts there, including when replaying the refined cap.
+    // At that duration the faster restarts changed clipping decisions.
+    double h = run->seconds == 720 ? fmin(agit ? 0.05 : 0.5, max_step)
+                                   : (event == 0 ? 0.05 : (agit ? restart : 3 * restart));
+    double prev_h = 0;
     while (t < event_end[event]) {
         double left = event_end[event] - t;
         h = fmin(h, left);
@@ -577,6 +710,9 @@ static int state = INVALID;
 _Static_assert(sizeof(StripResult) == 212 * sizeof(double), "unexpected result ABI");
 
 double *strip_inputs(void) { return formula; }
+// This maximum over accepted steps is nondecreasing. A prefix can rule out
+// the primary screen early, but only strip_result can expose a complete run.
+double strip_consumption(void) { return state == MORE || state == OK ? output.max_depletion : NAN; }
 int strip_begin(int seconds, int refined) {
     state = INVALID;
     if (refined != 0 && refined != 1)

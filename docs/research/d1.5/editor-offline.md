@@ -4,6 +4,8 @@ This page preserves the [initial editor run](https://github.com/ChromiteCr/the_d
 Use that revision to reproduce version 3 PNGs. See the
 [PNG input follow-up](png-precision.md) for native 16-bit decoding, the
 version 4 record and repeated memory measurements with the same solver.
+The [current replay](editor-performance.md) covers the paired and scalar
+modules, the stricter highlight guard and the extended slider tests.
 
 The [single-file editor](../../d1.5-preview.md) can solve and export a new
 35 mm Tri-X 400 strip at 20 °C without a host. Select **Try Metol + KBr

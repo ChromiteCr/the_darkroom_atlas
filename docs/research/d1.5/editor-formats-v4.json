@@ -1,0 +1,207 @@
+{
+  "editorSha256": "b9bf9f7814abf09ed3d0feb53e255295574e1692bfdfac921cec3625fd5b6f2f",
+  "manifestSha256": "759ae075f540aaa9343eedd4f6dad59c23be8012c5a4546c88c8fcb1da2301ab",
+  "controlSha256": "93c6f72925376356a3bc4e9ff4d57b06386bd84680c3416ec4b03b886c51817d",
+  "chromium": "156.0.8078.79",
+  "png16": {
+    "input": {
+      "decoder": "png-srgb",
+      "type": 2,
+      "bits": 16
+    },
+    "sourceSha256": "93c6f72925376356a3bc4e9ff4d57b06386bd84680c3416ec4b03b886c51817d",
+    "rasterSha256": "7d2764e13377189f45d76d1bb25fde77e09cbb87da86f3d0ac879b806e76c506",
+    "channels_changed_vs_nearest8": 0,
+    "input_changes": 0,
+    "output_changes": 0,
+    "source_effect_pct": 0.0,
+    "source_effect_location": null,
+    "saved_effect_pct": 0.0,
+    "rgba16f": {
+      "direct_codes": 60865,
+      "numerical_pct": 0.1142324364770464,
+      "clip_mismatch_levels": 0,
+      "export_code_error": 0,
+      "export_render_pct": 0.01193639562506732,
+      "export_vs_d1_pct": 0.1207303715574426,
+      "sha256": "78fddbd52fdba7848a5c4aac9704e1bf111038ff38309d13b36e56aa8a6d8d98",
+      "revision": 3,
+      "encoding": "deflate",
+      "paired_preview_code_error": 0,
+      "storage": "rgba16f",
+      "preview_render_pct": 0.08810121735034482,
+      "preview_vs_d1_pct": 0.16274802843611047,
+      "workerSha256": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59"
+    },
+    "rgba8": {
+      "direct_codes": 60865,
+      "numerical_pct": 0.1142324364770464,
+      "clip_mismatch_levels": 0,
+      "export_code_error": 0,
+      "export_render_pct": 0.01193639562506732,
+      "export_vs_d1_pct": 0.1207303715574426,
+      "sha256": "0e307c6e174fc966f7d30f78594b9774f98425682577f57d80bdca1525cc34b6",
+      "revision": 3,
+      "encoding": "deflate",
+      "paired_preview_code_error": 0,
+      "storage": "rgba8",
+      "preview_render_pct": 3.0624448804286164,
+      "preview_vs_d1_pct": 3.066218002050203,
+      "workerSha256": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59"
+    }
+  },
+  "png": {
+    "input": {
+      "decoder": "png-srgb",
+      "type": 2,
+      "bits": 8
+    },
+    "sourceSha256": "d2501c197e3676ad93821cd8ab9de713d0dfa3a98b0f9cee595eb43543b1b54a",
+    "rasterSha256": "50d593f59fd2f26c3e734676d367e5d132b99707f00ef9899b8b5b6ca7b816cd",
+    "channels_changed_vs_nearest8": 0,
+    "input_changes": 11879036,
+    "output_changes": 11465594,
+    "source_effect_pct": 0.506896871975937,
+    "source_effect_location": {
+      "row": 648,
+      "column": 529,
+      "original_y_code": 2491,
+      "decoded_y_code": 2534
+    },
+    "saved_effect_pct": 0.5231517967774435,
+    "rgba16f": {
+      "direct_codes": 48880,
+      "numerical_pct": 0.11423243413278827,
+      "clip_mismatch_levels": 0,
+      "export_code_error": 0,
+      "export_render_pct": 0.01193639562506732,
+      "export_vs_d1_pct": 0.12070579008977012,
+      "sha256": "c49456d8375620a585dae491246833cdf00edac9dee3138557749a613cc72332",
+      "revision": 3,
+      "encoding": "deflate",
+      "paired_preview_code_error": 0,
+      "storage": "rgba16f",
+      "preview_render_pct": 0.08810121735034482,
+      "preview_vs_d1_pct": 0.16274802843611047,
+      "workerSha256": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59"
+    },
+    "rgba8": {
+      "direct_codes": 48880,
+      "numerical_pct": 0.11423243413278827,
+      "clip_mismatch_levels": 0,
+      "export_code_error": 0,
+      "export_render_pct": 0.01193639562506732,
+      "export_vs_d1_pct": 0.12070579008977012,
+      "sha256": "5a7e3676e13493412aa26bef6ae9585b3d3eb968c7ea1e9af7172005cec96b13",
+      "revision": 3,
+      "encoding": "deflate",
+      "paired_preview_code_error": 0,
+      "storage": "rgba8",
+      "preview_render_pct": 3.0624448804286164,
+      "preview_vs_d1_pct": 3.066218002050203,
+      "workerSha256": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59"
+    }
+  },
+  "webp": {
+    "input": {
+      "decoder": "browser-rgba8",
+      "bits": 8
+    },
+    "sourceSha256": "0748d816e32ec5573af2d63d98659a7d9a5ae0d8224c2b55ee2842c0f8670434",
+    "rasterSha256": "50d593f59fd2f26c3e734676d367e5d132b99707f00ef9899b8b5b6ca7b816cd",
+    "channels_changed_vs_nearest8": 0,
+    "input_changes": 11879036,
+    "output_changes": 11465594,
+    "source_effect_pct": 0.506896871975937,
+    "source_effect_location": {
+      "row": 648,
+      "column": 529,
+      "original_y_code": 2491,
+      "decoded_y_code": 2534
+    },
+    "saved_effect_pct": 0.5231517967774435,
+    "rgba16f": {
+      "direct_codes": 48880,
+      "numerical_pct": 0.11423243413278827,
+      "clip_mismatch_levels": 0,
+      "export_code_error": 0,
+      "export_render_pct": 0.01193639562506732,
+      "export_vs_d1_pct": 0.12070579008977012,
+      "sha256": "f041bf9183a5a3ba9b52f2c4edf84a1833fd59fe53c30f010e58ab1cd9c38ea2",
+      "revision": 3,
+      "encoding": "deflate",
+      "paired_preview_code_error": 0,
+      "storage": "rgba16f",
+      "preview_render_pct": 0.08810121735034482,
+      "preview_vs_d1_pct": 0.16274802843611047,
+      "workerSha256": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59"
+    },
+    "rgba8": {
+      "direct_codes": 48880,
+      "numerical_pct": 0.11423243413278827,
+      "clip_mismatch_levels": 0,
+      "export_code_error": 0,
+      "export_render_pct": 0.01193639562506732,
+      "export_vs_d1_pct": 0.12070579008977012,
+      "sha256": "f9aee281363da7c0cfe483f511e3447ce2c8d1ca7ffc2255e913f975b98cede6",
+      "revision": 3,
+      "encoding": "deflate",
+      "paired_preview_code_error": 0,
+      "storage": "rgba8",
+      "preview_render_pct": 3.0624448804286164,
+      "preview_vs_d1_pct": 3.066218002050203,
+      "workerSha256": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59"
+    }
+  },
+  "jpg": {
+    "input": {
+      "decoder": "browser-rgba8",
+      "bits": 8
+    },
+    "sourceSha256": "c18c0b0a89602ceb77571a4f6164efe0b8f1749535cdf5080c07da6820fd83f7",
+    "rasterSha256": "1722d71adf0d73141028c4294298de680c5427217538ea702b7a9708fd023277",
+    "channels_changed_vs_nearest8": 12605566,
+    "input_changes": 11927765,
+    "output_changes": 11658145,
+    "source_effect_pct": 8.27855724564448,
+    "source_effect_location": {
+      "row": 1080,
+      "column": 3962,
+      "original_y_code": 6085,
+      "decoded_y_code": 7630
+    },
+    "saved_effect_pct": 8.276340456136477,
+    "rgba16f": {
+      "direct_codes": 43468,
+      "numerical_pct": 0.1142324305601572,
+      "clip_mismatch_levels": 0,
+      "export_code_error": 0,
+      "export_render_pct": 0.01193639562506732,
+      "export_vs_d1_pct": 0.12070579008977012,
+      "sha256": "7ea654bfd9a475adc14793aa09bd32f22d901e78d609a5ba782881e65f03419c",
+      "revision": 3,
+      "encoding": "deflate",
+      "paired_preview_code_error": 0,
+      "storage": "rgba16f",
+      "preview_render_pct": 0.08810121735034482,
+      "preview_vs_d1_pct": 0.16253865247107813,
+      "workerSha256": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59"
+    },
+    "rgba8": {
+      "direct_codes": 43468,
+      "numerical_pct": 0.1142324305601572,
+      "clip_mismatch_levels": 0,
+      "export_code_error": 0,
+      "export_render_pct": 0.01193639562506732,
+      "export_vs_d1_pct": 0.12070579008977012,
+      "sha256": "27c35208fb66dfd3c1eba42ba07a6e25164a20987462b8898c6934c09fc06297",
+      "revision": 3,
+      "encoding": "deflate",
+      "paired_preview_code_error": 0,
+      "storage": "rgba8",
+      "preview_render_pct": 3.0624448804286164,
+      "preview_vs_d1_pct": 3.066218002050203,
+      "workerSha256": "59fa33971490fda150c6fc6626c04f6feeef8559af144c5f9ed701373e4dcd59"
+    }
+  }
+}

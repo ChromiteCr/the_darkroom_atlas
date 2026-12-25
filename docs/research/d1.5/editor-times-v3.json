@@ -1,0 +1,309 @@
+{
+  "manifestSha256": "8d71e9dd283d7e82a722e0a32f82130dce9e8513269dec7ddc8d10e5eea00689",
+  "seed": 2918506659,
+  "pairs": 451,
+  "status": "rejected",
+  "exceptions": [
+    {
+      "draft": false,
+      "invalid": true,
+      "case": "met-388",
+      "seconds": 720,
+      "refined": false,
+      "estimatePct": 0.8508232863251276,
+      "measuredPct": 0.08732969629268172,
+      "clipping": [
+        {
+          "index": 122,
+          "logH": 0.1625000000000001,
+          "referenceY": 0.9998851580290317,
+          "solverY": 1.0003818994858997
+        }
+      ]
+    },
+    {
+      "draft": false,
+      "invalid": true,
+      "case": "br-33",
+      "seconds": 720,
+      "refined": false,
+      "estimatePct": 0.8117015712639299,
+      "measuredPct": 0.0969049358317875,
+      "clipping": [
+        {
+          "index": 126,
+          "logH": 0.38749999999999973,
+          "referenceY": 0.9999113072019783,
+          "solverY": 1.0001992669590805
+        }
+      ]
+    },
+    {
+      "draft": false,
+      "invalid": true,
+      "case": "br-154",
+      "seconds": 720,
+      "refined": false,
+      "estimatePct": 0.7847757653053005,
+      "measuredPct": 0.09438527856955314,
+      "clipping": [
+        {
+          "index": 128,
+          "logH": 0.4624999999999999,
+          "referenceY": 0.999770456617647,
+          "solverY": 1.000090604825967
+        }
+      ]
+    }
+  ],
+  "by_time": {
+    "360": {
+      "drafts": [],
+      "shown": 451,
+      "max_pct": 0.42486717771855753
+    },
+    "480": {
+      "drafts": [],
+      "shown": 451,
+      "max_pct": 0.36675242694527155
+    },
+    "600": {
+      "drafts": [
+        "met-300",
+        "met-301",
+        "met-302",
+        "met-303",
+        "met-304",
+        "met-305",
+        "met-306",
+        "met-307",
+        "met-308",
+        "met-309",
+        "met-310",
+        "met-311",
+        "met-312",
+        "met-313",
+        "met-314"
+      ],
+      "shown": 436,
+      "max_pct": 0.11250743240542871
+    },
+    "720": {
+      "drafts": [
+        "met-300",
+        "met-301",
+        "met-302",
+        "met-303",
+        "met-304",
+        "met-305",
+        "met-306",
+        "met-307",
+        "met-308",
+        "met-309",
+        "met-310",
+        "met-311",
+        "met-312",
+        "met-313",
+        "met-327",
+        "met-328",
+        "met-329",
+        "met-330",
+        "met-331",
+        "met-370",
+        "met-371",
+        "met-372",
+        "met-373",
+        "met-374",
+        "met-375",
+        "met-376",
+        "met-443",
+        "met-444",
+        "met-445",
+        "met-446",
+        "met-447",
+        "met-448",
+        "met-449",
+        "met-450",
+        "met-451",
+        "met-452",
+        "met-453",
+        "met-454",
+        "met-455",
+        "met-456",
+        "met-457",
+        "met-458",
+        "met-459",
+        "met-460",
+        "met-461",
+        "met-462",
+        "met-463",
+        "met-464",
+        "met-465",
+        "met-466",
+        "met-467",
+        "met-468",
+        "met-469",
+        "met-470",
+        "met-471",
+        "met-472",
+        "met-473",
+        "met-474",
+        "met-475",
+        "met-476",
+        "met-477",
+        "met-478",
+        "met-479",
+        "met-480",
+        "met-481",
+        "met-482",
+        "met-483",
+        "met-484",
+        "met-485",
+        "met-486",
+        "met-487",
+        "met-488",
+        "met-489",
+        "met-490",
+        "met-491",
+        "met-492",
+        "met-493",
+        "met-494",
+        "met-495",
+        "met-496",
+        "met-497",
+        "met-498",
+        "met-499",
+        "met-500",
+        "br-193",
+        "br-194",
+        "br-195",
+        "br-196",
+        "br-197",
+        "br-198",
+        "br-199",
+        "br-200",
+        "br-201",
+        "br-202",
+        "br-203",
+        "br-204",
+        "br-205",
+        "br-206",
+        "br-207",
+        "br-208",
+        "br-209",
+        "br-210",
+        "br-211",
+        "br-212",
+        "br-213",
+        "br-214",
+        "br-215",
+        "br-216",
+        "br-217",
+        "br-218",
+        "br-219",
+        "br-220",
+        "br-221",
+        "br-222",
+        "br-223",
+        "br-224",
+        "br-225",
+        "br-226",
+        "br-227",
+        "br-228",
+        "br-229",
+        "br-230"
+      ],
+      "shown": 329,
+      "max_pct": 0.0988900805264814
+    }
+  },
+  "numerical": {
+    "primary": {
+      "curves": 1804,
+      "points": 317504,
+      "worst": [
+        "met-310",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.21458072844391385,
+        "fog_pct": 0.0018172742556887833,
+        "random_pct": 0.1959695515723503,
+        "quarter_pct": 0.21458072844391385,
+        "knots_pct": 0.21191639276025853,
+        "max_delta_D": 0.0005224315866297902,
+        "silver_g_m2": 0.00042342203659212485,
+        "bulk_mol_L": 1.2863890456175523e-09,
+        "balance_mol_L_um": 4.111929907679723e-09,
+        "silver_closure_g_m2": 9.544231724389896e-16
+      },
+      "clip_mismatches": 7,
+      "clipped": 12039,
+      "counts_by_seconds": {
+        "360": 451,
+        "480": 451,
+        "600": 451,
+        "720": 451
+      },
+      "refined": 0
+    },
+    "refined": {
+      "curves": 1804,
+      "points": 317504,
+      "worst": [
+        "met-500",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.4534919295371642,
+        "fog_pct": 0.0029034099588765017,
+        "random_pct": 0.427037591669599,
+        "quarter_pct": 0.4516829273256917,
+        "knots_pct": 0.4534919295371642,
+        "max_delta_D": 0.00110542303938721,
+        "silver_g_m2": 0.0009089133607672606,
+        "bulk_mol_L": 2.7340352908468656e-09,
+        "balance_mol_L_um": 6.15358919375808e-09,
+        "silver_closure_g_m2": 8.778242889528887e-16
+      },
+      "clip_mismatches": 33,
+      "clipped": 12039,
+      "counts_by_seconds": {
+        "360": 451,
+        "480": 451,
+        "600": 451,
+        "720": 451
+      },
+      "refined": 1804
+    },
+    "shown": {
+      "curves": 1667,
+      "points": 293392,
+      "worst": [
+        "met-314",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.42486717771855753,
+        "fog_pct": 0.0020896006057147254,
+        "random_pct": 0.39971766210330495,
+        "quarter_pct": 0.42227826632392773,
+        "knots_pct": 0.42486717771855753,
+        "max_delta_D": 0.0010354991456033025,
+        "silver_g_m2": 0.0008497806945021447,
+        "bulk_mol_L": 2.5485965101440903e-09,
+        "balance_mol_L_um": 4.111929907679723e-09,
+        "silver_closure_g_m2": 9.544231724389896e-16
+      },
+      "clip_mismatches": 3,
+      "clipped": 8465,
+      "counts_by_seconds": {
+        "360": 451,
+        "480": 451,
+        "600": 436,
+        "720": 329
+      },
+      "refined": 30
+    }
+  }
+}

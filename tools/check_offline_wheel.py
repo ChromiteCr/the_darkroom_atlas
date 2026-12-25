@@ -68,7 +68,9 @@ def check(directory: Path) -> None:
     html = viewer.read_text(encoding="utf-8")
     if "ATLAS_SCRIPT" in html or "ATLAS_TONE" in html or table["inputHash"] not in html:
         raise ValueError("installed offline editor has incomplete runtime assets")
-    if "ATLAS_LOCAL" in html or "atlas-wasm" not in html or "worker-src blob:" not in html:
+    if "ATLAS_LOCAL" in html or not all(
+        token in html for token in ("atlas-wasm", "atlas-simd", "worker-src blob:")
+    ):
         raise ValueError("installed offline editor is missing its local solver")
     response = json.loads(
         run(

@@ -47,6 +47,8 @@ int prepare_bath(const double *amounts, int count, double temperature, Bath *bat
 void moments(const Equilibrium *eq, const double c[NC], double gel, double ph, Speciation *out);
 int speciate(const Equilibrium *eq, const double c[NC], double gelatin, double guess,
              Speciation *out);
+Surface surface_at(const Bath *b, const double c[NC], double metol_fraction,
+                   double sulfite_fraction);
 Surface surface(const Bath *bath, const Speciation *sp, const double c[NC]);
 double hazard(const Bath *bath, double size);
 void sources(double sulfite_cost, double developed, double dissolved, double deposited,

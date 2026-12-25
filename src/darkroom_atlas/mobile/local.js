@@ -2,7 +2,15 @@
 // All promises, including superseded requests, settle exactly once.
 const phoneSolver = (() => {
   const identity = "ATLAS_LOCAL_ID";
-  const bytes = id => Uint8Array.from(atob($(id).textContent), ch=>ch.charCodeAt(0));
+  // Avoid allocating one transient array entry per character of the
+  // embedded module. The decoded bytes still go through the same hashes.
+  function bytes(id) {
+    const text = $(id).textContent;
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text);
+    const binary = atob(text), data = new Uint8Array(binary.length);
+    for (let i=0; i<data.length; ++i) data[i] = binary.charCodeAt(i);
+    return data;
+  }
   const encodeText = value => new TextEncoder().encode(value);
   const build = bytes("atlas-build");
   const manifest = JSON.parse(new TextDecoder().decode(build));
@@ -57,7 +65,8 @@ const phoneSolver = (() => {
     try {
       if (data.kind==="curve") {
         const r=data.record;
-        if (r.key!==task.key || r.identity!==identity || r.seconds!==task.seconds ||
+        if (r.key!==task.key || r.moduleName!==task.moduleName || r.identity!==identity ||
+            r.seconds!==task.seconds ||
             r.status!=="experimental" || r.interpolation!==table.interpolation ||
             r.precision!==table.precision || !(r.estimatePct>=0 && r.estimatePct<1) ||
             await hash(encodeText(JSON.stringify(r)))!==data.checksum) {
@@ -80,41 +89,60 @@ const phoneSolver = (() => {
     }
   }
   async function start(epoch) {
-    const source=bytes("atlas-worker"), wasm=bytes("atlas-wasm");
-    const [actual,script,tableHash] = await Promise.all([
-      hash(build),hash(source),hash(encodeText($("table").textContent))
+    const source=bytes("atlas-worker"), scalar=bytes("atlas-wasm"), simd=bytes("atlas-simd");
+    const [actual,script,tableHash,scalarHash,simdHash] = await Promise.all([
+      hash(build),hash(source),hash(encodeText($("table").textContent)),hash(scalar),hash(simd)
     ]);
-    if (actual!==identity || script!==manifest.files["worker.js"] ||
+    // A capability fallback is allowed only for a complete, matching build.
+    // Never interpret corruption of either module as a feature limitation.
+    const rule=manifest.gate?.highlights;
+    if (actual!==identity || manifest.version!==2 || manifest.gate?.version!==3 || !rule ||
+        rule.grey!==scan.grey || rule.base!==table.base+scan.density || rule.gradient!==scan.gradient ||
+        rule.limit!==.99 || rule.cover!==table.logH.length ||
+        script!==manifest.files["worker.js"] ||
+        scalarHash!==manifest.files["strip.wasm"] || simdHash!==manifest.files["strip-simd.wasm"] ||
         tableHash!==digest || tableHash!==manifest.files["trix.json"] ||
         manifest.model.solverHash!==table.solverHash || manifest.model.exposureHash!==table.exposureHash ||
         manifest.model.interpolation!==table.interpolation || manifest.scanGradient!==scan.gradient)
       throw Error("Local bundle mismatch.");
     if (epoch!==generation) return;
+    const paired=WebAssembly.validate(simd);
+    const moduleName=paired ? "strip-simd.wasm" : "strip.wasm";
+    const wasm=paired ? simd : scalar;
     const url=URL.createObjectURL(new Blob([source],{type:"text/javascript"}));
     try { worker=new Worker(url,{name:"atlas-strip"}); }
     finally { URL.revokeObjectURL(url); }
     worker.onmessage=({data})=>receive(data,epoch);
     worker.onerror=worker.onmessageerror=()=>{ if (epoch===generation) unavailable(); };
-    worker.postMessage({type:"init",identity,build,wasm},[wasm.buffer]);
+    worker.postMessage({type:"init",identity,build,wasm,moduleName},[wasm.buffer]);
+    return moduleName;
+  }
+  // Verification and compilation only. No formula or response exists yet.
+  function prepare() {
+    const epoch=generation;
+    if (!starting) starting=start(epoch).catch(()=>{
+      if (epoch===generation) unavailable();
+    });
+    return starting;
   }
   function solve(amounts,seconds,revision) {
     cancel();
     const id=++seq, epoch=generation;
     const input={...amounts};
-    const key=JSON.stringify([identity,seconds,
-      manifest.ingredients.map(k=>Object.hasOwn(input,k) ? input[k] : 0)]);
+    const vector=manifest.ingredients.map(k=>Object.hasOwn(input,k) ? input[k] : 0);
     return new Promise(resolve=>{
       const timer=setTimeout(()=>{ if (pending?.id===id) unavailable(); },15000);
-      pending={id,revision,seconds,resolve,key,timer};
-      if (!starting) starting=start(epoch);
-      starting.then(()=>{
-        if (epoch===generation && pending?.id===id)
-          worker.postMessage({type:"solve",amounts:input,seconds,revision,id});
-      }).catch(()=>{ if (epoch===generation) unavailable(); });
+      pending={id,revision,seconds,resolve,timer};
+      prepare().then(moduleName=>{
+        if (epoch!==generation || pending?.id!==id) return;
+        pending.moduleName=moduleName;
+        pending.key=JSON.stringify([identity,moduleName,seconds,vector]);
+        worker.postMessage({type:"solve",amounts:input,seconds,revision,id});
+      }).catch(()=>{ if (epoch===generation && pending?.id===id) unavailable(); });
     });
   }
   return Object.freeze({
-    identity, manifest, solve, cancel, close,
+    identity, manifest, solve, cancel, close, prepare,
     clear() {
       cancel();
       if (worker) worker.postMessage({type:"clear",id:++seq});
