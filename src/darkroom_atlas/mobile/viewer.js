@@ -244,37 +244,71 @@ $("mixForm").onsubmit = event => {
 };
 $("remove").onclick = () => editAmount(0);
 
-function checkImported(data) {
-  const {stock,variants,validation,grid,...required} = table;
-  for (const key of Object.keys(required)) {
-    if (JSON.stringify(data[key]) !== JSON.stringify(required[key])) {
-      throw Error("Incompatible curve field " + key + ".");
-    }
+// Match mobile/integrity.py. Protocol keys are ASCII. Encode each finite
+// number as a tagged binary64 so 20.0, 20 and 2e1 have one representation.
+function hex(bytes) {
+  return Array.from(bytes, x=>x.toString(16).padStart(2,"0")).join("");
+}
+function canonical(value) {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw Error("Nonfinite response.");
+    const bytes = new Uint8Array(8);
+    new DataView(bytes.buffer).setFloat64(0,value,false);
+    return "d"+hex(bytes);
   }
-  if (!Array.isArray(data.curves) || data.curves.length !== 4) throw Error("Expected four curves.");
-  data.curves.forEach(validateCurve);
-  const error = formulaError(data.amounts || {});
+  if (Array.isArray(value)) return "["+value.map(canonical).join(",")+"]";
+  if (value !== null && typeof value === "object") {
+    return "{"+Object.keys(value).sort().map(k=>JSON.stringify(k)+":"+canonical(value[k])).join(",")+"}";
+  }
+  return JSON.stringify(value);
+}
+
+function freezeResponse(value) {
+  if (value !== null && typeof value === "object") {
+    Object.values(value).forEach(freezeResponse);
+    Object.freeze(value);
+  }
+}
+
+async function checkImported(data) {
+  const {stock,variants,validation,grid,...required} = table;
+  const {integrity,...payload} = data;
+  const {amounts,curves,pH,warning,...metadata} = payload;
+  if (canonical(metadata) !== canonical(required)) throw Error("Incompatible curve metadata.");
+  if (!Array.isArray(curves) || curves.length !== 4) throw Error("Expected four curves.");
+  curves.forEach(validateCurve);
+  const error = formulaError(amounts || {});
   if (error) throw Error(error);
-  if (settings.mode === "draft" && !sameRecipe(data.amounts,settings.draft)) {
+  if (settings.mode === "draft" && !sameRecipe(amounts,settings.draft)) {
     throw Error("Curve does not match this draft. Restore stock before loading another formula.");
   }
-  return {amounts:data.amounts, curves:data.curves};
+  if (!Number.isFinite(pH) || typeof warning !== "string" || !warning ||
+      integrity?.format !== "atlas-strip-v1" || Object.keys(integrity).length !== 2 ||
+      typeof integrity.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(integrity.sha256)) {
+    throw Error("Missing or invalid curve integrity record.");
+  }
+  if (!crypto.subtle) throw Error("Open the local HTML file in a browser with Web Crypto.");
+  freezeResponse(data);
+  const bytes = encode(integrity.format+"\n"+canonical(payload));
+  const hash = await crypto.subtle.digest("SHA-256",bytes);
+  if (hex(new Uint8Array(hash)) !== integrity.sha256) throw Error("Curve checksum mismatch.");
+  return data;
 }
 
 $("curve").onchange = async event => {
   const file = event.target.files[0];
   if (!file) return;
   event.target.value = "";
-  const ticket = ++importing;
+  const ticket = ++importing, requested = revision;
   try {
     if (file.size > 65536) throw Error("Choose a single Atlas response file.");
-    const data = checkImported(JSON.parse(await file.text()));
-    if (ticket !== importing) return;
+    const data = await checkImported(JSON.parse(await file.text()));
+    if (ticket !== importing || requested !== revision) return;
     if (!$("mode").querySelector("[value=custom]")) $("mode").add(new Option("Imported strip", "custom"));
     change({mode:"custom",custom:data});
     status("Loaded an experimental curve.");
   } catch (err) {
-    if (ticket === importing) status("Recipe unchanged. " + err.message);
+    if (ticket === importing && requested === revision) status("Recipe unchanged. " + err.message);
   }
 };
 
@@ -392,6 +426,8 @@ async function png(run) {
   const {w,h,data} = src;
   const record = {
     version:1,status:"experimental",tableSha256:digest,revision:id,
+    solverHash:table.solverHash,inputHash:table.inputHash,startHash:table.startHash,
+    exposureHash:table.exposureHash,strip:s.mode === "custom" ? s.custom : undefined,
     film:table.film,format:table.format,temperatureC:20,volumeML:table.volumeML,
     dilution:table.dilution,agitation:table.agitation,seconds:table.times[s.time],
     amounts,units:"g/L",mode:s.mode,ev:s.ev,base:table.base,curve,logH:table.logH,
@@ -441,6 +477,7 @@ $("save").onclick = async () => {
   status("Encoding edit " + run.id + "…");
   try {
     const blob = await png(run);
+    if (settings.mode === "draft") return;
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = "tri-x-experimental-" + run.id + ".png";

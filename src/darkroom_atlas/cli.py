@@ -751,23 +751,12 @@ def mobile_curve_command(
     """Solve an edited D-76 bath on Tri-X at 20 °C and print four scan response curves."""
     import json
 
-    from darkroom_atlas.mobile.response import StripSolver, compact
+    from darkroom_atlas.mobile.response import StripSolver
 
     try:
         edits = _ingredient_edits(changes or [])
         solver = StripSolver(Library(data), start)
-        curve = solver.solve(edits)
-        typer.echo(
-            json.dumps(
-                {
-                    **solver.metadata(),
-                    **compact(curve),
-                    "pH": curve["pH"],
-                    "warning": "Experimental strip response. Mixture solubility is unverified.",
-                },
-                allow_nan=False,
-            )
-        )
+        typer.echo(json.dumps(solver.response(edits), allow_nan=False))
     except (OSError, ValueError, DataError, ArithmeticError, RuntimeError, KeyError) as exc:
         _fail(exc)
 
