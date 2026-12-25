@@ -75,15 +75,15 @@ def default_pitch(grains: GrainSet, areas_um2: np.ndarray) -> float | None:
 
 
 def _arcs(
-    group: np.ndarray, theta: np.ndarray, cos_half: np.ndarray, full: np.ndarray
+    group: np.ndarray, theta: np.ndarray, half: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Split arcs ``theta +- arccos(cos_half)`` (or whole circles) into ``[lo, hi]`` in [0, 2 pi].
+    """Split arcs ``theta +- half`` (or whole circles) into ``[lo, hi]`` in [0, 2 pi].
 
-    Arcs with ``cos_half >= 1`` and not ``full`` are empty and dropped.
+    Drop empty arcs. A half-width of pi denotes a complete circle.
     """
-    keep = full | (cos_half < 1.0)
-    group, theta, cos_half, full = group[keep], theta[keep], cos_half[keep], full[keep]
-    half = np.where(full, math.pi, np.arccos(np.clip(cos_half, -1.0, 1.0)))
+    keep = half > 0.0
+    group, theta, half = group[keep], theta[keep], half[keep]
+    full = half >= math.pi
     lo = np.mod(theta - half, _TWO_PI)
     hi = lo + 2.0 * half
     lo = np.where(full, 0.0, lo)
@@ -126,23 +126,31 @@ def _union_sums(
     )
 
 
+def _intersection_area4(d: np.ndarray, a: float | np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Four times the area of the triangle of centres and a circle intersection.
+
+    Factored Heron formula. For nested or disjoint circles the common chord vanishes.
+    Both intersecting arcs must use the same chord at grazing incidence. Computing
+    arccos for each arc independently loses digits when its cosine rounds to ±1.
+    """
+    span, gap = a + b, np.abs(a - b)
+    return np.sqrt(np.maximum((span - d) * (span + d) * (d - gap) * (d + gap), 0.0))
+
+
 def _coverage_arcs(
     xi: np.ndarray, yi: np.ndarray, ri: np.ndarray, xj: np.ndarray, yj: np.ndarray, rj: np.ndarray,
     j_first: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:  # fmt: skip
-    """Arc of circle ``i`` inside disk ``j``: direction, cos of half-width, whole-circle flag.
+) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
+    """Arc of circle ``i`` inside disk ``j``: direction and half-width.
 
     Coincident equal circles: only the one with ``j_first`` set is covered, so the union
     keeps one copy of the boundary.
     """
     dx, dy = xj - xi, yj - yi
     d = np.hypot(dx, dy)
-    zero = d <= 0.0
-    with np.errstate(divide="ignore", invalid="ignore"):
-        cos_half = (ri * ri + d * d - rj * rj) / (2.0 * ri * d)
-    cos_half = np.where(zero, 1.0, cos_half)
-    full = np.where(zero, (ri < rj) | ((ri == rj) & j_first), cos_half <= -1.0)
-    return np.arctan2(dy, dx), cos_half, full
+    half = np.arctan2(_intersection_area4(d, ri, rj), (ri - rj) * (ri + rj) + d * d)
+    half = np.where((d == 0.0) & (ri == rj), np.where(j_first, math.pi, 0.0), half)
+    return np.arctan2(dy, dx), half
 
 
 def _exact(
@@ -195,10 +203,10 @@ def _exact_block(
     i, j = i[touch], j[touch]
     owner = np.concatenate([i, j])
     other = np.concatenate([j, i])
-    theta, cos_half, full = _coverage_arcs(
+    theta, half = _coverage_arcs(
         x[owner], y[owner], r[owner], x[other], y[other], r[other], other < owner
     )
-    nb_group, nb_lo, nb_hi = _arcs(owner, theta, cos_half, full)
+    nb_group, nb_lo, nb_hi = _arcs(owner, theta, half)
     nb_group, nb_lo, nb_hi = _sort_arcs(nb_group, nb_lo, nb_hi)
     nb_count = np.bincount(nb_group, minlength=n)
     nb_start = np.cumsum(nb_count) - nb_count
@@ -235,14 +243,11 @@ def _exact_block(
         s = np.flatnonzero(~inside)
         if s.size:
             ks = disk[s]
-            with np.errstate(divide="ignore", invalid="ignore"):
-                cos_out = (radius * radius - d[s] ** 2 - rr[s] ** 2) / (2.0 * d[s] * rr[s])
-            zero = d[s] <= 0.0
-            cos_out = np.where(zero, 1.0, cos_out)
-            full_out = np.where(zero, rr[s] > radius, cos_out <= -1.0)
-            ex_group, ex_lo, ex_hi = _arcs(
-                np.arange(s.size), np.arctan2(ry[s], rx[s]), cos_out, full_out
-            )
+            area4 = _intersection_area4(d[s], radius, rr[s])
+            delta = (radius - rr[s]) * (radius + rr[s])
+            theta = np.arctan2(ry[s], rx[s])
+            half_out = np.arctan2(area4, delta - d[s] ** 2)
+            ex_group, ex_lo, ex_hi = _arcs(np.arange(s.size), theta, half_out)
             cnt = nb_count[ks]
             total = int(cnt.sum())
             rep = np.repeat(np.arange(s.size), cnt)
@@ -261,11 +266,8 @@ def _exact_block(
             area += np.bincount(ap[s], weights=val, minlength=cq.shape[0])
 
             # Aperture arcs inside some disk (Green origin at the centre: r^2 dtheta / 2).
-            with np.errstate(divide="ignore", invalid="ignore"):
-                cos_in = (radius * radius + d[s] ** 2 - rr[s] ** 2) / (2.0 * radius * d[s])
-            cos_in = np.where(zero, 1.0, cos_in)
-            full_in = np.where(zero, rr[s] > radius, cos_in <= -1.0)
-            a_group, a_lo, a_hi = _arcs(ap[s], np.arctan2(ry[s], rx[s]), cos_in, full_in)
+            half_in = np.arctan2(area4, delta + d[s] ** 2)
+            a_group, a_lo, a_hi = _arcs(ap[s], theta, half_in)
             a_len, _, _ = _union_sums(a_group, a_lo, a_hi, cq.shape[0])
             area += 0.5 * radius * radius * a_len
 
