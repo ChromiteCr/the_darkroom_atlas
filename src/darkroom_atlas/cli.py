@@ -735,3 +735,38 @@ def developer_command(
         )
     except (OSError, DataError, ValueError) as exc:
         _fail(exc)
+
+
+@app.command("mobile-curve")
+def mobile_curve_command(
+    start: Annotated[Path, typer.Option(help="D1 starting values JSON for this response set.")],
+    changes: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--set", help="SPECIES=AMOUNT[:UNIT], default g/L. Repeat once per ingredient."
+        ),
+    ] = None,
+    data: DataOption = None,
+) -> None:
+    """Solve an edited D-76 bath on Tri-X at 20 °C and print four scan response curves."""
+    import json
+
+    from darkroom_atlas.mobile.response import StripSolver, compact
+
+    try:
+        edits = _ingredient_edits(changes or [])
+        solver = StripSolver(Library(data), start)
+        curve = solver.solve(edits)
+        typer.echo(
+            json.dumps(
+                {
+                    **solver.metadata(),
+                    **compact(curve),
+                    "pH": curve["pH"],
+                    "warning": "Experimental strip response. Mixture solubility is unverified.",
+                },
+                allow_nan=False,
+            )
+        )
+    except (OSError, ValueError, DataError, ArithmeticError, RuntimeError, KeyError) as exc:
+        _fail(exc)
