@@ -578,10 +578,13 @@ def develop_frame(
     *,
     block_cells: int = BLOCK_CELLS,
     halo_cells: int | None = None,
+    strict_tank: bool = False,
 ) -> EmulsionState:
     """The develop step with an explicit block size and halo (``None``: spec D1 3.6).
 
-    :func:`develop_bw` is this with the spec values; tests use small blocks.
+    :func:`develop_bw` uses D1 defaults. With ``strict_tank=True``, D1.5 also
+    requires convergence of the bath trajectory and pH. Failure after all
+    allowed passes raises an error instead of returning an unconverged image.
     """
     if state.material.model != MODEL:
         raise ValueError(f"material {state.material.id!r} is not a {MODEL!r} material")
@@ -675,7 +678,16 @@ def develop_frame(
                 j_zero,
             )
             deltas.append(check.delta)
-            if check.passed or n_pass == tk.MAX_EXTRA_PASSES:
+            converged = check.trajectory_passed if strict_tank else check.passed
+            if converged:
+                break
+            if n_pass == tk.MAX_EXTRA_PASSES:
+                if strict_tank:
+                    raise RuntimeError(
+                        f"tank did not converge in {n_pass + 1} passes: silver "
+                        f"{check.delta:.4g}, depletion {check.depletion_change:.4g}, "
+                        f"pH {check.ph_change:.4g}"
+                    )
                 break
             bulk = check.trajectory
             j_zero = np.array(
@@ -709,6 +721,8 @@ def develop_frame(
         "depletion_change": check.depletion_change,
         "ph_change": check.ph_change,
     }
+    if strict_tank:
+        prepass_meta["strict_tank"] = True
     if contraction:
         prepass_meta["contraction"] = contraction
     agitation = None if step.agitation is None else step.agitation.model_dump()

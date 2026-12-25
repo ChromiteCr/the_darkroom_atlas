@@ -206,3 +206,97 @@ def test_tank_prepass_check(prepass_vs_coupled):
     final = np.array([meta["bulk_final"][c] for c in cond.solution.component_ids])
     scale = tk.depletion_scale(traj[:, :-1])
     assert np.max(np.abs(final - traj[-1, :-1]) / scale) <= 1e-2
+
+
+@pytest.mark.parametrize(
+    "delta,depletion,ph,passed",
+    [(1e-3, 1e-2, 1e-3, True), (1.1e-3, 0, 0, False), (0, 1.1e-2, 0, False), (0, 0, 1.1e-3, False)],
+)
+def test_strict_prepass_checks_all_outputs(delta, depletion, ph, passed):
+    check = pp.PrepassCheck(delta, depletion, ph, None)
+    assert check.trajectory_passed is passed
+
+
+@pytest.mark.slow
+def test_strict_tank_matches_live_frame(film_material, monkeypatch):
+    """D07. 128 by 192 pixels over 32 by 48 chemistry cells. Include the halo."""
+    h, w, pitch, halo, block = 128, 192, 6.0, 2, 48
+    factor = int(dstep.CHEM_CELL_UM / pitch)
+    real = dstep.resolve_kinetics
+    monkeypatch.setattr(dstep, "resolve_kinetics", lambda *a: _h.with_test_rates(real(*a)))
+    trajectories = []
+    check = pp.prepass_check
+
+    def record(*args):
+        trajectories.append(args[-3])
+        return check(*args)
+
+    monkeypatch.setattr(pp, "prepass_check", record)
+    ev, es = _s.scene((h, w))
+    tank = {
+        "volume_ml": 300.0,
+        "film_area_cm2": _s.ROLL_CM2,
+        "image_area_fraction": {"value": 1.0, "unit": "1", "source": "assumed"},
+    }
+    step = _s.develop_step(time="120s", dilution="1+1", tank=tank)
+    lib = _s.Library()
+    state = _s.make_state(film_material, ev, es, pitch)
+    out = dstep.develop_frame(
+        state, step, _s._step_ctx(lib), block_cells=block, halo_cells=halo, strict_tank=True
+    )
+    cond = dstep._conditions(
+        film_material, "135", _h.EXPOSURE_TIME_S, "image", step, lib.bath("d-76"), lib
+    )
+    n = block + 2 * halo
+    pad_v = np.zeros((factor * n + 1, factor * n + 1, N_Z))
+    pad_s = np.zeros_like(pad_v)
+    offset = halo * factor
+    pad_v[offset : offset + h, offset : offset + w] = ev
+    pad_s[offset : offset + h, offset : offset + w] = es
+    weights = np.zeros((n, n))
+    weights[halo : halo + h // factor, halo : halo + w // factor] = 1
+    coupled = run_ensemble(
+        cond.film,
+        cond.solution,
+        cond.kin,
+        cond.schedule,
+        Members(pad_v, pad_s, "raster", pixel_um=pitch),
+        n_cells=n * n,
+        cell_weights=weights.ravel(),
+        lateral=Lateral((n, n), 24.0, "neumann"),
+        tank=cond.tank,
+    )
+    reference = pp.trajectory_array(coupled.bulk)
+    current = pp.trajectory_array(trajectories[-1])
+    depletion = tk.depletion_change(current[:, :-1], reference[:, :-1])
+    ph = np.max(abs(pp.bulk_ph(cond.solution, current) - pp.bulk_ph(cond.solution, reference)))
+    mass = (coupled.silver.sum(axis=1) + coupled.silver_physical).reshape(h, w)
+    silver = np.max(abs(_s.silver_total(out) - mass))
+    print("strict passes", len(trajectories), "depletion", depletion, "ph", ph, "silver", silver)
+    assert out.meta["develop"]["prepass"]["strict_tank"]
+    assert depletion <= 1e-2
+    assert ph <= 1e-3
+    assert silver <= 3e-3
+
+
+def test_strict_tank_rejects_disagreement_after_last_pass(film_material, monkeypatch):
+    calls = []
+
+    def unconverged(*args):
+        calls.append(args[-3])
+        # Converged silver alone must never qualify a divergent bromide trajectory.
+        return pp.PrepassCheck(0.0, 0.02, 0.0, calls[-1])
+
+    monkeypatch.setattr(pp, "prepass_check", unconverged)
+    ev, es = _s.scene((2, 2))
+    state = _s.make_state(film_material, ev, es, 24.0)
+    with pytest.raises(RuntimeError, match="tank did not converge.*depletion 0.02"):
+        dstep.develop_frame(
+            state,
+            _s.develop_step(time="1s"),
+            _s._step_ctx(_s.Library()),
+            block_cells=2,
+            halo_cells=1,
+            strict_tank=True,
+        )
+    assert len(calls) == 1 + tk.MAX_EXTRA_PASSES
