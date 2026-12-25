@@ -1732,6 +1732,11 @@ def _integrate(
         c0, t0 = (np.asarray(a, dtype=np.float64) for a in initial)
         state.conc[:, :, : st.kc] = c0
         state.conc[:, :, st.it] = t0
+        if presoaked:
+            # Supplied wet columns no longer contain the dry gel initial state.
+            # Start Newton from the same bath pH on both sides of the gel face
+            # to avoid roundoff gradients at equilibrium. TOTH still sets the root.
+            state.ph[:] = solution.ph
     scale_c = ros.concentration_scale(bulk0[: st.kc])
     scale_all = np.concatenate([scale_c, [max(abs(float(bulk0[st.it])), ros.MIN_SCALE_MOL_L)]])
 

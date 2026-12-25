@@ -85,6 +85,18 @@ def test_single_disk_is_the_lens_area(d, r):
         assert 1.0 - t == pytest.approx(lens_area(d, 5.0, r) / (25.0 * math.pi), abs=1e-12)
 
 
+@pytest.mark.parametrize("radius", [1.0, 2.5, 5.5])
+def test_grazing_disk_has_continuous_area(radius):
+    # One representable step across a tangency changes area by O(step**1.5).
+    # An acos of independently rounded cosines can instead lose O(sqrt(step)).
+    d_inner = np.nextafter(abs(5.0 - radius), math.inf)
+    d_outer = np.nextafter(5.0 + radius, 0.0)
+    t_inner = transmit_one([d_inner], [0.0], radius)
+    t_outer = transmit_one([d_outer], [0.0], radius)
+    assert t_inner == pytest.approx(1.0 - min(1.0, (radius / 5.0) ** 2), abs=1e-14)
+    assert t_outer == pytest.approx(1.0, abs=1e-14)
+
+
 @pytest.mark.parametrize(("d", "r"), [(0.0, 5.0), (0.0, 6.0), (1.0, 7.0), (1.0, 6.0)])
 def test_disk_containing_the_aperture_is_opaque(d, r):
     assert transmit_one([d], [0.0], r) == pytest.approx(0.0, abs=1e-12)
