@@ -1,0 +1,82 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from typer.testing import CliRunner
+
+from darkroom_atlas.cli import app
+from darkroom_atlas.mobile import response
+from darkroom_atlas.mobile.response import (
+    HQ,
+    METOL,
+    StripSolver,
+    cubic_weights,
+    evaluate_grid,
+    grid_points,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+START = ROOT / "docs/research/d1/d1-start-values.json"
+TABLE = json.loads(Path(response.__file__).with_name("trix.json").read_text())
+
+
+def test_grid_domain_and_splits():
+    points = list(grid_points())
+    assert len(points) == len({(i, j) for i, j, _ in points}) == 41
+    for k, (i, j, edits) in enumerate(points):
+        assert i % 2 == j % 2 == (k >= 25)
+        assert [e.species for e in edits] == [METOL, HQ]
+        assert [e.amount for e in edits] == [1.5 + i / 8, 4 + j / 4]
+    assert np.shape(TABLE["grid"]) == (5, 5, 4, 36)
+    assert TABLE["status"] == "experimental"
+    assert TABLE["validation"]["visual"]["max_density_error"] < 0.000108
+    assert TABLE["validation"]["scan"]["max_unclipped_scan_error_pct"] < 0.045
+    assert HQ not in TABLE["variants"]["off"]["amounts"]
+    assert METOL not in TABLE["variants"]["off-m"]["amounts"]
+    assert TABLE["variants"]["kbr"]["amounts"]["potassium-bromide"] == 0.2
+    for value in [*TABLE["variants"].values(), {"curves": TABLE["grid"][2][2]}]:
+        assert np.min(np.diff(value["curves"], axis=1)) > 0
+
+
+@pytest.mark.parametrize("x", [-1, 4.1, float("nan"), float("inf")])
+def test_cubic_refuses_extrapolation(x):
+    with pytest.raises(ValueError, match="outside"):
+        cubic_weights(x)
+
+
+def test_cubic_midpoints_are_tests_only():
+    for x in np.linspace(0, 4, 65):
+        assert cubic_weights(x) @ np.arange(5.0) ** 3 == pytest.approx(x**3)
+    rows = {}
+    for i, j, _ in grid_points():
+        visual = (np.arange(35) + 1) * 0.02 + i**3 / 1000 + j**2 / 200
+        rows[i, j] = {"fog": np.full(4, visual[0] - 0.02), "density": np.tile(visual, (4, 1))}
+    h = np.array(TABLE["logH"])
+    assert evaluate_grid(rows, h)["max_density_error"] < 1e-12
+    rows[1, 1]["density"][1, 12] += 0.008
+    assert evaluate_grid(rows, h)["max_density_error"] == pytest.approx(0.008)
+    del rows[7, 7]
+    with pytest.raises(ValueError, match="midpoints"):
+        evaluate_grid(rows, h)
+
+
+def test_pack_matches_model_and_process():
+    solver = StripSolver(response.Library(ROOT / "data"), START)
+    for key, value in solver.metadata().items():
+        assert TABLE[key] == value
+    assert TABLE["stock"] == solver.editor.prepare([]).amounts
+
+
+@pytest.mark.slow
+def test_cli_removed_agent_matches_direct_table():
+    result = CliRunner().invoke(
+        app, ["mobile-curve", "--start", str(START), "--set", "hydroquinone=0"]
+    )
+    assert result.exit_code == 0, result.output
+    record = json.loads(result.stdout)
+    assert record["amounts"] == TABLE["variants"]["off"]["amounts"]
+    np.testing.assert_allclose(
+        record["curves"], TABLE["variants"]["off"]["curves"], atol=1e-10, rtol=0
+    )
+    assert record["status"] == "experimental"
