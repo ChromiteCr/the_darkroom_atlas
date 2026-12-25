@@ -502,3 +502,47 @@ def test_env_override(monkeypatch):
     assert Library().root == FIXTURES
     monkeypatch.delenv("DARKROOM_ATLAS_DATA")
     assert default_data_root() == REPO_DATA
+
+
+def test_wheel_preserves_explicit_overrides(tmp_path, monkeypatch):
+    from darkroom_atlas.data import library
+
+    package = tmp_path / "site-packages" / "darkroom_atlas"
+    monkeypatch.setattr(library, "_PACKAGE", package)
+    monkeypatch.setenv(library.ENV_DATA_ROOT, str(FIXTURES))
+    assert Library().root == FIXTURES
+    assert Library(REPO_DATA).root == REPO_DATA
+    monkeypatch.delenv(library.ENV_DATA_ROOT)
+    # A broken install must never use an unrelated data/ tree.
+    (tmp_path / "data").mkdir()
+    assert default_data_root() == package / "_assets"
+    with pytest.raises(DataNotFound, match="data directory does not exist"):
+        Library()
+
+
+def test_wheel_checks_installed_asset_record(tmp_path, monkeypatch):
+    import base64
+    from importlib import metadata
+
+    from darkroom_atlas.data import library
+
+    package = tmp_path / "site-packages" / "darkroom_atlas"
+    monkeypatch.setattr(library, "_PACKAGE", package)
+    monkeypatch.delenv(library.ENV_DATA_ROOT, raising=False)
+    root = package / "_assets"
+    path = _write_yaml(root / "films" / "a.yaml", _material_data())
+    entry = metadata.PackagePath("darkroom_atlas/_assets/films/a.yaml")
+    digest = base64.urlsafe_b64encode(hashlib.sha256(path.read_bytes()).digest())
+    entry.hash = metadata.FileHash("sha256=" + digest.decode("ascii").rstrip("="))
+    monkeypatch.setattr(metadata, "files", lambda _: [entry])
+    assert Library().material("a").id == "a"
+    extra = _write_yaml(root / "films" / "extra.yaml", _material_data("extra"))
+    with pytest.raises(DataError, match="unexpected asset"):
+        Library()
+    extra.unlink()
+    _write_yaml(path, _material_data("a", name="new"))
+    with pytest.raises(DataError, match="differs from wheel record"):
+        Library()
+    path.unlink()
+    with pytest.raises(DataNotFound, match="missing installed asset"):
+        Library()

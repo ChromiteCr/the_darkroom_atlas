@@ -26,9 +26,11 @@ Every problem is reported as a :class:`DataError` whose message lines read
 ``<file path>: <field path>: <problem>``.
 """
 
+import base64
 import hashlib
 import os
 from collections.abc import Hashable, Iterator
+from importlib import metadata
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
@@ -67,6 +69,8 @@ __all__ = [
 
 ENV_DATA_ROOT = "DARKROOM_ATLAS_DATA"
 """Environment variable that overrides the default data root."""
+
+_PACKAGE = Path(__file__).resolve().parents[1]
 
 Kind = Literal["material", "bath", "process"]
 
@@ -117,11 +121,43 @@ class DataNotFound(DataError):
 
 
 def default_data_root() -> Path:
-    """The data root: ``$DARKROOM_ATLAS_DATA`` if set, else the repository's ``data/``."""
+    """Use the explicit override, checkout data for source installs, or wheel assets."""
     override = os.environ.get(ENV_DATA_ROOT)
     if override:
         return Path(override).expanduser()
-    return Path(__file__).resolve().parents[3] / "data"
+    if _PACKAGE.parent.name == "src" and (_PACKAGE.parent.parent / "pyproject.toml").is_file():
+        return _PACKAGE.parent.parent / "data"
+    return _PACKAGE / "_assets"
+
+
+def _check_installed_assets(root: Path) -> None:
+    """Catch missing or mixed-version runtime files using the installed wheel's RECORD."""
+    try:
+        files = metadata.files("darkroom-atlas") or ()
+    except metadata.PackageNotFoundError as exc:
+        raise DataError(f"{root}: missing installed distribution metadata") from exc
+    expected = {
+        root.parent.joinpath(*entry.parts[1:]): entry.hash
+        for entry in files
+        if entry.parts[:2] == ("darkroom_atlas", "_assets")
+        or (
+            entry.parts[:2] == ("darkroom_atlas", "mobile")
+            and entry.suffix in {".json", ".html", ".js", ".css"}
+        )
+    }
+    if not expected:
+        raise DataError(f"{root}: no runtime assets in the installed wheel record")
+    for path, digest in expected.items():
+        if not path.is_file():
+            raise DataNotFound(f"{path}: missing installed asset")
+        if digest is None or digest.mode != "sha256":
+            raise DataError(f"{path}: missing SHA-256 in the installed wheel record")
+        actual = base64.urlsafe_b64encode(hashlib.sha256(path.read_bytes()).digest())
+        if actual.rstrip(b"=").decode("ascii") != digest.value:
+            raise DataError(f"{path}: installed asset differs from wheel record")
+    for path in root.rglob("*"):
+        if path.suffix in {".yaml", ".csv"} and path not in expected:
+            raise DataError(f"{path}: unexpected asset in installed library")
 
 
 # --------------------------------------------------------------------------------------
@@ -305,6 +341,8 @@ class Library:
         self._root = Path(root) if root is not None else default_data_root()
         if not self._root.is_dir():
             raise DataNotFound(f"{self._root}: data directory does not exist")
+        if self._root == _PACKAGE / "_assets":
+            _check_installed_assets(self._root)
 
     @property
     def root(self) -> Path:
