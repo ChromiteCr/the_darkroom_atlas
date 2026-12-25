@@ -14,9 +14,9 @@ let decoding;
 /* ATLAS_TONE */
 /* ATLAS_LOCAL */
 
-// The same 16-bit sRGB lookup drives both paths. Where supported, keep
-// the preview canvas in RGBA16F. Half-code conversion happens once, before
-// upload, so the fragment shader cannot truncate instead of rounding.
+// Both backends consume the same 16-bit sRGB lookup. Convert to the
+// selected storage precision before upload so the shader never truncates
+// a half-float value that should have been rounded up.
 // A binary16 framebuffer can be present even when the JS runtime lacks
 // Float16Array. The normalized denominator 65535 is odd, so 16-bit input
 // codes never land halfway between adjacent positive binary16 numbers.
@@ -41,11 +41,10 @@ function makeDisplay() {
       shader(gl.VERTEX_SHADER, "void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}");
       shader(gl.FRAGMENT_SHADER, [
         "precision highp float; precision highp int;",
-        "uniform highp usampler2D inputY, lut; uniform bool fp; out vec4 pixel;",
+        "uniform highp usampler2D inputY; uniform highp sampler2D lut; out vec4 pixel;",
         "void main(){ivec2 p=ivec2(gl_FragCoord.xy); p.y=textureSize(inputY,0).y-1-p.y;",
         "int v=int(texelFetch(inputY,p,0).r);",
-        "uint q=texelFetch(lut,ivec2(v%256,v/256),0).r;",
-        "float y=fp?unpackHalf2x16(q).x:float(q)/65535.;",
+        "float y=texelFetch(lut,ivec2(v%256,v/256),0).r;",
         "pixel=vec4(y,y,y,1.);}"
       ].join("\n"));
       gl.linkProgram(program);
@@ -60,16 +59,17 @@ function makeDisplay() {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
         gl.uniform1i(gl.getUniformLocation(program, name), index);
       }
-      const fp = gl.getUniformLocation(program,"fp");
+
       const floating = gl.drawingBufferStorage &&
         (gl.getExtension("EXT_color_buffer_half_float") || gl.getExtension("EXT_color_buffer_float"));
-      const upload = floating ? new Uint16Array(65536) : null;
+      let upload;
       let last = null, high = false;
       canvas.addEventListener("webglcontextlost", event => {
         event.preventDefault();
         if (!canvas.isConnected) return;
         canvas.replaceWith(canvas.cloneNode());
         display = cpuDisplay($("photo"));
+        source.visible = 0;
         refresh();
       });
       return (src, lut) => {
@@ -93,17 +93,31 @@ function makeDisplay() {
               return cpu(src,lut);
             }
           }
-          gl.uniform1i(fp,high);
+          // The tone texture has a fixed 256 x 256 layout. Allocate it
+          // once per input and update its contents for each new revision.
+          upload = high ? new Uint16Array(65536) : new Uint8Array(65536);
+          gl.activeTexture(gl.TEXTURE1);
+          gl.texImage2D(gl.TEXTURE_2D,0,high ? gl.R16F : gl.R8,256,256,0,gl.RED,
+            high ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,null);
           gl.viewport(0, 0, src.pw, src.ph);
           gl.activeTexture(gl.TEXTURE0);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16UI, src.pw, src.ph, 0, gl.RED_INTEGER, gl.UNSIGNED_SHORT, src.preview);
           last = src;
         }
         if (high) for (let i=0; i<lut.length; ++i) upload[i] = halfCodes[lut[i]];
+        else for(let i=0; i<lut.length; ++i) upload[i]=Math.round(lut[i]/257);
         gl.activeTexture(gl.TEXTURE1);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16UI, 256, 256, 0, gl.RED_INTEGER, gl.UNSIGNED_SHORT, high ? upload : lut);
+        gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,256,256,gl.RED,high ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,upload);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
-        if (gl.isContextLost()) throw Error("Graphics context lost.");
+        // An allocation or upload can fail without a context-lost event.
+        // Never attach the new revision to old pixels. Redraw the very
+        // same lookup on a fresh CPU surface or fail the whole draw.
+        if (gl.isContextLost() || gl.getError()!==gl.NO_ERROR) {
+          const candidate=canvas.cloneNode();
+          canvas.replaceWith(candidate);
+          display=cpuDisplay(candidate);
+          return display(src,lut);
+        }
         return {backend:"WebGL 2",high};
       };
     } catch (err) {
@@ -120,9 +134,18 @@ function cpuDisplay(canvas) {
   try { ctx = canvas.getContext("2d",{alpha:false,colorType:"float16"}); }
   catch { /* Older 2D implementations can reject the storage option. */ }
   ctx ||= canvas.getContext("2d",{alpha:false});
-  const floating = ctx.getContextAttributes?.().colorType === "float16";
-  let frame, rgba, high;
-  const render = (src, lut) => {
+  if (!ctx) return ()=>{ throw Error("Preview surface unavailable."); };
+  const floating = ctx.getContextAttributes?.()?.colorType === "float16";
+  canvas.addEventListener("contextlost",()=>{
+    if (!canvas.isConnected || !source) return;
+    source.visible=0;
+    refresh();
+  });
+  canvas.addEventListener("contextrestored",()=>{
+    if (canvas.isConnected && source) refresh();
+  });
+  let frame,pixels,gray,high;
+  const render = (src,lut)=>{
     if (!frame || frame.width !== src.pw || frame.height !== src.ph) {
       canvas.width = src.pw;
       canvas.height = src.ph;
@@ -133,15 +156,23 @@ function cpuDisplay(canvas) {
       }
       frame ||= ctx.createImageData(src.pw,src.ph);
       high = frame.pixelFormat === "rgba-float16";
-      rgba = high ? new Uint16Array(frame.data.buffer) : frame.data;
-      for (let i=3; i<rgba.length; i+=4) rgba[i] = high ? halfCodes[65535] : 255;
+      // Copy one aligned RGBA pixel at a time. A word holds four channel
+      // codes in platform order. RGBA16F values are in [0,1] and opaque,
+      // so neither byte order can produce a NaN in the 64-bit view.
+      const Word = high ? Float64Array : Uint32Array;
+      pixels = new Word(frame.data.buffer);
+      gray = new Word(65536);
+      const packed = high ? new Uint16Array(gray.buffer) : new Uint8Array(gray.buffer);
+      for (let k=0; k<65536; ++k) {
+        const v=high ? halfCodes[k] : Math.round(k/257);
+        packed[4*k]=packed[4*k+1]=packed[4*k+2]=v;
+        packed[4*k+3]=high ? halfCodes[65535] : 255;
+      }
     }
-    for (let i=0; i<src.preview.length; ++i) {
-      const code = lut[src.preview[i]];
-      const v = high ? halfCodes[code] : Math.round(code/257);
-      rgba[4*i] = rgba[4*i+1] = rgba[4*i+2] = v;
-    }
+    const preview = src.preview;
+    for(let i=0;i<preview.length;++i) pixels[i]=gray[lut[preview[i]]];
     ctx.putImageData(frame,0,0);
+    if (ctx.isContextLost?.()) throw Error("Preview surface lost. Waiting for recovery.");
     return {backend:"CPU",high};
   };
   render.floating=floating;
@@ -625,18 +656,30 @@ $("curve").onchange = async event => {
   }
 };
 
-function plot(lut) {
-  const ctx = $("chart").getContext("2d");
-  ctx.clearRect(0,0,640,128);
-  for (let i=0; i<640; ++i) {
-    const y = lut[Math.round(65535*(i/639)**3)] / 65535;
-    ctx.fillStyle = "#ffad6a";
-    ctx.fillRect(i,91-y*88,1,4);
-    const v = Math.round(255*y);
-    ctx.fillStyle = "rgb("+v+","+v+","+v+")";
-    ctx.fillRect(i,106,1,22);
+// A small software canvas avoids enqueuing over a thousand separate
+// draw commands for the curve and gray ramp on every completed edit.
+const plotContext=$("chart").getContext("2d",{willReadFrequently:true});
+const plotFrame=plotContext.createImageData(640,128);
+const plotGray=new Uint32Array(plotFrame.data.buffer);
+const plotIndex=Uint16Array.from({length:640},(_,i)=>Math.round(65535*(i/639)**3));
+function plot(lut){
+  plotGray.fill(0);
+  const data=plotFrame.data;
+  for(let x=0;x<640;++x) {
+    const y=lut[plotIndex[x]]/65535;
+    const r=Math.round(91-y*88),v=Math.round(y*255);
+    for(let i=0;i<4;++i) {
+      const k=4*((r+i)*640+x);
+      data[k]=255;data[k+1]=173;data[k+2]=106;data[k+3]=255;
+    }
+    const k=4*(106*640+x);
+    data[k]=data[k+1]=data[k+2]=v;
+    data[k+3]=255;
   }
+  for(let i=107;i<128;++i)plotGray.copyWithin(640*i,640*106,640*107);
+  plotContext.putImageData(plotFrame,0,0);
 }
+
 function draft(id,mix,reason) {
   current = null;
   source.visible = 0;
@@ -772,7 +815,7 @@ function release() {
   ++loading;
   decoding?.abort();
   decoding=null;
-  toneCache.clear();
+  clearTone();
   phoneSolver.close();
   source.visible = 0;
   refresh();
@@ -804,10 +847,25 @@ const crcTable = Uint32Array.from({length:256},(_,i)=>{
 });
 function u32(n) {return Uint8Array.of(n>>>24,n>>>16,n>>>8,n);}
 const encode = s => new TextEncoder().encode(s);
+// Slice the PNG CRC by four bytes for long output blocks. The parser
+// uses the independent byte-at-a-time recurrence, including short tails.
+const crcSlices=[crcTable];
+for(let j=1; j<=3; ++j)
+  crcSlices.push(Uint32Array.from(crcSlices[j-1],v=>crcTable[v&255]^(v>>>8)));
+function crcOutput(crc,data) {
+  const [c0,c1,c2,c3]=crcSlices;
+  const words=new DataView(data.buffer,data.byteOffset,data.byteLength);
+  let i=0;
+  for(;i+4<=data.length;i+=4) {
+    const v=crc^words.getUint32(i,true);
+    crc=c3[v&255]^c2[(v>>>8)&255]^c1[(v>>>16)&255]^c0[v>>>24];
+  }
+  return crcBytes(crc,data.subarray(i));
+}
+
 function chunk(type, data) {
   const name = encode(type);
-  let crc = 0xffffffff;
-  for (const part of [name,data]) crc=crcBytes(crc,part);
+  const crc = crcOutput(crcBytes(0xffffffff,name),data);
   return [u32(data.length),name,data,u32(crc ^ 0xffffffff)];
 }
 // On high-entropy photographs DEFLATE can be expensive for a small saving.
@@ -831,6 +889,28 @@ async function useStored({w,h,data},lut,signal) {
   return compressed > .8*sample.length;
 }
 
+// Reduce the Adler-32 sums at most 5552 bytes apart. Even starting
+// at 65520 with every byte 255, the larger sum stays below 2^32.
+function adler(bytes,i,end,a,b) {
+  while (i<end) {
+    const stop=Math.min(end,i+5552);
+    for (;i+8<=stop;i+=8) {
+      a+=bytes[i]; b+=a;
+      a+=bytes[i+1]; b+=a;
+      a+=bytes[i+2]; b+=a;
+      a+=bytes[i+3]; b+=a;
+      a+=bytes[i+4]; b+=a;
+      a+=bytes[i+5]; b+=a;
+      a+=bytes[i+6]; b+=a;
+      a+=bytes[i+7]; b+=a;
+    }
+    for(;i<stop;++i) { a+=bytes[i]; b+=a; }
+    a%=65521;
+    b%=65521;
+  }
+  return [a,b];
+}
+
 // RFC 1950 zlib stream with RFC 1951 stored blocks. The final empty block
 // terminates the stream. Adler-32 covers bytes including the PNG filter byte.
 function storedStream() {
@@ -849,12 +929,7 @@ function storedStream() {
         out[pos++]=(~n)>>>8;
         out.set(bytes.subarray(i,i+n),pos);
         pos+=n;
-        for (let j=i; j<i+n; ++j) {
-          a+=bytes[j];
-          b+=a;
-        }
-        a%=65521;
-        b%=65521;
+        [a,b]=adler(bytes,i,i+n,a,b);
       }
       if (pos) controller.enqueue(out);
     },
@@ -986,6 +1061,7 @@ async function startEditor() {
     }
     for (const value of [table,ingredients,scan,stock]) freezeResponse(value);
     testChart();
+    phoneSolver.prepare();
     $("editor").inert = false;
   } catch (err) {
     $("draftNote").hidden = false;

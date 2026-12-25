@@ -222,3 +222,29 @@ def test_archived_high_bit_replay_matches_the_original_numerical_draw():
             assert bench["pss"]["missing"] == 0
             assert bench["pss"]["peak"] == max(bench["pss"]["stages"].values())
             assert "readback" in bench["pss"]["stages"]
+
+
+@pytest.mark.skipif(not NODE, reason="requires Node")
+def test_output_crc_with_unaligned_views_and_tails():
+    source = (MOBILE / "viewer.js").read_text()
+    code = (
+        'const assert=require("node:assert/strict"), zlib=require("node:zlib");\n'
+        + source[source.index("function crcBytes(") : source.index("function releaseBytes(")]
+        + source[source.index("const crcTable = ") : source.index("async function useStored(")]
+        + """
+        for (const n of [0,1,2,3,4,5,7,8,9,65534,65535,65536,512064,2097216]) {
+          const bytes=Uint8Array.from({length:n+5},(_,i)=>(i*109+(i>>>3))&255);
+          for (let offset=0;offset<4;++offset) {
+            const data=bytes.subarray(offset,offset+n);
+            const [size,label,block,check]=chunk("IDAT",data);
+            assert.equal(Buffer.from(size).readUInt32BE(),n);
+            assert.equal(block,data);
+            const input=Buffer.concat([label,data]);
+            const crc=Buffer.from(check).readUInt32BE();
+            assert.equal(crc,(crcBytes(0xffffffff,input)^0xffffffff)>>>0);
+            if(zlib.crc32) assert.equal(crc,zlib.crc32(input));
+          }
+        }
+        """
+    )
+    subprocess.run([NODE, "-"], input=code, text=True, check=True, timeout=20)

@@ -42,6 +42,11 @@ select{width:100%;margin-top:7px}
 #cancelExport,#tryLocal{width:100%;margin-top:8px}
 #tryLocal{color:var(--orange)}
 #solverInfo{margin:8px 0;min-height:3em;overflow-wrap:anywhere}
+/* Reserve both lines for status on narrow displays. Neither the previous
+   revision label nor a refined solve should move a slider under the pointer. */
+figcaption.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:1080px){figcaption.row{min-height:36px}}
+@media(max-width:380px){#solverInfo{min-height:4.5em}}
 #revision{text-align:right}
 #white{display:inline-block}
 #message{min-height:22px;font-size:13px;overflow-wrap:anywhere}

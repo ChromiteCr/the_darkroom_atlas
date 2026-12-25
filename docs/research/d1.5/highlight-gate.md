@@ -74,3 +74,25 @@ selected comparisons and the worst relative error was 0.344210%.
 The diagnostic runs had one primary and nine refined clipping
 differences. Those attempts did not determine the shown result.
 The next independent test must repeat both error and clipping checks.
+
+## Third build, additional slider failure
+
+The [extended sweep](slider-check.md) found an unresolved clipping
+disagreement. The [first 96 zero-bromide pairs](editor-rejection-v3.json)
+were evaluated in increasing Metol order, 1.500 through 1.975 g/L.
+At 1.940 g/L, 720 s and log₁₀ H 0.1625 the reference Y was 0.99988516.
+The accepted primary calculation gave 1.00038190. The worst measured
+relative error on that curve was only 0.087330%. This demonstrates the
+limit of screening the remaining knots in isolation. An unsampled point
+between two knots can still cross white. The build fails even though
+the point is outside the viewer's exposure range.
+
+Apply the fallback specified above. On both attempts require **every**
+knot, including the last, to have unclipped Y strictly below 0.99.
+The monotone interpolant then stays below 0.99 on the whole wedge.
+Conditional on the strict 1% relative numerical limit this precludes a
+change of clipping state. Retain every direct comparison and rejection
+test, the previous development and estimator samples, both Wasm modules
+and the finite-tank integrator. Expect many 720 s cases to require a
+matching desktop result. Do not infer accuracy outside the sampled
+conditions. Repeat the independent draw only after freezing that change.

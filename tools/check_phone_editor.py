@@ -13,7 +13,7 @@ from scipy.interpolate import PchipInterpolator
 
 from darkroom_atlas.mobile.integrity import _canonical
 from darkroom_atlas.readout.scan import SCAN_D_REF, SCAN_G_REF, SCAN_Y_REF, scan_inversion
-from tools.build_phone import MOBILE, run_wasm
+from tools.build_phone import MOBILE, MODULES, highlight_safe, matched_wasm
 from tools.check_exposure import javascript
 from tools.check_phone_strip import compare
 from tools.mobile_editor_draw import FROZEN
@@ -90,7 +90,7 @@ def score(refs, manifest):
                     "refined": refine,
                 }
             )
-    results = run_wasm(MOBILE / "strip.wasm", manifest, jobs)["results"]
+    results = matched_wasm(MOBILE, manifest, jobs)["results"]
     rows, tests, scipy = {}, [], []
     for index, key in enumerate(refs):
         ref = refs[key]
@@ -101,6 +101,9 @@ def score(refs, manifest):
             out.validate()
             row, prediction = compare(ref, out)
             curve = np.roll(out.density, 1).tolist()
+            safe = highlight_safe(curve, manifest["model"])
+            if result["highlightSafe"] != safe or (result["accepted"] and not safe):
+                raise ValueError(f"incorrect clipping guard at {key}")
             tests.append({"settings": None, "control": [curve], "x": ref["probes"].tolist()})
             scipy.append(prediction[36:])
             if not row["combined_pct"] < 1:
@@ -114,6 +117,11 @@ def score(refs, manifest):
                     "stats": row,
                     "vector": jobs[n]["vector"],
                     "bulk": list(out.bulk),
+                    "diagnostics": dict(
+                        zip(manifest["statistics"], result["values"][196:], strict=True)
+                    ),
+                    "exposure": result["exposurePct"],
+                    "indicator": result["indicator"],
                 }
             )
     if len(rows) * 2 != len(results):
@@ -127,7 +135,9 @@ def chosen(pair):
     return next((row for row in pair if row["accepted"]), None)
 
 
-def verify_cases(records, scores, identity):
+def verify_cases(records, scores, identity, module="strip-simd.wasm"):
+    if module not in MODULES:
+        raise ValueError("unknown Wasm module")
     actual = {(r["key"], r["time"]): r for r in records}
     if len(actual) != len(records) or actual.keys() != scores.keys():
         raise ValueError("incomplete or repeated browser coverage")
@@ -143,22 +153,31 @@ def verify_cases(records, scores, identity):
         record = entry["record"]
         if (
             record["identity"] != identity
-            or json.loads(record["key"]) != [identity, key[1], expected["vector"]]
+            or record["moduleName"] != module
+            or json.loads(record["key"]) != [identity, module, key[1], expected["vector"]]
             or record["seconds"] != key[1]
             or record["refined"] != expected["refined"]
             or record["curve"] != expected["curve"]
             or record["bulk"] != expected["bulk"]
+            or record["stats"] != expected["diagnostics"]
+            or record["precision"] != "binary64"
+            or record["interpolation"] != "logH-pchip-linear-fog-v1"
             or record["status"] != "experimental"
             or "draft" in entry
         ):
             raise ValueError(f"wrong revision, input or result at {key}")
-        np.testing.assert_allclose(record["estimatePct"], expected["estimate"], rtol=0, atol=1e-12)
+        np.testing.assert_allclose(
+            [record["estimatePct"], record["exposurePct"], record["indicator"]],
+            [expected["estimate"], expected["exposure"], expected["indicator"]],
+            rtol=0,
+            atol=1e-12,
+        )
         if expected["stats"]["combined_pct"] > expected["estimate"]:
             raise ValueError(f"underestimated error at {key}")
     return actual
 
 
-def summarize(scores):
+def summarize(scores, examples=EXPORTS):
     result = {}
     for name, select in [
         ("primary", lambda pair: pair[0]),
@@ -189,7 +208,7 @@ def summarize(scores):
             "counts_by_seconds": {str(t): sum(k[1] == t for k in rows) for t in TIMES},
             "refined": sum(r["refined"] for r in rows.values()),
         }
-    for key in EXPORTS:
+    for key in examples:
         result[key] = chosen(scores[key, 480])["stats"]["combined_pct"]
     return result
 
@@ -255,9 +274,8 @@ def max_pct(actual, expected):
     return float(100 * np.max(np.abs(actual / expected - 1)))
 
 
-def readout(record, used, truth):
-    # This PCHIP implementation is independent of the shipped JS. Only the
-    # other input (truth) comes from direct D1 development of each exact code.
+def local_readout(record, used):
+    # This PCHIP implementation is independent of the shipped JavaScript.
     x = record["logH"]
     d = np.asarray(record["curve"])
     h = (used / 65535.0) * (10 / 400) / 0.18
@@ -265,14 +283,20 @@ def readout(record, used, truth):
     pred = PchipInterpolator(x, d[1:], extrapolate=False)(np.log10(np.maximum(h, first)))
     pred[h < first] = np.interp(h[h < first], [0, first], d[:2])
     linear = scan_inversion(pred, record["base"])
+    clipped = np.minimum(linear, 1)
+    srgb = np.where(clipped <= 0.0031308, 12.92 * clipped, 1.055 * clipped ** (1 / 2.4) - 0.055)
+    codes = np.zeros(65536, dtype=np.int32)
+    codes[used] = np.rint(srgb * 65535)
+    return codes, linear
+
+
+def readout(record, used, truth):
+    codes, linear = local_readout(record, used)
     expected = scan_inversion(truth[used], record["base"])
     numerical = max_pct(linear, expected)
     if not numerical < 1:
         raise ValueError("direct image numerical budget exceeded")
     clipped = np.minimum(linear, 1)
-    srgb = np.where(clipped <= 0.0031308, 12.92 * clipped, 1.055 * clipped ** (1 / 2.4) - 0.055)
-    codes = np.zeros(65536, dtype=np.int32)
-    codes[used] = np.rint(srgb * 65535)
     return (
         codes,
         clipped,
@@ -283,6 +307,28 @@ def readout(record, used, truth):
             "clip_mismatch_levels": int(np.count_nonzero((linear >= 1) != (expected >= 1))),
         },
     )
+
+
+def gray8_limit(linear):
+    """Best pointwise linear Y possible with one grayscale sRGB8 code."""
+    if linear.shape != (65536,) or not np.all((linear > 0) & (linear <= 1)):
+        raise ValueError("expected a positive, clipped 16-bit sweep")
+    gray = decode(np.arange(256), 255)
+    above = np.searchsorted(gray, linear)
+    below = above - 1
+    # The transfer is increasing. No other grayscale code can be closer.
+    lower = 100 * np.abs(gray[below] / linear - 1)
+    upper = 100 * np.abs(gray[above] / linear - 1)
+    best = np.minimum(lower, upper)
+    i = int(np.argmax(best))
+    return {
+        "worst_input": i,
+        "target_y": float(linear[i]),
+        "adjacent_codes": [int(below[i]), int(above[i])],
+        "adjacent_errors_pct": [float(lower[i]), float(upper[i])],
+        "best_possible_pct": float(best[i]),
+        "over_0_8_pct": int(np.count_nonzero(best > 0.8)),
+    }
 
 
 def verify_photo(y, truth, png, preview, metadata):
@@ -400,7 +446,110 @@ def verify_precision(root, name, backend, truth, meta, editor_sha):
     }
 
 
+def display_codes(y, records, *, stock=False):
+    """Independently reproduce both quantizations for the exact preview pixels."""
+    if y.shape != (3000, 4000):
+        raise ValueError("expected the 12 MP test image")
+    rows = ((np.arange(825) + 0.5) * 3000 / 825).astype(int)
+    cols = ((np.arange(1100) + 0.5) * 4000 / 1100).astype(int)
+    used = np.unique(y[np.ix_(rows, cols)])
+    table = json.loads((MOBILE / "trix.json").read_bytes())
+    curves = {k: r["record"]["curve"] for (k, t), r in records.items() if t == 480}
+    if stock:
+        curves["stock"] = table["grid"][2][2][1]
+    result = {}
+    for key, curve in curves.items():
+        codes, _ = local_readout({"curve": curve, **table}, used)
+        result[key] = (
+            (codes[used] / 65535).astype(np.float16),
+            np.rint(codes[used] / 257).astype(np.uint8),
+        )
+    return result
+
+
+def check_rate(group, rows, previous, images):
+    """Recount changes at both display precisions, including the very first frame."""
+    count = 0
+    for row in rows:
+        current = images[row["key"]]
+        distinct = all(not np.array_equal(a, b) for a, b in zip(previous, current, strict=True))
+        if distinct != row["distinct"]:
+            raise ValueError("miscounted a change in the rendered image")
+        previous = current
+        count += int(distinct)
+    elapsed = group["elapsed"]
+    if not 0 < elapsed < np.inf or group["fps"] != 1000 * count / elapsed:
+        raise ValueError("incorrect frame rate or elapsed time")
+
+
+def check_workload(report, names, images, records):
+    """A changed recipe or a completed worker message alone is not a frame."""
+    batches = report["batches"]
+    expected = {
+        "uncached": names,
+        "cache": names[-4:] * 24,
+        "add": [k for k in names if k.startswith("joint-")][:12],
+        "remove": [k for k in names if k.startswith("zero-")][:8],
+        "cold": names[:10],
+    }
+    if batches.keys() != expected.keys() or report["previewCodes"] != len(images["stock"][0]):
+        raise ValueError("incomplete edit batches or preview lattice")
+    previous = images["stock"]
+    last = 0
+    for key, order in expected.items():
+        group = batches[key]
+        rows = group["rows"]
+        if [row["key"] for row in rows] != order:
+            raise ValueError("different edit order or coverage")
+        for row in rows:
+            receipt = records[row["key"], 480]
+            if (
+                row["id"] <= last
+                or row["refined"] != receipt["record"]["refined"]
+                or row["cached"] != (key == "cache")
+                or (key == "uncached" and row["id"] != receipt["id"])
+                or not 0 <= row["workerMs"] <= row["ms"] + 1
+                or not 0 < row["ms"] < np.inf
+            ):
+                raise ValueError("stale or inconsistent timed edit")
+            last = row["id"]
+        if key in ("uncached", "cache"):
+            if sum(row["ms"] for row in rows) > group["elapsed"] + 1e-5:
+                raise ValueError("serial edits exceed the elapsed time")
+            check_rate(group, rows, previous, images)
+        previous = images[order[-1]]
+    group = report["drag"]
+    frames = group["frames"]
+    starts = {int(i): t for i, t in group["starts"].items()}
+    if (
+        list(starts) != list(range(last + 1, last + 91))
+        or np.any(np.diff(list(starts.values())) < 0)
+        or not frames
+        or frames[-1]["id"] != last + 90
+        or group["completed"] != len(frames)
+        or group["cancelled"] != 90 - len(frames)
+        or group["discarded"] < 0
+    ):
+        raise ValueError("unaccounted paced edit")
+    current = last
+    for row in frames:
+        index = row["id"]
+        if (
+            not current < index <= last + 90
+            or names[index - last - 1] != row["key"]
+            or row["refined"] != records[row["key"], 480]["record"]["refined"]
+            or not 0 <= row["workerMs"] <= row["ms"] + 1
+            or not 0 < row["ms"] <= group["elapsed"]
+            or starts[index] - starts[last + 1] + row["ms"] > group["elapsed"] + 1e-5
+        ):
+            raise ValueError("stale or inconsistent paced frame")
+        current = index
+    check_rate(group, frames, previous, images)
+
+
 def timings(samples):
+    if not len(samples) or not np.all(np.isfinite(samples)) or np.min(samples) < 0:
+        raise ValueError("missing or invalid timing samples")
     return {
         "count": len(samples),
         "median": float(np.median(samples)),
@@ -409,28 +558,61 @@ def timings(samples):
     }
 
 
-def benchmark(report):
+def benchmark(report, interval=100):
+    pss = report["pss"]
+    if (
+        report["dimensions"] != [4000, 3000, 1100, 825]
+        or pss["intervalMs"] != interval
+        or not pss["samples"]
+        or pss["peak"] != max(pss["stages"].values())
+        or not {"load", "save", "readback"} <= pss["stages"].keys()
+    ):
+        raise ValueError("unexpected image geometry or missing memory sample")
     groups = {}
     for key, batch in report.get("batches", {}).items():
         rows = batch["rows"]
+        if len(rows) != {"uncached": 98, "cache": 96, "cold": 10, "add": 12, "remove": 8}[
+            key
+        ] or any(r["cached"] != (key == "cache") for r in rows):
+            raise ValueError("missing edit or unexpected cache reuse")
         groups[key] = {
             "ms": timings([r["ms"] for r in rows]),
             "worker_ms": timings([r["workerMs"] for r in rows]),
             "changed": sum(r["distinct"] for r in rows),
             "fps": batch.get("fps"),
+            "elapsed_ms": batch.get("elapsed"),
         }
     if "drag" in report:
         drag = report["drag"]
+        if (
+            len(drag["starts"]) != 90
+            or len(drag["starts"]) != drag["completed"] + drag["cancelled"]
+            or len(drag["frames"]) != drag["completed"]
+        ):
+            raise ValueError("unaccounted paced edit")
         groups["drag"] = {
+            "completed": drag["completed"],
+            "discarded": drag["discarded"],
             "ms": timings([r["ms"] for r in drag["frames"]]),
             "changed": sum(r["distinct"] for r in drag["frames"]),
             "sent": len(drag["starts"]),
             "fps": drag["fps"],
+            "elapsed_ms": drag["elapsed"],
             "cancelled": drag["cancelled"],
         }
     for edit, name in ((False, "save"), (True, "save_while_editing")):
-        groups[name] = timings([row["ms"] for row in report["saves"] if row["editing"] == edit])
-    return {"chromium": report["chromium"], "pss": report["pss"], "timings": groups}
+        saves = [row for row in report["saves"] if row["editing"] == edit]
+        if len(saves) != 10 or any(not 0 <= row["handoffMs"] <= row["ms"] for row in saves):
+            raise ValueError("invalid download handoff")
+        groups[name] = timings([row["ms"] for row in saves])
+        groups[name]["download_event"] = timings([row["handoffMs"] for row in saves])
+        groups[name]["after_event"] = timings([row["ms"] - row["handoffMs"] for row in saves])
+    return {
+        "chromium": report["chromium"],
+        "module": report["moduleName"],
+        "pss": report["pss"],
+        "timings": groups,
+    }
 
 
 def analyze(args, refs, plan):
@@ -454,6 +636,8 @@ def analyze(args, refs, plan):
         truth_ramp = direct(args.ramp, None, ramp, "requested", refs["requested", 480]["scan"][:36])
         if args.noise:
             noisy_y = levels(args.noise_source)
+        if args.high_saves:
+            high_y = levels(args.precision / "large.png")
     for backend in ("cpu", "webgl"):
         root = args.browser
         replay = json.loads((root / f"{backend}-test.json").read_bytes())
@@ -462,17 +646,46 @@ def analyze(args, refs, plan):
             if (
                 reports["editorSha256"] != sha(html)
                 or reports["sourceSha256"] != source_hash
+                or reports["moduleName"] != "strip-simd.wasm"
                 or reports["backend"] != backend
+                or reports["compositor"] != "swiftshader"
                 or reports["requests"] != ["https://offline.invalid/viewer"]
             ):
                 raise ValueError("stale browser exercise")
         if args.fallback:
             low = json.loads((args.fallback / f"{backend}-test.json").read_bytes())
-            for field in ("editorSha256", "sourceSha256", "backend", "requests"):
+            for field in (
+                "editorSha256",
+                "sourceSha256",
+                "backend",
+                "requests",
+                "moduleName",
+                "compositor",
+            ):
                 if low[field] != replay[field]:
                     raise ValueError(f"stale fallback run, {field} changed")
-        actual = verify_cases(bench["records"], scores, plan["files"]["phone.json"])
-        images, fallback = {}, {}
+        identity = plan["files"]["phone.json"]
+        actual = verify_cases(bench["records"], scores, identity, bench["moduleName"])
+        check_workload(
+            bench, list(plan["metol_kbr_g_per_l"]), display_codes(y, actual, stock=True), actual
+        )
+        images, fallback, scalar = {}, {}, {}
+        if args.scalar:
+            alt = json.loads((args.scalar / f"{backend}-test.json").read_bytes())
+            if alt["moduleName"] != "strip.wasm" or any(
+                alt[field] != replay[field]
+                for field in ("editorSha256", "sourceSha256", "backend", "requests", "compositor")
+            ):
+                raise ValueError("stale scalar replay")
+            alternate = verify_cases(
+                [
+                    dict(entry, key=entry["label"], time=entry["seconds"])
+                    for entry in alt["exports"]
+                ],
+                {(k, 480): scores[k, 480] for k in EXPORTS},
+                identity,
+                alt["moduleName"],
+            )
         for key in EXPORTS:
             ref = refs[key, 480]
             truth = direct(args.pixels, args.source, y, key, ref["scan"][:36])
@@ -490,6 +703,29 @@ def analyze(args, refs, plan):
             images[key] = verify_photo(
                 y, truth, png, root / f"{backend}-{key}-preview.png", metadata
             )
+            if args.scalar:
+                # The two files must identify their *different* modules. The
+                # decoded pixels and selected physics must be identical.
+                captured = alternate[key, 480]
+                alt_png = args.scalar / f"{backend}-{key}.png"
+                scalar[key] = verify_photo(
+                    y,
+                    truth,
+                    alt_png,
+                    args.scalar / f"{backend}-{key}-preview.png",
+                    {**metadata, "worker": captured},
+                )
+                if (
+                    scalar[key]["sha256"] != captured["sha256"]
+                    or scalar[key]["revision"] != captured["revision"]
+                    or scalar[key]["storage"] != "rgba16f"
+                    or scalar[key]["sha256"] == images[key]["sha256"]
+                    or captured["checksum"] == actual[key, 480]["checksum"]
+                    or retained.setdefault(("scalar", key), scalar[key]) != scalar[key]
+                ):
+                    raise ValueError("scalar export provenance or backend mismatch")
+                with Image.open(alt_png) as a, Image.open(png) as b:
+                    np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
             if args.fallback:
                 fallback[key] = verify_photo(
                     y,
@@ -519,6 +755,7 @@ def analyze(args, refs, plan):
                 summary["export_code_error"] = int(np.abs(codes - lut).max())
                 summary["render_pct"] = max_pct(decode(lut, 65535), linear)
                 summary["vs_d1_pct"] = max_pct(decode(lut, 65535), d1)
+                summary["gray8_limit"] = gray8_limit(linear)
                 if (
                     summary["export_code_error"] > 1
                     or summary["render_pct"] >= 0.8
@@ -545,6 +782,7 @@ def analyze(args, refs, plan):
             "trace": trace,
             "images": images,
             "fallback": fallback,
+            "scalar": scalar,
             "stats": replay["stats"],
             **benchmark(bench),
         }
@@ -564,38 +802,54 @@ def analyze(args, refs, plan):
                     raise ValueError("high-precision backend disagreement")
                 high[image] = item
             result[backend]["precision"] = high
-        if args.noise:
-            noisy = json.loads((args.noise / f"{backend}-bench.json").read_bytes())
-            if noisy["editorSha256"] != sha(html) or noisy["sourceSha256"] == source_hash:
-                raise ValueError("stale compression stress exercise")
-            stress = {"sourceSha256": noisy["sourceSha256"], **benchmark(noisy)}
+        for group, folder, path, bits, encoding in (
+            ("stress", args.noise, args.noise_source, 8, "deflate-stored"),
+            (
+                "high_bit_saves",
+                args.high_saves,
+                args.precision / "large.png" if args.high_saves else None,
+                16,
+                "deflate",
+            ),
+        ):
+            if not folder:
+                continue
+            run = json.loads((folder / f"{backend}-bench.json").read_bytes())
+            if (
+                run["editorSha256"] != sha(html)
+                or run["sourceSha256"] == source_hash
+                or run["moduleName"] != bench["moduleName"]
+                or run["backend"] != backend
+                or run["compositor"] != "swiftshader"
+                or run["requests"] != bench["requests"]
+            ):
+                raise ValueError("stale stress exercise or network access")
+            stress = {"sourceSha256": run["sourceSha256"], **benchmark(run)}
             if args.ramp:
-                if (
-                    sha(args.noise_source.read_bytes()) != noisy["sourceSha256"]
-                    or noisy["backend"] != backend
-                    or noisy["requests"] != bench["requests"]
-                ):
-                    raise ValueError("incorrect stress input or network access")
+                if sha(path.read_bytes()) != run["sourceSha256"]:
+                    raise ValueError("incorrect stress input")
+                pixels = noisy_y if bits == 8 else high_y
                 metadata = {
                     "ref": refs["requested", 480],
                     "worker": actual["requested", 480],
                     "manifest": manifest,
                     "script_hash": sha(script),
-                    "source_crc": crc(noisy_y),
+                    "source_crc": crc(pixels),
+                    "source_info": {"decoder": "png-srgb", "bits": bits, "type": 2},
                 }
                 for edit, label in ((False, "save"), (True, "editing")):
                     item = verify_photo(
-                        noisy_y, truth_ramp, args.noise / f"{backend}-{label}.png", None, metadata
+                        pixels, truth_ramp, folder / f"{backend}-{label}.png", None, metadata
                     )
-                    last = next(r for r in reversed(noisy["saves"]) if r["editing"] == edit)
+                    last = next(r for r in reversed(run["saves"]) if r["editing"] == edit)
                     if (
-                        item["encoding"] != "deflate-stored"
+                        item["encoding"] != encoding
                         or last["sha256"] != item["sha256"]
                         or item["revision"] != last["revision"]
                     ):
                         raise ValueError("unexpected stress encoder, contents or revision")
                     stress[label] = item
-            result[backend]["stress"] = stress
+            result[backend][group] = stress
     return result, scores
 
 
@@ -654,8 +908,10 @@ def main():
     p.add_argument("--browser", type=Path)
     p.add_argument("--source", type=Path)
     p.add_argument("--fallback", type=Path)
+    p.add_argument("--scalar", type=Path, help="check portable Wasm replay and decoded images")
     p.add_argument("--noise", type=Path)
     p.add_argument("--noise-source", type=Path)
+    p.add_argument("--high-saves", type=Path, help="12 MP RGB16 input save benchmarks")
     p.add_argument("--ramp", type=Path)
     p.add_argument("--receipt", type=Path)
     p.add_argument("--precision", type=Path, help="replay 16-bit PNG test inputs and exports")
@@ -666,6 +922,8 @@ def main():
         return
     if not all((args.pixels, args.viewer, args.browser, args.source)):
         p.error("supply --pixels, --viewer, --browser and --source")
+    if args.high_saves and not args.precision:
+        p.error("supply --precision to check the high-bit save benchmarks")
     if args.precision and not args.ramp:
         p.error("supply --ramp to compare high-bit inputs against direct D1")
     if args.ramp and args.noise and not args.noise_source:

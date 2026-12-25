@@ -1,0 +1,179 @@
+{
+  "manifestSha256": "8d71e9dd283d7e82a722e0a32f82130dce9e8513269dec7ddc8d10e5eea00689",
+  "seed": 2918506659,
+  "pairs": 96,
+  "status": "rejected",
+  "exceptions": [
+    {
+      "draft": false,
+      "invalid": true,
+      "case": "met-388",
+      "seconds": 720,
+      "refined": false,
+      "estimatePct": 0.8508232863251276,
+      "measuredPct": 0.08732969629268172,
+      "clipping": [
+        {
+          "index": 122,
+          "logH": 0.1625000000000001,
+          "referenceY": 0.9998851580290317,
+          "solverY": 1.0003818994858997
+        }
+      ]
+    }
+  ],
+  "by_time": {
+    "360": {
+      "drafts": [],
+      "shown": 96,
+      "max_pct": 0.42486717771855753
+    },
+    "480": {
+      "drafts": [],
+      "shown": 96,
+      "max_pct": 0.36675242694527155
+    },
+    "600": {
+      "drafts": [
+        "met-300",
+        "met-301",
+        "met-302",
+        "met-303",
+        "met-304",
+        "met-305",
+        "met-306",
+        "met-307",
+        "met-308",
+        "met-309",
+        "met-310",
+        "met-311",
+        "met-312",
+        "met-313",
+        "met-314"
+      ],
+      "shown": 81,
+      "max_pct": 0.11250743240542871
+    },
+    "720": {
+      "drafts": [
+        "met-300",
+        "met-301",
+        "met-302",
+        "met-303",
+        "met-304",
+        "met-305",
+        "met-306",
+        "met-307",
+        "met-308",
+        "met-309",
+        "met-310",
+        "met-311",
+        "met-312",
+        "met-313",
+        "met-327",
+        "met-328",
+        "met-329",
+        "met-330",
+        "met-331",
+        "met-370",
+        "met-371",
+        "met-372",
+        "met-373",
+        "met-374",
+        "met-375",
+        "met-376"
+      ],
+      "shown": 70,
+      "max_pct": 0.0988900805264814
+    }
+  },
+  "numerical": {
+    "primary": {
+      "curves": 384,
+      "points": 67584,
+      "worst": [
+        "met-310",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.21458072844391385,
+        "fog_pct": 0.001760693724839335,
+        "random_pct": 0.1959695515723503,
+        "quarter_pct": 0.21458072844391385,
+        "knots_pct": 0.21191639276025853,
+        "max_delta_D": 0.0005224315866297902,
+        "silver_g_m2": 0.00042342203659212485,
+        "bulk_mol_L": 1.2863890456175523e-09,
+        "balance_mol_L_um": 4.111929907679723e-09,
+        "silver_closure_g_m2": 8.255115341304631e-16
+      },
+      "clip_mismatches": 2,
+      "clipped": 2634,
+      "counts_by_seconds": {
+        "360": 96,
+        "480": 96,
+        "600": 96,
+        "720": 96
+      },
+      "refined": 0
+    },
+    "refined": {
+      "curves": 384,
+      "points": 67584,
+      "worst": [
+        "met-395",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.4400974062247043,
+        "fog_pct": 0.0028185859992646556,
+        "random_pct": 0.4141780042591692,
+        "quarter_pct": 0.437913760475761,
+        "knots_pct": 0.4400974062247043,
+        "max_delta_D": 0.0010727006993184185,
+        "silver_g_m2": 0.0008812398299780644,
+        "bulk_mol_L": 2.6474889634030788e-09,
+        "balance_mol_L_um": 4.21735135702761e-09,
+        "silver_closure_g_m2": 8.322335875998732e-16
+      },
+      "clip_mismatches": 5,
+      "clipped": 2634,
+      "counts_by_seconds": {
+        "360": 96,
+        "480": 96,
+        "600": 96,
+        "720": 96
+      },
+      "refined": 384
+    },
+    "shown": {
+      "curves": 343,
+      "points": 60368,
+      "worst": [
+        "met-314",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.42486717771855753,
+        "fog_pct": 0.0020896006057147254,
+        "random_pct": 0.39971766210330495,
+        "quarter_pct": 0.42227826632392773,
+        "knots_pct": 0.42486717771855753,
+        "max_delta_D": 0.0010354991456033025,
+        "silver_g_m2": 0.0008497806945021447,
+        "bulk_mol_L": 2.5485965101440903e-09,
+        "balance_mol_L_um": 4.111929907679723e-09,
+        "silver_closure_g_m2": 8.255115341304631e-16
+      },
+      "clip_mismatches": 1,
+      "clipped": 1982,
+      "counts_by_seconds": {
+        "360": 96,
+        "480": 96,
+        "600": 81,
+        "720": 70
+      },
+      "refined": 30
+    }
+  }
+}

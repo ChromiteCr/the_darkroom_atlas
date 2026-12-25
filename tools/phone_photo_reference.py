@@ -21,7 +21,7 @@ from PIL import Image
 from tools.mobile_editor_draw import FROZEN
 from tools.mobile_reference import ROOT, TIMES, measure, metol_only, model, setup
 
-PLAN = ROOT / "docs/research/d1.5/editor-draw-v1.json"
+PLAN = ROOT / "docs/research/d1.5/editor-draw-v3.json"
 EXPORTS = ("joint-00", "requested", "removed")
 
 

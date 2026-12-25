@@ -3,11 +3,16 @@
 // presentation. It says nothing about phone display timing or thermal limits.
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
+const {createHash} = require("node:crypto");
 const {run,save,ready,pixels} = require("./phone_browser.cjs");
 
 // PSS accounts for shared pages proportionally. Sample only the dedicated test
 // browser and its children. SwiftShader has no separate physical GPU counter.
 async function profile(browser) {
+  // Keep the historical 100 ms interval for the timed comparison. The
+  // denser run is intentionally separate to avoid changing the workload.
+  const intervalMs=process.argv.includes("--dense-memory") ? 20 : 100;
+  let last=performance.now(),maxGapMs=0;
   const cdp = await browser.newBrowserCDPSession();
   let sampling=false, missing=0, samples=0, peak=0, gpu=0, renderer=0, step="load";
   const stages={};
@@ -23,6 +28,9 @@ async function profile(browser) {
       }));
       const sum=type=>values.reduce((s,[k,v])=>s+(!type || k===type ? v : 0),0);
       const total=sum();
+      const now=performance.now();
+      maxGapMs=Math.max(maxGapMs,now-last);
+      last=now;
       peak=Math.max(peak,total);
       stages[phase]=Math.max(stages[phase]||0,total);
       gpu=Math.max(gpu,sum("GPU"));
@@ -32,26 +40,44 @@ async function profile(browser) {
     finally { sampling=false; }
   }
   await sample();
-  const timer=setInterval(sample,100);
+  const timer=setInterval(sample,intervalMs);
   return {
     stage(label) { step=label; },
     async stop() {
       clearInterval(timer);
       while (sampling) await new Promise(resolve=>setImmediate(resolve));
       await sample();
-      return {intervalMs:100,peak,renderer,gpu,samples,missing,stages};
+      return {intervalMs,maxGapMs,peak,renderer,gpu,samples,missing,stages};
     }
   };
 }
 
 async function replay(pairs) {
-  // Compare all input codes actually present in this preview to decide if the
-  // displayed 8-bit image changed. Do not count refreshes of the same pixels.
+  // Compare all input codes present. Require change in the actual storage
+  // precision and also the older conservative 8-bit comparison. The canvas
+  // readback check is separate so it doesn't stall the compositor per edit.
   const seen=new Uint8Array(65536);
   for (const x of source.preview) seen[x]=1;
   const codes=Uint16Array.from(seen.keys()).filter(i=>seen[i]);
+  const high=current.preview.storage==="rgba16f";
+  const native=high ? new Uint16Array(Float16Array.from({length:65536},(_,i)=>i/65535).buffer) : null;
   function frame() {
-    return Uint8Array.from(codes,i=>Math.round(current.lut[i]/257));
+    if (high!==(current.preview.storage==="rgba16f")) throw Error("Preview precision changed");
+    const data=new Uint32Array(codes.length), lut=current.lut;
+    for (let j=0;j<codes.length;++j) {
+      const value=lut[codes[j]], low=Math.round(value/257);
+      data[j]=((high ? native[value] : low)<<8)|low;
+    }
+    return data;
+  }
+  function changed(a,b) {
+    let storage=false, low=false;
+    for (let j=0;j<a.length && !(storage&&low);++j) {
+      const difference=a[j]^b[j];
+      if (difference>>>8) storage=true;
+      if (difference&255) low=true;
+    }
+    return storage&&low;
   }
   const channel=new MessageChannel();
   function afterRender() {
@@ -73,6 +99,18 @@ async function replay(pairs) {
   const update=([met,br],time=1)=>change({...selectFormula(localFormula(met,br)),time});
   const clear=()=>{ phoneSolver.clear(); toneCache.clear(); };
   const checksums=new Map();
+  function verify(label,key,pair,cached) {
+    if (!current?.local || current.id!==source.visible || current.id!==revision ||
+        current.local.revision!==revision || current.s.met!==pair[0] ||
+        current.s.br!==pair[1] || current.local.record.seconds!==480 ||
+        $("photo").hidden || $("save").disabled) throw Error(label+" unresolved "+key);
+    const {local}=current;
+    if (local.cached!==cached) throw Error(label+" wrong cache path "+key);
+    if (checksums.has(key) && checksums.get(key)!==local.checksum)
+      throw Error("A fresh result disagrees with a previous result");
+    checksums.set(key,local.checksum);
+    return local;
+  }
   async function batch(label,items,cached,action,record=false) {
     const rows=[];
     let previous=frame();
@@ -81,14 +119,8 @@ async function replay(pairs) {
       const t=performance.now();
       action(pair);
       const stamp=await end(revision);
-      if (!current?.local || current.id!==source.visible || current.s.met!==pair[0] ||
-          current.s.br!==pair[1] || $("save").disabled) throw Error(label+" unresolved "+key);
-      const {local}=current;
-      if (local.cached!==cached) throw Error(label+" wrong cache path "+key);
-      if (checksums.has(key) && checksums.get(key)!==local.checksum)
-        throw Error("A fresh result disagrees with a previous result");
-      checksums.set(key,local.checksum);
-      const actual=frame(), distinct=actual.some((v,i)=>v!==previous[i]);
+      const local=verify(label,key,pair,cached);
+      const actual=frame(), distinct=changed(actual,previous);
       previous=actual;
       rows.push({key,id:current.id,ms:stamp-t,workerMs:local.workerMs,distinct,
         cached:local.cached,refined:local.record.refined});
@@ -97,7 +129,10 @@ async function replay(pairs) {
     const elapsed=performance.now()-started;
     batches[label]={rows,elapsed,fps:1000*rows.filter(r=>r.distinct).length/elapsed};
   }
-  // First request includes cold worker construction. All 98 pairs differ.
+  // Discard even the empty automatically prepared worker so the first
+  // serial request still includes construction, verification and compile.
+  phoneSolver.close();
+  toneCache.clear();
   await batch("uncached",unique,false,pair=>update(pair),true);
   const four=unique.slice(-4);
   await batch("cache",Array.from({length:96},(_,i)=>four[i%4]),true,pair=>update(pair));
@@ -140,27 +175,36 @@ async function replay(pairs) {
   clear();
   const before=phoneSolver.diagnostics(), start=performance.now(), cadence=1000/30;
   let i=0, last=current.id, previous=frame();
-  const starts={}, frames=[];
+  const starts={}, frames=[], requests={};
   while (i<90 || current?.id!==revision) {
     await raf();
     if (performance.now()-start>18000) throw Error("Drag did not settle");
     if (current?.id===revision && current.id!==last) {
       const stamp=await afterRender();
       last=current.id;
+      const [key,pair]=requests[last];
+      const local=verify("drag",key,pair,false);
       const actual=frame();
-      frames.push({id:last,ms:stamp-starts[last],distinct:actual.some((v,j)=>v!==previous[j])});
+      frames.push({id:last,key,ms:stamp-starts[last],distinct:changed(actual,previous),
+        workerMs:local.workerMs,refined:local.record.refined});
       previous=actual;
     }
     if (i<90 && performance.now()-start>=i*cadence) {
       const t=performance.now();
-      update(unique[i++][1]);
+      const item=unique[i++];
+      update(item[1]);
+      requests[revision]=item;
       starts[revision]=t;
     }
   }
   if (last!==current.id) throw Error("Missing final frame");
   const elapsed=performance.now()-start;
+  const after=phoneSolver.diagnostics();
   const drag={starts,frames,elapsed,fps:1000*frames.filter(r=>r.distinct).length/elapsed,
-    cancelled:phoneSolver.diagnostics().cancelled-before.cancelled};
+    completed:after.completed-before.completed,cancelled:after.cancelled-before.cancelled,
+    discarded:after.discarded-before.discarded};
+  if (drag.completed!==frames.length || drag.completed+drag.cancelled!==i ||
+      after.hits!==before.hits || after.active) throw Error("Unaccounted paced request");
   // Remaining 294 comparisons are correctness checks, outside all timings.
   clear();
   for (const time of [0,2,3]) {
@@ -195,6 +239,11 @@ async function bench({page,browser,backend,open,name,info,pairs}) {
     const result=savesOnly ? {} : await page.evaluate(replay,pairs);
     if (!savesOnly) {
       assert.equal(result.records.length,4*Object.keys(pairs).length);
+      for (const entry of result.records) {
+        if (!entry.record) continue;
+        assert.equal(entry.record.moduleName,info.moduleName);
+        assert.equal(entry.checksum,createHash("sha256").update(JSON.stringify(entry.record)).digest("hex"));
+      }
       console.log(backend,"handled",result.records.length,"cases,",result.records.filter(x=>x.draft).length,
         "drafts, serial fps",result.batches.uncached.fps,"cached",result.batches.cache.fps,
         "paced fps",result.drag.fps);

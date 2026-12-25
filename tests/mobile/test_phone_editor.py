@@ -21,7 +21,7 @@ NODE = shutil.which("node")
 def test_independent_draw_is_not_in_the_application(tmp_path):
     plan = check_plan()
     assert (
-        sha(PLAN.read_bytes()) == "41e4b2813c11c21fbf0e4664053ede261a3245d9944dccbcb137aa4a7825d24c"
+        sha(PLAN.read_bytes()) == "2e85d6d4cb83b0c3361f8da7c55fe58c3f5205a94b03c0a1cf5ac48305e9fcc9"
     )
     pairs = plan["metol_kbr_g_per_l"]
     assert pairs["requested"] == [1.625, 0.25]
@@ -122,13 +122,15 @@ def test_replay_cannot_omit_drafts_or_relabel_a_result():
         verify_cases([entry], {("unresolved", 720): [blocked, mismatched]}, "a")
 
 
-def test_archived_editor_errors_cover_all_cases_and_shown_clipping_decisions():
-    plan = check_plan()
-    receipt = json.loads(PLAN.with_name("editor-errors-v1.json").read_bytes())
-    results = json.loads(PLAN.with_name("editor-results-v1.json").read_bytes())
+@pytest.mark.parametrize("version", ("v1",))
+def test_archived_editor_errors_cover_all_cases_and_shown_clipping_decisions(version):
+    draw = PLAN.with_name(f"editor-draw-{version}.json")
+    plan = json.loads(draw.read_bytes())
+    receipt = json.loads(PLAN.with_name(f"editor-errors-{version}.json").read_bytes())
+    results = json.loads(PLAN.with_name(f"editor-results-{version}.json").read_bytes())
     assert receipt["solver"] == results["solver"] == plan["solver"]
     assert receipt["manifestSha256"] == plan["files"]["phone.json"]
-    assert receipt["drawSha256"] == results["drawSha256"] == sha(PLAN.read_bytes())
+    assert receipt["drawSha256"] == results["drawSha256"] == sha(draw.read_bytes())
     rows = {(x[0], x[1]): dict(zip(receipt["columns"], x, strict=True)) for x in receipt["rows"]}
     assert len(rows) == len(receipt["rows"])
     assert set(rows) == {(name, t) for name in plan["metol_kbr_g_per_l"] for t in TIMES}
@@ -200,7 +202,7 @@ def test_stored_stream_boundaries_and_adler(tmp_path):
     code = (
         'const assert=require("node:assert/strict"),zlib=require("node:zlib");'
         + js[js.index("function u32(") : js.index("const encode = ")]
-        + js[js.index("function storedStream()") : js.index("const editorScript = ")]
+        + js[js.index("function adler(") : js.index("const editorScript = ")]
         + """
         async function run(sizes) {
           const stream=storedStream(), writer=stream.writable.getWriter();
@@ -219,8 +221,15 @@ def test_stored_stream_boundaries_and_adler(tmp_path):
           assert.throws(()=>zlib.inflateSync(data));
         }
         (async()=>{
-          for(const parts of [[],[0],[1],[65534],[65535],[65536],[131070],
+          for(const parts of [[],[0],[1],[5551,5552,5553],[65534],[65535],[65536],[131070],
               [65535,1,0,65537,512064,2097216]]) await run(parts);
+          // Worst input and initial sums for the 5552-byte reduction interval.
+          for(const n of [1,7,8,5551,5552,5553,65535,512064]) {
+            const data=new Uint8Array(n).fill(255);
+            let a=65520,b=65520;
+            for(const x of data) { a=(a+x)%65521; b=(b+a)%65521; }
+            assert.deepEqual(adler(data,0,n,65520,65520),[a,b]);
+          }
         })().catch(e=>{console.error(e);process.exitCode=1;});
         """
     )

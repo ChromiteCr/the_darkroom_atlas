@@ -97,6 +97,26 @@ async function exercise({page,backend,open,name,info,browser,html}) {
   assert.equal(capture.revision,preview.revision);
   assert.equal(capture.revision,saved.revision);
   assert.ok(await page.evaluate(()=>current.s.met===1.75 && !current.local.cached));
+  if (backend==="webgl") {
+    // Simulate an upload that fails while GL remains live. The browser
+    // would otherwise show the old image with a new revision and export.
+    const next=await page.evaluate(()=>{
+      const canvas=$("photo"), gl=canvas.getContext("webgl2");
+      window.staleCanvas=canvas;
+      let pending=false;
+      const check=gl.getError.bind(gl);
+      gl.texSubImage2D=()=>{ pending=true; };
+      gl.getError=()=>pending ? gl.OUT_OF_MEMORY : check();
+      change({met:2.412,br:.061});
+      return revision;
+    });
+    await ready(page);
+    assert.ok(await page.evaluate(id=>!window.staleCanvas.isConnected &&
+      current.id===id && current.local.revision===id && source.visible===id &&
+      !current.local.cached && !$("save").disabled && current.s.met===2.412 &&
+      $("revision").textContent.startsWith("CPU · 16F"),next));
+    assert.equal((await pixels(page)).revision,next);
+  }
   // Malformed input must not replace either the current photo or its result.
   await page.evaluate(async()=>{
     const prior=source, shown=current;
