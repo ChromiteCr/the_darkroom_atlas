@@ -1,17 +1,19 @@
 // Optional integration test. Run with Node, Playwright and a local Chromium installation.
-// Usage: node tools/check_mobile.cjs viewer.html custom.json photo.png output-dir
+// Usage: node tools/check_mobile.cjs viewer.html custom.json photo.png output-dir [uncertain.json]
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright");
 
-async function test(browser, cpu, html, custom, photo, output) {
+async function test(browser, cpu, html, custom, photo, output, uncertain) {
   const page = await browser.newPage({
     viewport: cpu ? {width:390, height:844} : {width:1300, height:820},
     acceptDownloads:true, offline:true
   });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
+  // Exercise genuine RGBA8 rendering when half-float arrays are unavailable.
+  await page.addInitScript(()=>Object.defineProperty(window,"Float16Array",{value:undefined}));
   if (cpu) {
     await page.addInitScript(() => {
       const get = HTMLCanvasElement.prototype.getContext;
@@ -65,8 +67,9 @@ async function test(browser, cpu, html, custom, photo, output) {
     assert.ok(await page.locator("#save").isDisabled());
     assert.equal(await page.evaluate(()=>current),null);
   }
-  await checkDraft();
-  assert.match(await page.innerText("#command"),/--set hydroquinone=0 --set metol-sulfate=1.625/);
+  await compare();
+  assert.deepEqual(await page.evaluate(()=>[current.s.mode,current.local.cached,
+    current.amounts["metol-sulfate"],current.s.br]), ["local",false,1.625,0]);
   await page.click("#undo");
   await compare();
   await page.click("#reset");
@@ -78,16 +81,16 @@ async function test(browser, cpu, html, custom, photo, output) {
   assert.equal(await page.evaluate(()=>current.s.mode),"grid");
   await setAmount("hydroquinone",0);
   await compare();
-  assert.equal(await page.evaluate(()=>current.s.mode),"off");
+  assert.equal(await page.evaluate(()=>current.s.mode),"local");
   await setAmount("metol-sulfate",0);
   await checkDraft();
   assert.match(await page.innerText("#mixInfo"),/developing agent/);
   assert.equal(await page.innerText("#command"),"");
   await page.click("#undo");
-  await setAmount("potassium-bromide",250,"mg/L");
+  await setAmount("potassium-bromide",300,"mg/L");
   await checkDraft();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth));
-  assert.match(await page.innerText("#command"),/--set hydroquinone=0 --set potassium-bromide=0.25/);
+  assert.match(await page.innerText("#command"),/--set hydroquinone=0 --set potassium-bromide=0.3/);
   // Even a matching amount map cannot relabel a different strip.
   const valid = JSON.parse(fs.readFileSync(custom,"utf8"));
   const altered = structuredClone(valid);
@@ -117,7 +120,7 @@ async function test(browser, cpu, html, custom, photo, output) {
   },JSON.stringify(valid));
   await checkDraft();
   const other = structuredClone(valid);
-  other.amounts["potassium-bromide"] = 0.3;
+  other.amounts["potassium-bromide"] = 0.35;
   await page.setInputFiles("#curve",{
     name:"other.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(other))
   });
@@ -126,7 +129,7 @@ async function test(browser, cpu, html, custom, photo, output) {
   await page.setInputFiles("#curve",custom);
   await page.waitForFunction(()=>settings.mode==="custom");
   await compare();
-  assert.equal(await page.evaluate(()=>current.amounts["potassium-bromide"]),0.25);
+  assert.equal(await page.evaluate(()=>current.amounts["potassium-bromide"]),0.3);
   const customDownload = page.waitForEvent("download");
   await page.click("#save");
   const customPng = await customDownload;
@@ -147,15 +150,15 @@ async function test(browser, cpu, html, custom, photo, output) {
     $("remove").click();
     finish(data);
     await load;
-    if (settings.mode !== "off") throw Error("A superseded import replaced the newer recipe");
+    if (settings.mode !== "local") throw Error("A superseded import replaced the newer recipe");
   });
   await compare();
   await page.click("#undo");
   await compare();
   await page.click("#remove");
   await compare();
-  assert.equal(await page.evaluate(()=>current.s.mode),"off");
-  await setAmount("potassium-bromide",0.25);
+  assert.equal(await page.evaluate(()=>current.s.mode),"local");
+  await setAmount("potassium-bromide",0.3);
   await compare();
   assert.equal(await page.evaluate(()=>current.s.mode),"custom");
   await page.click("#reset");
@@ -215,12 +218,43 @@ async function test(browser, cpu, html, custom, photo, output) {
   await result.saveAs(out);
   console.log(backend, Math.round(performance.now()-started), "ms to save", out);
   await compare();
+  if (uncertain) {
+    // Exercise the fallback for a recipe the worker recognizes but withholds.
+    // A different, valid desktop record must not clear this local draft.
+    if (!await page.evaluate(()=>$("mix").open)) await page.click("#mix summary");
+    await setAmount("metol-sulfate",1.5);
+    await compare();
+    await page.selectOption("#time","3");
+    const waitForDraft = () => page.waitForFunction(()=>
+      $("revision").textContent==="Draft "+revision && $("draftNote").textContent.includes("uncertainty"));
+    await waitForDraft();
+    await checkDraft();
+    assert.match(await page.innerText("#command"),/--set hydroquinone=0 --set metol-sulfate=1.5 /);
+    await page.setInputFiles("#curve",custom);
+    await page.waitForFunction(()=>$("message").textContent.includes("does not match"));
+    await checkDraft();
+    const direct=JSON.parse(fs.readFileSync(uncertain,"utf8"));
+    await page.setInputFiles("#curve",uncertain);
+    await page.waitForFunction(()=>settings.mode==="custom");
+    await compare();
+    const shown = await page.evaluate(()=>[current.amounts,current.curve,
+      table.times[current.s.time],current.s.custom.integrity,current.local]);
+    assert.deepEqual(shown,[direct.amounts,direct.curves[3],720,direct.integrity,null]);
+    await page.click("#undo");
+    await waitForDraft();
+    await checkDraft();
+    await page.selectOption("#time","1");
+    await compare();
+    assert.ok(await page.evaluate(()=>current.s.mode==="local" && current.local.record.refined &&
+      current.s.met===1.5 && current.s.br===0 && current.local.record.seconds===480));
+    console.log(backend,"matched a withheld 720 s edit exactly and returned to 480 s locally");
+  }
   assert.deepEqual(errors,[]);
   await page.close();
 }
 
 (async () => {
-  const [viewer,custom,photo,output] = process.argv.slice(2);
+  const [viewer,custom,photo,output,uncertain] = process.argv.slice(2);
   const html = fs.readFileSync(viewer,"utf8");
   fs.mkdirSync(output,{recursive:true});
   const browser = await chromium.launch({
@@ -228,7 +262,7 @@ async function test(browser, cpu, html, custom, photo, output) {
     args:["--enable-unsafe-swiftshader","--use-angle=swiftshader"]
   });
   try {
-    for (const cpu of [false,true]) await test(browser,cpu,html,custom,photo,output);
+    for (const cpu of [false,true]) await test(browser,cpu,html,custom,photo,output,uncertain);
     assert.ok(fs.readFileSync(path.join(output,"cpu.png")).equals(fs.readFileSync(path.join(output,"webgl.png"))));
   } finally {
     await browser.close();

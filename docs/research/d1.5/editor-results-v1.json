@@ -1,0 +1,1376 @@
+{
+  "drawSha256": "41e4b2813c11c21fbf0e4664053ede261a3245d9944dccbcb137aa4a7825d24c",
+  "editorSha256": "7ecbbe6d96b6ef0b4368542b46307729bc1520fae8c9e91fa71d68eb07c2e75b",
+  "solver": "0e522a945ca3cc91d29107167358b08bda2ae48f",
+  "numerical": {
+    "primary": {
+      "curves": 392,
+      "points": 68992,
+      "worst": [
+        "maximum-0",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.2139161466617856,
+        "fog_pct": 0.0018103205045028048,
+        "random_pct": 0.19682608836314452,
+        "quarter_pct": 0.2139161466617856,
+        "knots_pct": 0.20283754067000892,
+        "max_delta_D": 0.0005208118207825629,
+        "silver_g_m2": 0.00040479419870009803,
+        "bulk_mol_L": 1.5491897018687917e-09,
+        "balance_mol_L_um": 3.501814616058141e-09,
+        "silver_closure_g_m2": 8.578207588705311e-16
+      },
+      "clip_mismatches": 0,
+      "clipped": 2783,
+      "counts_by_seconds": {
+        "360": 98,
+        "480": 98,
+        "600": 98,
+        "720": 98
+      },
+      "refined": 0
+    },
+    "refined": {
+      "curves": 392,
+      "points": 68992,
+      "worst": [
+        "joint-06",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.4654509749245861,
+        "fog_pct": 0.0028935299543841886,
+        "random_pct": 0.4492585653231074,
+        "quarter_pct": 0.4633230305055913,
+        "knots_pct": 0.4654509749245861,
+        "max_delta_D": 0.0011346422790422528,
+        "silver_g_m2": 0.0009315826223321721,
+        "bulk_mol_L": 2.9559233890230706e-09,
+        "balance_mol_L_um": 3.862407282895219e-09,
+        "silver_closure_g_m2": 8.336972605327286e-16
+      },
+      "clip_mismatches": 2,
+      "clipped": 2783,
+      "counts_by_seconds": {
+        "360": 98,
+        "480": 98,
+        "600": 98,
+        "720": 98
+      },
+      "refined": 392
+    },
+    "shown": {
+      "curves": 372,
+      "points": 65472,
+      "worst": [
+        "low-metol-1",
+        360
+      ],
+      "max": {
+        "combined_pct": 0.35867769558900475,
+        "fog_pct": 0.0018103205045028048,
+        "random_pct": 0.34386437606620524,
+        "quarter_pct": 0.35599595501100145,
+        "knots_pct": 0.35867769558900475,
+        "max_delta_D": 0.0008738899289602031,
+        "silver_g_m2": 0.000716534698221416,
+        "bulk_mol_L": 2.1688635360329195e-09,
+        "balance_mol_L_um": 3.501814616058141e-09,
+        "silver_closure_g_m2": 8.578207588705311e-16
+      },
+      "clip_mismatches": 0,
+      "clipped": 2587,
+      "counts_by_seconds": {
+        "360": 98,
+        "480": 98,
+        "600": 88,
+        "720": 88
+      },
+      "refined": 20
+    },
+    "joint-00": 0.1273446577051085,
+    "requested": 0.11767976588631379,
+    "removed": 0.11437345358246143
+  },
+  "sourceSha256": "5faba969f244c69b484a8191383b2425f1d293081c7d3a95ad82540b6c26852a",
+  "ramp": {
+    "direct_codes": 65536,
+    "numerical_pct": 0.0883915763578158,
+    "clip_mismatch_levels": 0,
+    "export_code_error": 0,
+    "render_pct": 0.01198460064428808,
+    "vs_d1_pct": 0.09489658929812128
+  },
+  "cpu": {
+    "trace": [
+      {
+        "label": "HQ still present",
+        "id": 4,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "cold novel",
+        "id": 5,
+        "pair": [
+          2.408831,
+          0.006322
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "559df431959db4f926188117347a70ed19b32f38e79cf291bbcd07ad6bd14c82",
+        "refined": false
+      },
+      {
+        "label": "unrelated change while encoding",
+        "id": 6,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "undo draft",
+        "id": 7,
+        "pair": [
+          2.408831,
+          0.006322
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "559df431959db4f926188117347a70ed19b32f38e79cf291bbcd07ad6bd14c82",
+        "refined": false
+      },
+      {
+        "label": "remove KBr",
+        "id": 8,
+        "pair": [
+          2.408831,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "b65b436b314c3f003f9d112df0cc0eebafd8fbd3d76c85a2d8577fc111d4616b",
+        "refined": false
+      },
+      {
+        "label": "add KBr",
+        "id": 9,
+        "pair": [
+          2.408831,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "30c7f7c71523deb7669308325596b3efa8979154049ea4a369a1930ea62ba785",
+        "refined": false
+      },
+      {
+        "label": "requested",
+        "id": 10,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "bc6b3772e919417fee39c6ac653e1def5853223458a8c57591bdeb6f5690b1b1",
+        "refined": false
+      },
+      {
+        "label": "edit while encoding",
+        "id": 11,
+        "pair": [
+          1.75,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9230092c726c9bf09b4aff03e35a6697362a6474c26200e2cf71abc5ee212ea4",
+        "refined": false
+      },
+      {
+        "label": "undo new recipe",
+        "id": 12,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "bc6b3772e919417fee39c6ac653e1def5853223458a8c57591bdeb6f5690b1b1",
+        "refined": false
+      },
+      {
+        "label": "example button",
+        "id": 14,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "bc6b3772e919417fee39c6ac653e1def5853223458a8c57591bdeb6f5690b1b1",
+        "refined": false
+      },
+      {
+        "label": "exact old preset",
+        "id": 15,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2dfa6184ff63764777bf0d04b007201b21adbf7c2cd05ee93248ae9d973659db",
+        "refined": false
+      },
+      {
+        "label": "change time",
+        "id": 16,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": false,
+        "seconds": 360,
+        "checksum": "abdd5136a5093fdeddb84882a8712fe04b473ac3abc93e89573fc1673ad27663",
+        "refined": false
+      },
+      {
+        "label": "return time",
+        "id": 17,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "2dfa6184ff63764777bf0d04b007201b21adbf7c2cd05ee93248ae9d973659db",
+        "refined": false
+      },
+      {
+        "label": "last agent",
+        "id": 18,
+        "reason": "Add a developing agent to continue."
+      },
+      {
+        "label": "unsupported ingredient",
+        "id": 20,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "outside family",
+        "id": 22,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "refined boundary",
+        "id": 24,
+        "pair": [
+          1.5,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "10be386f790168a72ef08e02f605437308fbe55194c2e120952a9db532a25670",
+        "refined": true
+      },
+      {
+        "label": "uncertain time",
+        "id": 25,
+        "reason": "Local uncertainty is too high. Load a matching desktop curve."
+      },
+      {
+        "label": "back to eight minutes",
+        "id": 26,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "bc6b3772e919417fee39c6ac653e1def5853223458a8c57591bdeb6f5690b1b1",
+        "refined": false
+      },
+      {
+        "label": "newer reply",
+        "id": 28,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "255112292d68397d938b962c557fc2ce17566149ef30493f73455bd946cca8ff",
+        "refined": false
+      },
+      {
+        "label": "late reply discarded",
+        "id": 28,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "255112292d68397d938b962c557fc2ce17566149ef30493f73455bd946cca8ff",
+        "refined": false
+      },
+      {
+        "label": "rapid slider",
+        "id": 68,
+        "pair": [
+          1.887,
+          0.04
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "dc4434f78d35fd63b35067eb889d62547252e24e7371c4def686812b93f18ca3",
+        "refined": false
+      },
+      {
+        "label": "undo whole gesture",
+        "id": 69,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "255112292d68397d938b962c557fc2ce17566149ef30493f73455bd946cca8ff",
+        "refined": false
+      },
+      {
+        "label": "resume",
+        "id": 72,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "freeze",
+        "id": 74,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "memorypressure",
+        "id": 75,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "damaged cache reply",
+        "id": 76,
+        "reason": "Local solver unavailable. Load a matching desktop curve."
+      },
+      {
+        "label": "clean restart",
+        "id": 77,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "no runtime",
+        "id": 78,
+        "reason": "Local solver unavailable. Load a matching desktop curve."
+      },
+      {
+        "label": "runtime returned",
+        "id": 79,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "visible again",
+        "id": 82,
+        "pair": [
+          2.236,
+          0.08
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "daed3c91679037ee5482e0e63205e532d6d52d929c2921ff29d5c8f8140c452b",
+        "refined": false
+      },
+      {
+        "label": "undo after resume",
+        "id": 83,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "cancel",
+        "message": "Export cancelled."
+      },
+      {
+        "label": "quota",
+        "message": "Export failed. Simulated full storage"
+      },
+      {
+        "label": "hide",
+        "message": "Export cancelled."
+      },
+      {
+        "label": "narrow phone layout",
+        "id": 85,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      }
+    ],
+    "images": {
+      "joint-00": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.09729824507880291,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011776065283730652,
+        "export_vs_d1_pct": 0.10312080554052416,
+        "sha256": "9365e38bb37a42655a3821ac2fe4232bf5bb4ae6ed4065a30b06aae989110d10",
+        "revision": 5,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09387571214507506,
+        "preview_vs_d1_pct": 0.18821538016527972
+      },
+      "requested": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.0883914706861888,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011740527444059623,
+        "export_vs_d1_pct": 0.09482373930012056,
+        "sha256": "0845b684dd50a5d115c42624af39c3c0e34aaa063be7bf6e34ee159b9b025be3",
+        "revision": 10,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.08262256598849937,
+        "preview_vs_d1_pct": 0.1366348806170259
+      },
+      "removed": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.08885754511429589,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011870495919064084,
+        "export_vs_d1_pct": 0.0948252510594827,
+        "sha256": "8f783193711d4cf9e4b75e97f7d56f13c656ae20048c9a6846291cac1eef1050",
+        "revision": 15,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09741647140399934,
+        "preview_vs_d1_pct": 0.17596584541831328
+      }
+    },
+    "fallback": {
+      "joint-00": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.09729824507880291,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011776065283730652,
+        "export_vs_d1_pct": 0.10312080554052416,
+        "sha256": "65584724e0e306cece3105b37f11d3a2a9e14c3bf855466e9e37c561af311755",
+        "revision": 5,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.9615461879951344,
+        "preview_vs_d1_pct": 2.966440226127176
+      },
+      "requested": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.0883914706861888,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011740527444059623,
+        "export_vs_d1_pct": 0.09482373930012056,
+        "sha256": "64d9ff898737f795192a60c48270182b458b0dcdef5dff3ac2e2c535c3a34a8e",
+        "revision": 10,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.927223145583313,
+        "preview_vs_d1_pct": 2.9319382971879637
+      },
+      "removed": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.08885754511429589,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011870495919064084,
+        "export_vs_d1_pct": 0.0948252510594827,
+        "sha256": "604acda4a9408fb6ab47aed7f55939b6307dee4cc9bf3be1d75b6db64ff728e6",
+        "revision": 15,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.849737525934315,
+        "preview_vs_d1_pct": 2.854544665768899
+      }
+    },
+    "stats": {
+      "completed": 27,
+      "cancelled": 42,
+      "hits": 9,
+      "discarded": 1,
+      "active": false
+    },
+    "chromium": "156.0.8078.79",
+    "pss": {
+      "intervalMs": 100,
+      "peak": 566978560,
+      "renderer": 286441472,
+      "gpu": 154777600,
+      "samples": 363,
+      "missing": 0,
+      "stages": {
+        "load": 456511488,
+        "editing": 485553152,
+        "save": 566978560
+      }
+    },
+    "timings": {
+      "uncached": {
+        "ms": {
+          "count": 98,
+          "median": 49.85000000009313,
+          "p95": 83.0,
+          "worst": 105.3999999994412
+        },
+        "worker_ms": {
+          "count": 98,
+          "median": 35.450000000186265,
+          "p95": 66.15999999968335,
+          "worst": 69.90000000037253
+        },
+        "changed": 98,
+        "fps": 18.49649887699893
+      },
+      "cache": {
+        "ms": {
+          "count": 96,
+          "median": 20.75,
+          "p95": 31.62500000023283,
+          "worst": 80.8999999994412
+        },
+        "worker_ms": {
+          "count": 96,
+          "median": 0.14999999990686774,
+          "p95": 0.2999999998137355,
+          "worst": 1.2000000001862645
+        },
+        "changed": 96,
+        "fps": 44.60551993308786
+      },
+      "add": {
+        "ms": {
+          "count": 12,
+          "median": 49.6999999997206,
+          "p95": 55.86999999987892,
+          "worst": 61.700000000186265
+        },
+        "worker_ms": {
+          "count": 12,
+          "median": 34.85000000009313,
+          "p95": 41.4299999997951,
+          "worst": 45.5
+        },
+        "changed": 12,
+        "fps": null
+      },
+      "remove": {
+        "ms": {
+          "count": 8,
+          "median": 47.6999999997206,
+          "p95": 67.98500000038183,
+          "worst": 73.20000000018626
+        },
+        "worker_ms": {
+          "count": 8,
+          "median": 35.25,
+          "p95": 53.98499999963678,
+          "worst": 59.89999999944121
+        },
+        "changed": 8,
+        "fps": null
+      },
+      "cold": {
+        "ms": {
+          "count": 10,
+          "median": 85.24999999953434,
+          "p95": 100.8050000003539,
+          "worst": 102.20000000018626
+        },
+        "worker_ms": {
+          "count": 10,
+          "median": 38.299999999813735,
+          "p95": 53.41500000008379,
+          "worst": 63.0
+        },
+        "changed": 10,
+        "fps": null
+      },
+      "drag": {
+        "ms": {
+          "count": 29,
+          "median": 43.799999999813735,
+          "p95": 50.719999999739215,
+          "worst": 53.40000000037253
+        },
+        "changed": 29,
+        "sent": 90,
+        "fps": 9.55707882942438,
+        "cancelled": 61
+      },
+      "save": {
+        "count": 10,
+        "median": 152.7307374999982,
+        "p95": 263.3601166499982,
+        "worst": 291.09095399999933
+      },
+      "save_while_editing": {
+        "count": 10,
+        "median": 136.29118899999958,
+        "p95": 156.86604079999887,
+        "worst": 165.28676299999643
+      }
+    },
+    "stress": {
+      "sourceSha256": "2b9b79dbe967eb2966238b38757996347c5a2e05f960533c562b95a2786eb55e",
+      "chromium": "156.0.8078.79",
+      "pss": {
+        "intervalMs": 100,
+        "peak": 546368512,
+        "renderer": 273733632,
+        "gpu": 126583808,
+        "samples": 135,
+        "missing": 0,
+        "stages": {
+          "load": 455885824,
+          "save": 546368512
+        }
+      },
+      "timings": {
+        "save": {
+          "count": 10,
+          "median": 570.4611529999997,
+          "p95": 642.5753891999999,
+          "worst": 651.6002129999997
+        },
+        "save_while_editing": {
+          "count": 10,
+          "median": 538.9050329999995,
+          "p95": 566.3443401500003,
+          "worst": 580.4469590000008
+        }
+      },
+      "save": {
+        "direct_codes": 63542,
+        "numerical_pct": 0.0883915763578158,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01198460064428808,
+        "export_vs_d1_pct": 0.09489658929812128,
+        "sha256": "b5a0f4c75aefa8f1be09331038043b3d128f8db4e8579f329763c5c70603c02b",
+        "revision": 12,
+        "encoding": "deflate-stored"
+      },
+      "editing": {
+        "direct_codes": 63542,
+        "numerical_pct": 0.0883915763578158,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01198460064428808,
+        "export_vs_d1_pct": 0.09489658929812128,
+        "sha256": "5291f729a30d8edef4ea4733fa246b8161af083decbaea68e1510fe7e9c6897a",
+        "revision": 31,
+        "encoding": "deflate-stored"
+      }
+    }
+  },
+  "webgl": {
+    "trace": [
+      {
+        "label": "HQ still present",
+        "id": 4,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "cold novel",
+        "id": 5,
+        "pair": [
+          2.408831,
+          0.006322
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "559df431959db4f926188117347a70ed19b32f38e79cf291bbcd07ad6bd14c82",
+        "refined": false
+      },
+      {
+        "label": "unrelated change while encoding",
+        "id": 6,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "undo draft",
+        "id": 7,
+        "pair": [
+          2.408831,
+          0.006322
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "559df431959db4f926188117347a70ed19b32f38e79cf291bbcd07ad6bd14c82",
+        "refined": false
+      },
+      {
+        "label": "remove KBr",
+        "id": 8,
+        "pair": [
+          2.408831,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "b65b436b314c3f003f9d112df0cc0eebafd8fbd3d76c85a2d8577fc111d4616b",
+        "refined": false
+      },
+      {
+        "label": "add KBr",
+        "id": 9,
+        "pair": [
+          2.408831,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "30c7f7c71523deb7669308325596b3efa8979154049ea4a369a1930ea62ba785",
+        "refined": false
+      },
+      {
+        "label": "requested",
+        "id": 10,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "bc6b3772e919417fee39c6ac653e1def5853223458a8c57591bdeb6f5690b1b1",
+        "refined": false
+      },
+      {
+        "label": "edit while encoding",
+        "id": 11,
+        "pair": [
+          1.75,
+          0.25
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9230092c726c9bf09b4aff03e35a6697362a6474c26200e2cf71abc5ee212ea4",
+        "refined": false
+      },
+      {
+        "label": "undo new recipe",
+        "id": 12,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "bc6b3772e919417fee39c6ac653e1def5853223458a8c57591bdeb6f5690b1b1",
+        "refined": false
+      },
+      {
+        "label": "example button",
+        "id": 14,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "bc6b3772e919417fee39c6ac653e1def5853223458a8c57591bdeb6f5690b1b1",
+        "refined": false
+      },
+      {
+        "label": "exact old preset",
+        "id": 15,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "2dfa6184ff63764777bf0d04b007201b21adbf7c2cd05ee93248ae9d973659db",
+        "refined": false
+      },
+      {
+        "label": "change time",
+        "id": 16,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": false,
+        "seconds": 360,
+        "checksum": "abdd5136a5093fdeddb84882a8712fe04b473ac3abc93e89573fc1673ad27663",
+        "refined": false
+      },
+      {
+        "label": "return time",
+        "id": 17,
+        "pair": [
+          2,
+          0
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "2dfa6184ff63764777bf0d04b007201b21adbf7c2cd05ee93248ae9d973659db",
+        "refined": false
+      },
+      {
+        "label": "last agent",
+        "id": 18,
+        "reason": "Add a developing agent to continue."
+      },
+      {
+        "label": "unsupported ingredient",
+        "id": 20,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "outside family",
+        "id": 22,
+        "reason": "This formula needs a new curve."
+      },
+      {
+        "label": "refined boundary",
+        "id": 24,
+        "pair": [
+          1.5,
+          0
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "10be386f790168a72ef08e02f605437308fbe55194c2e120952a9db532a25670",
+        "refined": true
+      },
+      {
+        "label": "uncertain time",
+        "id": 25,
+        "reason": "Local uncertainty is too high. Load a matching desktop curve."
+      },
+      {
+        "label": "back to eight minutes",
+        "id": 26,
+        "pair": [
+          1.625,
+          0.25
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "bc6b3772e919417fee39c6ac653e1def5853223458a8c57591bdeb6f5690b1b1",
+        "refined": false
+      },
+      {
+        "label": "newer reply",
+        "id": 28,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "255112292d68397d938b962c557fc2ce17566149ef30493f73455bd946cca8ff",
+        "refined": false
+      },
+      {
+        "label": "late reply discarded",
+        "id": 28,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "255112292d68397d938b962c557fc2ce17566149ef30493f73455bd946cca8ff",
+        "refined": false
+      },
+      {
+        "label": "rapid slider",
+        "id": 68,
+        "pair": [
+          1.887,
+          0.04
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "dc4434f78d35fd63b35067eb889d62547252e24e7371c4def686812b93f18ca3",
+        "refined": false
+      },
+      {
+        "label": "undo whole gesture",
+        "id": 69,
+        "pair": [
+          1.887,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "255112292d68397d938b962c557fc2ce17566149ef30493f73455bd946cca8ff",
+        "refined": false
+      },
+      {
+        "label": "resume",
+        "id": 72,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "freeze",
+        "id": 74,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "memorypressure",
+        "id": 75,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "damaged cache reply",
+        "id": 76,
+        "reason": "Local solver unavailable. Load a matching desktop curve."
+      },
+      {
+        "label": "clean restart",
+        "id": 77,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "no runtime",
+        "id": 78,
+        "reason": "Local solver unavailable. Load a matching desktop curve."
+      },
+      {
+        "label": "runtime returned",
+        "id": 79,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "visible again",
+        "id": 82,
+        "pair": [
+          2.236,
+          0.08
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "daed3c91679037ee5482e0e63205e532d6d52d929c2921ff29d5c8f8140c452b",
+        "refined": false
+      },
+      {
+        "label": "undo after resume",
+        "id": 83,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": false,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "cancel",
+        "message": "Export cancelled."
+      },
+      {
+        "label": "quota",
+        "message": "Export failed. Simulated full storage"
+      },
+      {
+        "label": "hide",
+        "message": "Export cancelled."
+      },
+      {
+        "label": "GPU loss",
+        "id": 86,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      },
+      {
+        "label": "narrow phone layout",
+        "id": 86,
+        "pair": [
+          2.236,
+          0.027
+        ],
+        "cached": true,
+        "seconds": 480,
+        "checksum": "9fb48a6509b567bc2d18bf3882fea56201280df389f1baff09274a4f47e3239e",
+        "refined": false
+      }
+    ],
+    "images": {
+      "joint-00": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.09729824507880291,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011776065283730652,
+        "export_vs_d1_pct": 0.10312080554052416,
+        "sha256": "9365e38bb37a42655a3821ac2fe4232bf5bb4ae6ed4065a30b06aae989110d10",
+        "revision": 5,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09387571214507506,
+        "preview_vs_d1_pct": 0.18821538016527972
+      },
+      "requested": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.0883914706861888,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011740527444059623,
+        "export_vs_d1_pct": 0.09482373930012056,
+        "sha256": "0845b684dd50a5d115c42624af39c3c0e34aaa063be7bf6e34ee159b9b025be3",
+        "revision": 10,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.08262256598849937,
+        "preview_vs_d1_pct": 0.1366348806170259
+      },
+      "removed": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.08885754511429589,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011870495919064084,
+        "export_vs_d1_pct": 0.0948252510594827,
+        "sha256": "8f783193711d4cf9e4b75e97f7d56f13c656ae20048c9a6846291cac1eef1050",
+        "revision": 15,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba16f",
+        "preview_render_pct": 0.09741647140399934,
+        "preview_vs_d1_pct": 0.17596584541831328
+      }
+    },
+    "fallback": {
+      "joint-00": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.09729824507880291,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011776065283730652,
+        "export_vs_d1_pct": 0.10312080554052416,
+        "sha256": "65584724e0e306cece3105b37f11d3a2a9e14c3bf855466e9e37c561af311755",
+        "revision": 5,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.9615461879951344,
+        "preview_vs_d1_pct": 2.966440226127176
+      },
+      "requested": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.0883914706861888,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011740527444059623,
+        "export_vs_d1_pct": 0.09482373930012056,
+        "sha256": "64d9ff898737f795192a60c48270182b458b0dcdef5dff3ac2e2c535c3a34a8e",
+        "revision": 10,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.927223145583313,
+        "preview_vs_d1_pct": 2.9319382971879637
+      },
+      "removed": {
+        "direct_codes": 8131,
+        "numerical_pct": 0.08885754511429589,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.011870495919064084,
+        "export_vs_d1_pct": 0.0948252510594827,
+        "sha256": "604acda4a9408fb6ab47aed7f55939b6307dee4cc9bf3be1d75b6db64ff728e6",
+        "revision": 15,
+        "encoding": "deflate",
+        "paired_preview_code_error": 0,
+        "storage": "rgba8",
+        "preview_render_pct": 2.849737525934315,
+        "preview_vs_d1_pct": 2.854544665768899
+      }
+    },
+    "stats": {
+      "completed": 28,
+      "cancelled": 42,
+      "hits": 10,
+      "discarded": 1,
+      "active": false
+    },
+    "chromium": "156.0.8078.79",
+    "pss": {
+      "intervalMs": 100,
+      "peak": 521787392,
+      "renderer": 252063744,
+      "gpu": 144645120,
+      "samples": 386,
+      "missing": 0,
+      "stages": {
+        "load": 455449600,
+        "editing": 475748352,
+        "save": 521787392
+      }
+    },
+    "timings": {
+      "uncached": {
+        "ms": {
+          "count": 98,
+          "median": 52.75,
+          "p95": 90.225,
+          "worst": 194.20000000018626
+        },
+        "worker_ms": {
+          "count": 98,
+          "median": 39.299999999813735,
+          "p95": 74.37999999946912,
+          "worst": 97.3999999994412
+        },
+        "changed": 98,
+        "fps": 17.02512073937612
+      },
+      "cache": {
+        "ms": {
+          "count": 96,
+          "median": 32.49999999953434,
+          "p95": 50.4749999998603,
+          "worst": 83.29999999981374
+        },
+        "worker_ms": {
+          "count": 96,
+          "median": 0.19999999972060323,
+          "p95": 0.3249999997206032,
+          "worst": 1.2999999998137355
+        },
+        "changed": 96,
+        "fps": 28.696120045432327
+      },
+      "add": {
+        "ms": {
+          "count": 12,
+          "median": 50.950000000186265,
+          "p95": 68.1999999998603,
+          "worst": 70.40000000037253
+        },
+        "worker_ms": {
+          "count": 12,
+          "median": 40.1999999997206,
+          "p95": 51.5850000002887,
+          "worst": 56.700000000186265
+        },
+        "changed": 12,
+        "fps": null
+      },
+      "remove": {
+        "ms": {
+          "count": 8,
+          "median": 51.799999999813735,
+          "p95": 81.97499999925492,
+          "worst": 93.69999999925494
+        },
+        "worker_ms": {
+          "count": 8,
+          "median": 39.299999999348074,
+          "p95": 62.57999999993479,
+          "worst": 73.5
+        },
+        "changed": 8,
+        "fps": null
+      },
+      "cold": {
+        "ms": {
+          "count": 10,
+          "median": 83.0500000002794,
+          "p95": 101.87999999960884,
+          "worst": 104.3999999994412
+        },
+        "worker_ms": {
+          "count": 10,
+          "median": 43.89999999990687,
+          "p95": 47.425000000046566,
+          "worst": 48.09999999962747
+        },
+        "changed": 10,
+        "fps": null
+      },
+      "drag": {
+        "ms": {
+          "count": 35,
+          "median": 42.200000000186265,
+          "p95": 57.730000000074504,
+          "worst": 84.79999999981374
+        },
+        "changed": 35,
+        "sent": 90,
+        "fps": 11.588252822564437,
+        "cancelled": 55
+      },
+      "save": {
+        "count": 10,
+        "median": 172.1815329999954,
+        "p95": 215.57161165000142,
+        "worst": 219.77302000000782
+      },
+      "save_while_editing": {
+        "count": 10,
+        "median": 161.58805949999805,
+        "p95": 199.74235644999783,
+        "worst": 225.23110299999826
+      }
+    },
+    "stress": {
+      "sourceSha256": "2b9b79dbe967eb2966238b38757996347c5a2e05f960533c562b95a2786eb55e",
+      "chromium": "156.0.8078.79",
+      "pss": {
+        "intervalMs": 100,
+        "peak": 548612096,
+        "renderer": 264399872,
+        "gpu": 146211840,
+        "samples": 142,
+        "missing": 0,
+        "stages": {
+          "load": 463115264,
+          "save": 548612096
+        }
+      },
+      "timings": {
+        "save": {
+          "count": 10,
+          "median": 606.5673815000009,
+          "p95": 740.4590455999985,
+          "worst": 744.3977659999982
+        },
+        "save_while_editing": {
+          "count": 10,
+          "median": 556.2452789999988,
+          "p95": 668.6795347499996,
+          "worst": 682.0720770000007
+        }
+      },
+      "save": {
+        "direct_codes": 63542,
+        "numerical_pct": 0.0883915763578158,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01198460064428808,
+        "export_vs_d1_pct": 0.09489658929812128,
+        "sha256": "b5a0f4c75aefa8f1be09331038043b3d128f8db4e8579f329763c5c70603c02b",
+        "revision": 12,
+        "encoding": "deflate-stored"
+      },
+      "editing": {
+        "direct_codes": 63542,
+        "numerical_pct": 0.0883915763578158,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01198460064428808,
+        "export_vs_d1_pct": 0.09489658929812128,
+        "sha256": "5291f729a30d8edef4ea4733fa246b8161af083decbaea68e1510fe7e9c6897a",
+        "revision": 31,
+        "encoding": "deflate-stored"
+      }
+    }
+  }
+}
