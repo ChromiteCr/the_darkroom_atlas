@@ -39,6 +39,7 @@ explicit loops, so a cell's result does not depend on the batch it runs in (spec
 """
 
 import math
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from typing import Literal
@@ -1229,9 +1230,11 @@ def _c_step(
     bulk1: np.ndarray,
     n_act: int,
     want_err: bool,
+    *,
+    gamma: float = ros.GAMMA,
 ) -> _StepOut:
     """One ROS2 column step (spec D1 3.3) with the kernels eliminated by a Schur complement."""
-    gh = ros.GAMMA * h
+    gh = gamma * h
     car0 = _bath_carriers(st, bulk0)
     swell = st.swelling_mean(t, t + h)
     ev0 = _evaluate(
@@ -1293,7 +1296,7 @@ def _batches(state: _State, kernels: _Kernels, size: int):
         yield sl, state.rows(sl), _Kernels(kernels.omega[sl], basis)
 
 
-def _fixed_columns(st, state, kernels, t, h, bulk0, bulk1, n_act, size):
+def _fixed_columns(st, state, kernels, t, h, bulk0, bulk1, n_act, size, *, gamma):
     """Bound Jacobian and ROS2 workspace without splitting the physical domain.
 
     The two lateral half steps remain global. For a live tank, predict its second
@@ -1302,7 +1305,7 @@ def _fixed_columns(st, state, kernels, t, h, bulk0, bulk1, n_act, size):
     """
     n = len(state.conc)
     if n <= size:
-        return _c_step(st, state, kernels, t, h, bulk0, bulk1, n_act, False)
+        return _c_step(st, state, kernels, t, h, bulk0, bulk1, n_act, False, gamma=gamma)
     flux = np.empty((n, st.nc))
     if callable(bulk1):
         car = _bath_carriers(st, bulk0)
@@ -1325,7 +1328,7 @@ def _fixed_columns(st, state, kernels, t, h, bulk0, bulk1, n_act, size):
         bulk1 = bulk1(flux, h)
 
     for sl, col, kern in _batches(state, kernels, size):
-        out = _c_step(st, col, kern, t, h, bulk0, bulk1, n_act, False)
+        out = _c_step(st, col, kern, t, h, bulk0, bulk1, n_act, False, gamma=gamma)
         for f in fields(col):
             getattr(col, f.name)[:] = getattr(out.state, f.name)
         flux[sl] = out.flux
@@ -1670,8 +1673,10 @@ def _integrate(
     for tests)."""
     if (tank is None) == (bulk is None):
         raise ValueError("give exactly one of tank (exact coupling) and bulk (given trajectory)")
-    if method not in ("fixed", "adaptive"):
-        raise ValueError(f"method must be 'fixed' or 'adaptive', got {method!r}")
+    if method not in ("fixed", "fixed_low_gamma", "adaptive"):
+        raise ValueError(f"method must be 'fixed', 'fixed_low_gamma' or 'adaptive', got {method!r}")
+    low_gamma = method == "fixed_low_gamma"
+    gamma = ros.GAMMA_LOW if low_gamma else ros.GAMMA
     rtol = float(rtol)
     if not (math.isfinite(rtol) and rtol > 0.0):
         raise ValueError(f"rtol must be finite and > 0, got {rtol!r}")
@@ -1692,7 +1697,7 @@ def _integrate(
         or cell_batch_size < 1
     ):
         raise ValueError("cell_batch_size must be a positive integer or None")
-    elif method != "fixed":
+    elif method == "adaptive":
         raise ValueError("cell_batch_size requires the fixed method")
     cell_batch_size = min(n, int(cell_batch_size))
     weights = np.asarray(cell_weights, dtype=np.float64)
@@ -1864,12 +1869,12 @@ def _integrate(
             stage0, stage1 = traj[i], traj[i + 1]
         if agit:
             state.conc[:, st.agit_cell + 1 :] = stage0[None, None, :]
-        if method == "fixed":
+        if method != "adaptive":
             if lateral is not None:
                 _lateral_half(st, state, lateral, inner_sl, 0.5 * h, t0 + 0.25 * h, n_act)
             try:
                 out = _fixed_columns(
-                    st, state, kernels, t0, h, stage0, stage1, n_act, cell_batch_size
+                    st, state, kernels, t0, h, stage0, stage1, n_act, cell_batch_size, gamma=gamma
                 )
             except (ValueError, RuntimeError, FloatingPointError) as exc:
                 raise DevelopmentDiverged(
@@ -1933,15 +1938,31 @@ def _integrate(
         held = agit
         if agit:
             state.conc[:, st.agit_cell + 1 :] = bulk_n[None, None, :]
-        min_scaled = min(
-            min_scaled, ros.min_scaled_concentration(state.conc[:, :, : st.kc], scale_c)
-        )
+        step_min = ros.min_scaled_concentration(state.conc[:, :, : st.kc], scale_c)
+        if low_gamma:
+            bulk_min = ros.min_scaled_concentration(bulk_n[: st.kc], scale_c)
+            if not math.isfinite(bulk_min) or not math.isfinite(step_min):
+                raise DevelopmentDiverged(f"fixed_low_gamma nonfinite concentration at {t1:g} s")
+            step_min = min(step_min, bulk_min)
+            if step_min < ros.NEGATIVE_WARN:
+                raise DevelopmentDiverged(
+                    f"fixed_low_gamma scaled concentration {step_min:g} at {t1:g} s. "
+                    "Refine the schedule or use the adaptive reference."
+                )
+        min_scaled = min(min_scaled, step_min)
         if np.any(hist_steps == i + 1):
             hist_lam.append(state.loc[:, :, 0].copy())
             hist_k.append(state.loc[:, :, 2].copy())
         if (i + 1) in record_at:
             snapshots[record_at[i + 1]] = snapshot(i + 1)
 
+    if low_gamma and min_scaled < ros.NEGATIVE_REJECT:
+        warnings.warn(
+            f"fixed_low_gamma minimum scaled concentration {min_scaled:g} is below the "
+            "adaptive rejection threshold. Refine the schedule before physical use.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
     history = None
     if record_cells:
         spacing = _HISTORY_DEFAULT_SPACING_UM if lateral is None else float(lateral.spacing_um)
@@ -2066,7 +2087,7 @@ def run_ensemble(
     tank: TankSpec | None = None,
     bulk: BulkTrajectory | None = None,
     presoaked: bool = False,
-    method: Literal["fixed", "adaptive"] = "fixed",
+    method: Literal["fixed", "fixed_low_gamma", "adaptive"] = "fixed",
     rtol: float = 1e-4,
     record_cells: int = 0,
     cell_batch_size: int | None = None,
@@ -2083,6 +2104,11 @@ def run_ensemble(
     for ``"columns"``, the inner pixels row-major for ``"raster"``.
     With fixed steps, ``cell_batch_size`` limits column solves and final residual
     evaluations. The tank, flux reduction and lateral diffusion remain global.
+
+    ``"fixed_low_gamma"`` is an opt-in D1.5 comparison on the same schedule
+    with the smaller L-stable ROS2 root. It warns below the adaptive negative
+    concentration threshold and fails below the D1 warning limit. It never clips
+    negative values or changes the D1 reference.
     """
     return _integrate(
         film,

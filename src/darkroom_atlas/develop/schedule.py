@@ -54,6 +54,31 @@ class Schedule:
         """Step lengths, shape (S,)."""
         return np.diff(self.times_s)
 
+    def refine_startup(self, *, through_s: float, max_step_s: float) -> "Schedule":
+        """Subdivide steps starting before ``through_s``, preserving every original event.
+
+        The D1.5 fixed-step experiment resolves the initial wetting transient this
+        way. Build the table once, before the tank prepass and any image blocks.
+        No concentration or other state enters the choice of substeps.
+        """
+        _positive_finite("through_s", through_s)
+        _positive_finite("max_step_s", max_step_s)
+        steps = np.where(self.times_s[:-1] < through_s, self.steps_s, 0.0)
+        counts = np.maximum(1, np.ceil(steps / max_step_s)).astype(np.int64)
+        if np.all(counts == 1):
+            return self
+        indices = np.concatenate(([0], np.cumsum(counts)))
+        times = np.empty(indices[-1] + 1)
+        times[indices] = self.times_s
+        for i in np.flatnonzero(counts > 1):
+            left, right = self.times_s[i : i + 2]
+            times[indices[i] + 1 : indices[i + 1]] = np.linspace(left, right, counts[i] + 1)[1:-1]
+        return Schedule(
+            times_s=readonly_array(times),
+            agitated=readonly_array(np.repeat(self.agitated, counts)),
+            record_steps=FrozenDict({t: int(indices[i]) for t, i in self.record_steps.items()}),
+        )
+
 
 def agitation_periods(
     agitation: Agitation | None, duration_s: float
