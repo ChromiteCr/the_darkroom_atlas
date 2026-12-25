@@ -229,7 +229,7 @@ function refresh() {
     if (id !== revision) return;
     try {
       const {amounts,curve} = response(s);
-      const lut = lookup(curve,s.ev);
+      const lut = cachedLookup(curve,s.ev);
       const backend = display(src,lut);
       const white = lut.indexOf(65535);
       const whiteCount = white < 0 ? 0 : src.counts[white];
@@ -275,6 +275,7 @@ $("undo").onclick = () => {
   change({...last,custom:last.custom || settings.custom},false);
 };
 $("reset").onclick = () => change({...stock,custom:settings.custom});
+window.addEventListener("pagehide", () => toneCache.clear());
 window.addEventListener("pageshow", e => {if (e.persisted) refresh();});
 
 // PNG grayscale, 16-bit big endian, sRGB and a self-contained run record.

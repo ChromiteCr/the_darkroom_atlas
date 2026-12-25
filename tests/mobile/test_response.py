@@ -80,3 +80,44 @@ def test_cli_removed_agent_matches_direct_table():
         record["curves"], TABLE["variants"]["off"]["curves"], atol=1e-10, rtol=0
     )
     assert record["status"] == "experimental"
+
+
+def test_response_cache_canonical_edits_and_eviction(monkeypatch):
+    """Use a cheap instrumented strip to check reuse, stale data and independent copies."""
+    from types import SimpleNamespace
+
+    solver = StripSolver(response.Library(ROOT / "data"), START)
+    calls = []
+
+    def develop(*args):
+        calls.append(args[1].developer)
+        return [SimpleNamespace(index=i, grid=args[2].grid) for i in range(4)]
+
+    def frame(idx):
+        return np.full(36, 0.35 + idx.index * 0.1)
+
+    monkeypatch.setattr(response.sen, "_developed", develop)
+    monkeypatch.setattr(response.sen, "_read", lambda idx: (frame(idx), None))
+    monkeypatch.setattr(response, "density_frame", lambda idx, product: ([frame(idx)], None))
+    edit = response.IngredientEdit
+    first = solver.solve([edit(species=HQ, amount=0), edit(species=METOL, amount=2.2)])
+    first["scan"][0][0] = -1
+    other = [edit(species=METOL, amount=2200, unit="mg/L"), edit(species=HQ, amount=0)]
+    again = solver.solve(other)
+    assert again["scan"][0][0] == 0.35
+    assert len(calls) == 1
+    solver.solve([])
+    assert len(calls) == 2
+    solver.solve(other)
+    assert len(calls) == 2
+    solver.ev = solver.ev * 1.01
+    solver.solve(other)
+    assert len(calls) == 3
+    for i in range(8):
+        solver.solve([edit(species=HQ, amount=4.1 + i / 10)])
+    assert len(solver._responses) == 8
+    assert solver.solve(other) == again
+    assert len(calls) == 12
+    solver.clear_responses()
+    assert solver.solve(other) == again
+    assert len(calls) == 13

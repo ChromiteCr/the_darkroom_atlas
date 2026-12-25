@@ -8,6 +8,7 @@ new simulation. No measured or held-out densities enter these calculations.
 
 import hashlib
 import json
+from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
 
@@ -54,7 +55,11 @@ class _Edited(LibraryOverlay):
 
 
 class StripSolver:
-    """Cache optical exposures independently of the developer."""
+    """Keep optical exposures and the last eight exact strip solves per model.
+
+    Use a new instance for a different library, parameter set or exposure geometry.
+    This cache is deliberately local to one solver. It has no shared disk entries.
+    """
 
     def __init__(self, library: Library, start: Path | None = None):
         raw = start.read_bytes() if start else b""
@@ -69,6 +74,11 @@ class StripSolver:
         unit = sen.photons_per_lux_s(CONDITION.illuminant, ctx.grid)
         self.ev, self.es = sen._column_exposures(self.film, unit, self.log_h, zero=True)
         self.base = self.film.material.base_density(CONDITION.film_format)
+        self._responses: OrderedDict[str, str] = OrderedDict()
+
+    def clear_responses(self):
+        """Discard cached strips without reconstructing the optical model."""
+        self._responses.clear()
 
     def metadata(self):
         # Only the consumed stock, chemistry and film inputs. No reference library.
@@ -103,6 +113,18 @@ class StripSolver:
 
     def solve(self, edits: list[IngredientEdit]) -> dict:
         prepared = self.editor.prepare(edits, volume_l=CONDITION.tank.volume_ml / 1000)
+        # Use the complete resolved recipe, never a parent ID or an output
+        # manifest. Include actual spectral exposure arrays and solver settings.
+        digest = hashlib.sha256()
+        digest.update(json.dumps(self.metadata(), sort_keys=True, allow_nan=False).encode())
+        digest.update(prepared.recipe.model_dump_json().encode())
+        digest.update(np.ascontiguousarray(self.ev))
+        digest.update(np.ascontiguousarray(self.es))
+        key = digest.hexdigest()
+        if key in self._responses:
+            self._responses.move_to_end(key)
+            return json.loads(self._responses[key])
+
         lib = _Edited(self.library, prepared.bath)
         condition = replace(CONDITION, developer=prepared.bath.id)
         ctx = RunContext(lib, profile="calibration", workers=1)
@@ -112,7 +134,7 @@ class StripSolver:
         for d in (visual, scan):
             if not np.isfinite(d).all() or (d < 0).any():
                 raise ValueError("nonphysical or nonfinite density in the strip")
-        return {
+        result = {
             "amounts": prepared.amounts,
             "pH": prepared.solution.ph,
             "density": visual[:, :-1].tolist(),
@@ -120,6 +142,12 @@ class StripSolver:
             "scan": scan[:, :-1].tolist(),
             "scan_fog": scan[:, -1].tolist(),
         }
+        # Keep a private value copy. Mutating an exported record must never
+        # change a later edit, including the first cache hit after a fresh solve.
+        self._responses[key] = json.dumps(result, allow_nan=False)
+        if len(self._responses) > 8:
+            self._responses.popitem(last=False)
+        return result
 
 
 def grid_points():

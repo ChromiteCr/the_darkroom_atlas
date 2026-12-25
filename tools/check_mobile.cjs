@@ -52,6 +52,18 @@ async function test(browser, cpu, html, custom, photo, output) {
     for (let i=0;i<20;i++) change({met:1.5 + .05*i});
   });
   await compare();
+  await page.evaluate(() => {
+    if (toneCache.size > 4) throw Error("unbounded lookups");
+    const {curve} = current;
+    if (cachedLookup(curve,0) !== cachedLookup(curve.slice(),0)) throw Error("missed cache hit");
+    if (cachedLookup(curve,1) === cachedLookup(curve,0)) throw Error("stale exposure");
+    for (const stop of [-3,-2,-1,0,1,2,3]) cachedLookup(curve,stop);
+    if (toneCache.size !== 4) throw Error("eviction failed");
+    window.dispatchEvent(new Event("pagehide"));
+    if (toneCache.size !== 0) throw Error("pagehide retained lookups");
+    window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
+  });
+  await compare();
   await page.click("#reset");
   await compare();
   assert.equal(await page.evaluate(()=>current.amounts["metol-sulfate"]),2);
