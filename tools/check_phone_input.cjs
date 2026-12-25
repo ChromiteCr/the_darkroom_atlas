@@ -39,6 +39,17 @@ async function exercise({page,backend,open,name,info,browser,html}) {
     Object.defineProperty(window,"Float16Array",{value:undefined,configurable:true});
   });
   await open();
+  if (process.argv.includes("--stock")) {
+    const pending=page.waitForEvent("download");
+    const revision=await page.evaluate(()=>{
+      if (current.s.mode!=="grid" || current.s.ev!==0) throw Error("Wrong initial state");
+      $("save").click();
+      return current.id;
+    });
+    const file=await pending;
+    assert.equal(file.suggestedFilename(),"tri-x-experimental-"+revision+".png");
+    await file.saveAs(name("stock.png"));
+  }
   await page.click("#tryLocal");
   await ready(page);
   const capture=await page.evaluate(()=>{
@@ -136,7 +147,9 @@ async function exercise({page,backend,open,name,info,browser,html}) {
     const fixture=type=>new Promise(resolve=>image.toBlob(resolve,type));
     const next=async(blob,name)=>$("file").onchange({target:{files:[new File([blob],name)]}});
     const png=await fixture("image/png");
-    const jpeg=await fixture("image/jpeg");
+    const jpeg=await fixture("image/jpeg"),webp=await fixture("image/webp");
+    if (jpeg.type!=="image/jpeg" || webp.type!=="image/webp")
+      throw Error("Missing 8-bit test encoder");
     const fail=new File([Uint8Array.of(137,80,78,71,13,10,26,10,0)],"truncated.png");
     const first=next(png,"ignored.png");
     await Promise.all([first,next(fail,"bad.png")]);
@@ -153,10 +166,12 @@ async function exercise({page,backend,open,name,info,browser,html}) {
       raster=await decodePng(png,new AbortController().signal);
     } finally { window.Worker=Real; }
     if (!raster || !raster.data.every(v=>v===65535)) throw Error("Unavailable decoder fallback");
-    await next(jpeg,"photo.jpg");
-    if(source.name!=="photo.jpg" || source.input.decoder!=="browser-rgba8" ||
-       source.input.bits!==8 || !source.data.every(v=>v===65535))
-      throw Error("Browser-decoded precision mislabeled");
+    for(const [blob,name] of [[jpeg,"photo.jpg"],[webp,"photo.webp"]]) {
+      await next(blob,name);
+      if(source.name!==name || source.input.decoder!=="browser-rgba8" ||
+         source.input.bits!==8 || !source.data.every(v=>v===65535))
+        throw Error("Browser-decoded precision mislabeled for "+name);
+    }
   });
   await ready(page);
   fs.writeFileSync(name("precision.json"),JSON.stringify({...info,capture,browser8,preview,saved},null,2)+"\n");

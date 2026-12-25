@@ -213,7 +213,18 @@ def summarize(scores, examples=EXPORTS):
     return result
 
 
-def verify_record(record, ref, worker, manifest, script_hash, source_crc, shape, source_info=None):
+def verify_record(
+    record,
+    ref,
+    worker,
+    manifest,
+    script_hash,
+    source_crc,
+    shape,
+    source_info=None,
+    *,
+    expected_ev=0,
+):
     data = dict(record)
     integrity = data.pop("integrity")
     tag = "atlas-png-run-v4"
@@ -257,7 +268,7 @@ def verify_record(record, ref, worker, manifest, script_hash, source_crc, shape,
         != {"manifest": manifest, "record": worker["record"], "checksum": worker["checksum"]}
         or data["scan"] != {"density": SCAN_D_REF, "gradient": SCAN_G_REF, "grey": SCAN_Y_REF}
         or data["luminanceCRC32"] != source_crc
-        or data["ev"] != 0
+        or data["ev"] != expected_ev
         or shape != (data["height"], data["width"])
     ):
         raise ValueError("PNG does not replay the selected result")
@@ -278,7 +289,7 @@ def local_readout(record, used):
     # This PCHIP implementation is independent of the shipped JavaScript.
     x = record["logH"]
     d = np.asarray(record["curve"])
-    h = (used / 65535.0) * (10 / 400) / 0.18
+    h = (used / 65535.0) * (10 / 400) * 2 ** record.get("ev", 0) / 0.18
     first = 10 ** x[0]
     pred = PchipInterpolator(x, d[1:], extrapolate=False)(np.log10(np.maximum(h, first)))
     pred[h < first] = np.interp(h[h < first], [0, first], d[:2])
@@ -329,6 +340,33 @@ def gray8_limit(linear):
         "best_possible_pct": float(best[i]),
         "over_0_8_pct": int(np.count_nonzero(best > 0.8)),
     }
+
+
+def check_canvas_png(raw, rgba):
+    """Check Chromium's diagnostic PNG separately from the saved 16-bit photo.
+
+    The float canvas serializer multiplies by 65535 in binary32 before rounding.
+    An exhaustive ramp in check_phone_offsets distinguishes this from binary64.
+    """
+    floating = raw.dtype == np.float16
+    maximum = 65535 if floating else 255
+    if (
+        raw.dtype not in (np.uint8, np.float16)
+        or rgba.dtype != (np.uint16 if floating else np.uint8)
+        or rgba.shape != (*raw.shape, 4)
+        or np.any(rgba[..., 3] != maximum)
+    ):
+        raise ValueError("wrong preview PNG depth, dimensions or alpha")
+    expected = np.rint(raw.astype(np.float32) * np.float32(maximum)) if floating else raw
+    if np.any(rgba[..., :3] != expected[..., None]):
+        raise ValueError("preview PNG and canvas differ")
+    result = {"paired_preview_code_error": 0}
+    if floating:
+        discrepancy = np.abs(np.rint(raw.astype(float) * maximum) - expected)
+        if np.any(discrepancy):
+            result["preview_png_vs_binary64_codes"] = int(discrepancy.max())
+            result["preview_png_vs_binary64_pixels"] = int(np.count_nonzero(discrepancy))
+    return result
 
 
 def verify_photo(y, truth, png, preview, metadata):
@@ -382,13 +420,8 @@ def verify_photo(y, truth, png, preview, metadata):
     corresponding = actual[np.ix_(iy, ix)]
     expected = (corresponding / 65535).astype("<f2") if floating else np.rint(corresponding / 257)
     np.testing.assert_array_equal(raw, expected)
-    maximum = np.iinfo(rgb.dtype).max
-    expected_codes = np.rint(raw.astype(float) * maximum) if floating else raw.astype(float)
-    error = np.abs(rgb[:, :, :3].astype(int) - expected_codes[:, :, None])
-    result["paired_preview_code_error"] = int(error.max())
+    result.update(check_canvas_png(raw, rgb))
     result["storage"] = storage
-    if error.max() > 0:
-        raise ValueError("preview PNG and canvas differ")
     index = np.searchsorted(used, sample)
     displayed = decode(raw, 1 if floating else 255)
     result["preview_render_pct"] = max_pct(displayed, view[index])

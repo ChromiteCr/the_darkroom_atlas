@@ -11,10 +11,15 @@ import imagecodecs
 import numpy as np
 import pytest
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 
+from darkroom_atlas.mobile.integrity import _canonical
 from darkroom_atlas.mobile.viewer import write_viewer
+from tools.check_mobile_png import check as check_stock
+from tools.check_phone_editor import check_canvas_png, local_readout
+from tools.check_phone_offsets import CASES, STOPS, fixture
 from tools.mobile_reference import ROOT
-from tools.phone_photo_reference import PRECISION_CASES, crc, levels, sha
+from tools.phone_photo_reference import PLAN, PRECISION_CASES, crc, levels, sha
 
 NODE = shutil.which("node")
 MOBILE = ROOT / "src/darkroom_atlas/mobile"
@@ -178,11 +183,12 @@ def test_true_16_bit_gray_input_and_masked_half_constructor(tmp_path):
     viewer = tmp_path / "editor.html"
     write_viewer(viewer)
     subprocess.run(
-        [NODE, ROOT / "tools/check_phone_input.cjs", viewer, path, tmp_path],
+        [NODE, ROOT / "tools/check_phone_input.cjs", viewer, path, tmp_path, "--stock"],
         check=True,
         timeout=100,
     )
     for k in ("cpu", "webgl"):
+        check_stock(path, tmp_path / f"{k}-stock.png")
         capture = json.loads((tmp_path / f"{k}-precision.json").read_bytes())["capture"]
         assert capture["distinct"] == len(np.unique(expected)) > 45000
         assert capture["crc"] == crc(expected)
@@ -196,6 +202,100 @@ def test_true_16_bit_gray_input_and_masked_half_constructor(tmp_path):
     assert (tmp_path / "cpu-capture.png").read_bytes() == (
         tmp_path / "webgl-capture.png"
     ).read_bytes()
+    stock = tmp_path / "cpu-stock.png"
+    reversed_input = tmp_path / "different.png"
+    reversed_input.write_bytes(imagecodecs.png_encode(ramp[::-1].copy()))
+    with pytest.raises(ValueError, match="luminanceCRC32"):
+        check_stock(reversed_input, stock)
+    with Image.open(stock) as photo:
+        metadata = json.loads(photo.info["Atlas"])
+        metadata["revision"] += 1
+        info = PngInfo()
+        info.add_text("Atlas", json.dumps(metadata))
+        info.add(b"sRGB", b"\0")
+        changed = tmp_path / "changed.png"
+        photo.save(changed, pnginfo=info)
+    with pytest.raises(ValueError, match="integrity"):
+        check_stock(path, changed)
+    # Recomputing an unkeyed checksum must not bless someone else's script.
+    metadata["editorSha256"] = "0" * 64
+    tag = metadata.pop("integrity")["format"]
+    metadata["integrity"] = {
+        "format": tag,
+        "sha256": sha((tag + "\n" + _canonical(metadata)).encode()),
+    }
+    info = PngInfo()
+    info.add_text("Atlas", json.dumps(metadata))
+    info.add(b"sRGB", b"\0")
+    with Image.open(stock) as photo:
+        photo.save(changed, pnginfo=info)
+    with pytest.raises(ValueError, match="editorSha256"):
+        check_stock(path, changed)
+
+
+def test_independent_exposure_mapping_covers_fog_and_both_slider_limits(tmp_path):
+    rgb = tmp_path / "source.png"
+    rgb.write_bytes(imagecodecs.png_encode(fixture()))
+    values = np.unique(levels(rgb))
+    assert len(values) == 48 and values[[0, 1, -1]].tolist() == [0, 1, 65535]
+    table = json.loads((MOBILE / "trix.json").read_bytes())
+    curve = {**table, "curve": table["grid"][2][2][1]}
+    # Increasing exposure by 6 stops multiplies linear input by exactly 64.
+    small = np.arange(1024)
+    _, lower = local_readout({**curve, "ev": -3}, small * 64)
+    _, upper = local_readout({**curve, "ev": 3}, small)
+    np.testing.assert_array_equal(lower, upper)
+    assert np.all(np.diff(upper) >= 0) and upper[0] < upper[-1]
+
+
+def test_chromium_preview_serialization_distinguishes_a_half_float_tie():
+    raw = np.array([[0, 0.50048828125, 1]], dtype=np.float16)
+    rgba = np.full((1, 3, 4), 65535, dtype=np.uint16)
+    rgba[..., :3] = np.array([0, 32800, 65535])[:, None]
+    assert np.rint(float(raw[0, 1]) * 65535) == 32799
+    assert check_canvas_png(raw, rgba) == {
+        "paired_preview_code_error": 0,
+        "preview_png_vs_binary64_codes": 1,
+        "preview_png_vs_binary64_pixels": 1,
+    }
+    rgba[0, 1, 2] = 32799
+    with pytest.raises(ValueError, match="PNG and canvas differ"):
+        check_canvas_png(raw, rgba)
+    with pytest.raises(ValueError, match="depth"):
+        check_canvas_png(raw, (rgba >> 8).astype(np.uint8))
+    with pytest.raises(ValueError, match="alpha"):
+        check_canvas_png(raw, rgba[..., :3])
+
+
+def test_recorded_rgb16_offsets_match_both_renderers():
+    recorded = json.loads(PLAN.with_name("editor-offsets-v4.json").read_bytes())
+    draw = json.loads(PLAN.read_bytes())
+    assert recorded["drawSha256"] == sha(PLAN.read_bytes())
+    assert recorded["manifestSha256"] == draw["files"]["phone.json"]
+    assert recorded["levels"] == 48
+    for backend in ("cpu", "webgl"):
+        assert recorded["serialization"][backend] == {
+            "levels": 65536,
+            "paired_preview_code_error": 0,
+            "preview_png_vs_binary64_codes": 1,
+            "preview_png_vs_binary64_pixels": 128,
+        }
+    rows = recorded["comparisons"]
+    assert [(r["case"], r["seconds"], r["ev"]) for r in rows] == [
+        (name, seconds, ev) for name, seconds in CASES for ev in STOPS
+    ]
+    assert len({r["revision"] for r in rows}) == len(rows) == 20
+    assert [
+        (r["case"], r["seconds"], r["ev"], r["preview_png_vs_binary64_pixels"])
+        for r in rows
+        if r.get("preview_png_vs_binary64_codes")
+    ] == [("joint-00", 600, 3, 576)]
+    for row in rows:
+        assert row["cached"] == (row["ev"] != STOPS[0])
+        assert row["direct_codes"] == 48
+        assert row["export_code_error"] == row["paired_preview_code_error"] == 0
+        assert row["clip_mismatch_levels"] == 0 and row["numerical_pct"] < 1
+        assert max(row["preview_render_pct"], row["export_render_pct"]) < 0.8
 
 
 def test_archived_high_bit_replay_matches_the_original_numerical_draw():
