@@ -1,5 +1,10 @@
 # Binary64 strip and lookup performance
 
+This page records the optimization and its initial calibration. A later
+[independent check](highlight-gate.md) rejected that build on clipping.
+Use the [fourth freeze and replay](editor-performance.md) for the current
+screen, long-run agitation schedule, build identifiers and timings.
+
 This is a second experimental solver freeze for the same 35 mm Tri-X
 400 strip at 20 °C. The [original screen](numerical-gate.md) and the
 [non-holdout plan](experiment-v1.json) still apply. Only the nine

@@ -1,5 +1,9 @@
 # Offline image precision and memory
 
+These results concern the [first PNG decoder update](https://github.com/ChromiteCr/the_darkroom_atlas/commit/0d5f3c2e04f782077cedce9a4978ed3220104e2a).
+See the [current editor measurements](editor-performance.md) for the
+new worker, the same high-precision inputs and a denser memory check.
+
 ## Input, preview and export are separate measurements
 
 The [first editor](editor-offline.md) decoded photos using an 8-bit canvas.
