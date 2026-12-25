@@ -13,7 +13,12 @@ from darkroom_atlas.data.provenance import (
 
 def test_enum_values():
     assert {s.value for s in Source} == {"datasheet", "literature", "fitted", "assumed"}
-    assert {c.value for c in FormulaConfidence} == {"published", "patent", "msds-estimated"}
+    assert {c.value for c in FormulaConfidence} == {
+        "published",
+        "patent",
+        "msds-estimated",
+        "user-defined",
+    }
     assert {v.value for v in VerificationStatus} == {"validated", "predicted", "failed"}
     assert {o.value for o in CurveOrigin} == {"datasheet", "measured"}
 

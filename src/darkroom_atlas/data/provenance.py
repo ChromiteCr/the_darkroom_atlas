@@ -75,6 +75,7 @@ class FormulaConfidence(DataEnum):
     PUBLISHED = "published"
     PATENT = "patent"
     MSDS_ESTIMATED = "msds-estimated"
+    USER_DEFINED = "user-defined"
 
 
 class VerificationStatus(DataEnum):
