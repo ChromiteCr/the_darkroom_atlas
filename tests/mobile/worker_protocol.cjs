@@ -1,0 +1,90 @@
+"use strict";
+// This lab has no DOM. It can corrupt a cached object and inspect the raw
+// ABI explicitly, without including a debugging API in the deployed worker.
+const assert = require("node:assert/strict"), fs = require("node:fs");
+const vm = require("node:vm"), path = require("node:path");
+const {MessageChannel} = require("node:worker_threads");
+const {createHash} = require("node:crypto");
+const folder = process.argv[2];
+const read = file=>fs.readFileSync(path.join(folder,file));
+const hash = bytes=>createHash("sha256").update(bytes).digest("hex");
+const build = read("phone.json"), wasm = read("strip.wasm");
+const identity = hash(build), manifest = JSON.parse(build);
+const context = vm.createContext({MessageChannel,self:{},crypto,TextEncoder,TextDecoder,
+  WebAssembly,performance});
+vm.runInContext(read("worker.js").toString() + `
+  globalThis.lab={initialize,cache,channel,resolveRequest,screen,
+    setId:id=>{ latest=id; }};
+`, context);
+
+async function test() {
+  const {initialize,cache,resolveRequest,screen,setId}=context.lab;
+  const bad=Buffer.from(wasm);
+  bad[bad.length-1]^=1;
+  await assert.rejects(initialize({identity,build,wasm:bad}),/mismatch/);
+  await assert.rejects(initialize({identity:"stale",build,wasm}),/identity/);
+  const module=new WebAssembly.Module(wasm);
+  assert.deepEqual(WebAssembly.Module.imports(module),[]);
+  const engine=await initialize({identity,build,wasm});
+  const {api}=engine;
+  const inputs = new Float64Array(api.memory.buffer,api.strip_inputs(),7);
+  inputs.set([1.625,.25,0,100,1.53,.5,0]);
+  assert.equal(api.strip_result(),0);
+  assert.equal(api.strip_begin(480,0),9);
+  assert.equal(api.strip_advance(),9);
+  assert.equal(api.strip_result(),0);
+  // A replacement starts at t=0 even when the previous unit completed.
+  assert.equal(api.strip_begin(360,0),9);
+  for(let i=0; i<11; ++i) assert.equal(api.strip_advance(),9);
+  assert.equal(api.strip_advance(),0);
+  assert.ok(api.strip_result()>0);
+  assert.equal(api.strip_advance(),1);
+  assert.equal(api.strip_begin(409,0),3);
+  assert.equal(api.strip_result(),0);
+  assert.equal(api.strip_begin(480,2),1);
+  assert.equal(api.strip_result(),0);
+  inputs[2]=Number.NaN;
+  assert.equal(api.strip_begin(480,0),1);
+
+  const amounts={"metol-sulfate":1.625,"potassium-bromide":.25,
+    "sodium-sulfite":100,"borax-pentahydrate":1.53,"dtpa":.5};
+  async function request(id,blend=amounts,seconds=480) {
+    setId(id);
+    return resolveRequest(engine,{id,revision:id,amounts:blend,seconds});
+  }
+  assert.equal(cache.size,0);
+  const first=await request(1);
+  assert.equal(first.cached,false);
+  assert.equal(first.record.identity,identity);
+  const original=JSON.stringify(first.record);
+  const key=first.record.key;
+  assert.ok((await request(2,Object.fromEntries(Object.entries(amounts).reverse()))).cached);
+  cache.get(key).record.curve[1]+=.005;
+  const cleared=await request(3);
+  assert.ok(!cleared.cached && JSON.stringify(cleared.record)===original);
+  // Even a well-formed cached record cannot cross time or recipe identities.
+  const other=await request(4,amounts,600);
+  cache.set(key,cache.get(other.record.key));
+  assert.equal((await request(5)).cached,false);
+  const stale=await request(6,amounts,360);
+  cache.get(stale.record.key).checksum="old";
+  assert.equal((await request(7,amounts,360)).cached,false);
+  const interrupted=request(8,{...amounts,"metol-sulfate":2});
+  setId(9);
+  await assert.rejects(interrupted,err=>typeof err==="symbol");
+  for(let i=10;i<20;++i) await request(i,{...amounts,"metol-sulfate":1.51+.03*i});
+  assert.equal(cache.size,8);
+  assert.ok(!cache.has(key));
+  await assert.rejects(request(20,{...amounts,extra:1}),/Unsupported ingredient/);
+  await assert.rejects(request(21,amounts,479),/Unsupported time/);
+  await assert.rejects(request(22,{...amounts,"metol-sulfate":0}),/no developing agent/);
+  const fake = {indicator:2,stats:{max_depletion:.1}};
+  const primary={maxPct:1/1.75,maxRatio:0,maxIndicator:2,maxConsumption:.2};
+  assert.equal(screen(fake,{primary},false).accepted,false);
+  assert.equal(screen(fake,manifest.gate,false).accepted,false);
+  assert.equal(api.memory.buffer.byteLength,inputs.buffer.byteLength);
+}
+test().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{
+  context.lab.channel.port1.close();
+  context.lab.channel.port2.close();
+});

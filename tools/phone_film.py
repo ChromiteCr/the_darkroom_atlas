@@ -1,8 +1,11 @@
 """Fixed film geometry and *unreacted* latent probabilities, never recipe responses."""
 
+import base64
 import hashlib
+import json
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -29,6 +32,7 @@ class Mesh:
 # to the desktop controls. No prototype response controls are compiled in.
 PORTABLE = Mesh(liquid=6)
 MAX_STEP = 5.0
+REFINED_STEP = 3.0
 TOLERANCE = 2e-5
 
 
@@ -70,7 +74,72 @@ def fixed_film(solver, mesh):
     return ctx, c, st, p, exposure_hash(ev, es)
 
 
-def film_header(solver, mesh=PORTABLE):
+def _canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _fixed_inputs(solver, mesh, optical_hash, dimensions, constants, arrays, p, frozen, capture):
+    """Archive the exact unreacted values or replay a matching trusted artifact.
+
+    Even with identical optical columns, NumPy dispatch can change the lowest
+    bits of the grain geometry and the latent probability calculation. Never
+    apply a tolerance to the identity, or assign a native hash to a replay.
+    """
+    context = {
+        "version": 1,
+        "shape": list(p.shape),
+        "mesh": vars(mesh),
+        "model": solver.metadata(),
+        "exposureHash": optical_hash,
+        "generator": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "dimensions": {k: int(v) for k, v in dimensions.items()},
+    }
+    if frozen is None:
+        if capture is not None:
+            record = {
+                "context": context,
+                "constants": {k: float(v) for k, v in constants.items()},
+                "arrays": {k: list(map(float, v)) for k, v in arrays.items()},
+                "probabilitiesLE": [
+                    base64.b64encode(col.astype("<f8").tobytes()).decode("ascii") for col in p
+                ],
+            }
+            record["sha256"] = hashlib.sha256(_canonical(record)).hexdigest()
+            capture.write_text(
+                json.dumps(record, indent=2, allow_nan=False) + "\n", encoding="utf-8", newline="\n"
+            )
+        return constants, arrays, p
+    if capture is not None:
+        raise ValueError("cannot regenerate and replay at once")
+    record = json.loads(frozen)
+    digest = record.pop("sha256", None)
+    if digest != hashlib.sha256(_canonical(record)).hexdigest() or record.get("context") != context:
+        raise ValueError("fixed film inputs are stale or corrupt, recalibrate with --native-film")
+    if (
+        record["arrays"].keys() != arrays.keys()
+        or record["constants"].keys() != constants.keys()
+        or any(len(record["arrays"][k]) != len(v) for k, v in arrays.items())
+        or len(record["probabilitiesLE"]) != len(p)
+    ):
+        raise ValueError("unexpected frozen film layout")
+    probabilities = np.stack(
+        [
+            np.frombuffer(base64.b64decode(col, validate=True), dtype="<f8")
+            for col in record["probabilitiesLE"]
+        ]
+    ).reshape(p.shape)
+    if not np.all((probabilities >= 0) & (probabilities <= 1)):
+        raise ValueError("invalid latent probabilities")
+    np.testing.assert_allclose(probabilities.sum(axis=-1), 1, atol=2e-14, rtol=0)
+    # Symbols and array names always come from this generator.
+    return (
+        {k: record["constants"][k] for k in constants},
+        {k: record["arrays"][k] for k in arrays},
+        probabilities,
+    )
+
+
+def film_header(solver, mesh=PORTABLE, *, frozen=None, capture=None):
     ctx, c, st, p, optical_hash = fixed_film(solver, mesh)
     classes = st.film.classes
     (layer,) = solver.film.material.emulsion_layers
@@ -113,6 +182,9 @@ def film_header(solver, mesh=PORTABLE):
         "EVENTS": len(ends),
     }
     constants = {
+        "PORTABLE_STEP": MAX_STEP,
+        "REFINED_STEP": REFINED_STEP,
+        "PORTABLE_TOLERANCE": TOLERANCE,
         "SWELL_RATE": math.log(2) / st.half_time,
         "INITIAL_PH": st.gel_ph0,
         "VISCOSITY": transport.viscosity_ionic_coefficient.to("L/mol"),
@@ -140,6 +212,10 @@ def film_header(solver, mesh=PORTABLE):
         "event_end": ends,
         "agitated": schedule.agitated[starts],
     }
+    if frozen is not None or capture is not None:
+        constants, arrays, p = _fixed_inputs(
+            solver, mesh, optical_hash, dimensions, constants, arrays, p, frozen, capture
+        )
     lines = ["// Generated from the training overlay. Fixed latent input, no developer response."]
     lines.extend(f"#define {k} {v}" for k, v in dimensions.items())
     lines.extend(f"#define {k} ({literal(v)})" for k, v in constants.items())
