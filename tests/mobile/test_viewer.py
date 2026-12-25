@@ -45,6 +45,7 @@ def test_javascript_response_matches_reference_scan(tmp_path):
     import subprocess
 
     import numpy as np
+    from scipy.interpolate import PchipInterpolator
 
     from darkroom_atlas.mobile import response
     from darkroom_atlas.readout.scan import scan_inversion
@@ -74,7 +75,7 @@ def test_javascript_response_matches_reference_scan(tmp_path):
     d = np.einsum("ijtk,i,j->tk", table["grid"], weights(0.5), weights(2.5))[2]
     h = np.linspace(0, 1, 65536) * 10 / 400 / 0.18 * 2**-0.5
     low = 10 ** table["logH"][0]
-    density = np.interp(np.log10(np.maximum(h, low)), table["logH"], d[1:])
+    density = PchipInterpolator(table["logH"], d[1:])(np.log10(np.maximum(h, low)))
     density[h < low] = np.interp(h[h < low], [0, low], d[:2])
     linear = np.minimum(1, scan_inversion(density, table["base"]))
     srgb = np.where(linear <= 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
@@ -120,7 +121,7 @@ def test_host_strip_integrity_in_offline_script(tmp_path, packaged_root):
         const encode = s => new TextEncoder().encode(s);
         const settings = {mode:"draft",draft:{...table.stock,hydroquinone:0.25}};
         (async()=>{
-          const {stock,variants,validation,grid,...meta} = table;
+          const {stock,variants,validation,grid,optics,...meta} = table;
           const fake = {...meta,amounts:settings.draft,curves:variants.off.curves};
           await assert.rejects(checkImported(fake));
           await assert.rejects(checkImported({...valid,curves:variants.off.curves}),/checksum/);

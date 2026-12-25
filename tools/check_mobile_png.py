@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from scipy.interpolate import PchipInterpolator
 
 from darkroom_atlas.mobile import response
 from darkroom_atlas.readout.scan import scan_inversion
@@ -34,7 +35,10 @@ def check(source: Path, export: Path):
         h = np.linspace(0, 1, 65536) * (10 / 400) / 0.18
         first = 10 ** data["logH"][0]
         low = h < first
-        density = np.interp(np.log10(np.maximum(first, h)), data["logH"], record["curve"][1:])
+        assert record["interpolation"] == response.INTERPOLATION
+        density = PchipInterpolator(data["logH"], record["curve"][1:])(
+            np.log10(np.maximum(first, h))
+        )
         density[low] = np.interp(h[low], [0, first], record["curve"][:2])
         linear = np.minimum(scan_inversion(density, data["base"]), 1.0)
         encoded = np.where(linear < 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
