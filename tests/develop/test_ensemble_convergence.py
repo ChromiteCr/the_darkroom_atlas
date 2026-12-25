@@ -108,6 +108,20 @@ def test_convergence_quadrature(reference, setting, film_material, species):
     assert d <= 1.4e-4, d
 
 
+@pytest.fixture(
+    scope="module",
+    params=["small-calibration", "small-image", "large-calibration", "large-image"],
+)
+def scheduled_reference(request, setting, film_material, species):
+    # Both fixed methods compare against exactly the same adaptive run, including
+    # its original D1 event grid. Do not re-fit or change the reference schedule.
+    tank, profile = request.param.split("-")
+    agitation = _h.SMALL_TANK if tank == "small" else _h.LARGE_TANK
+    film = _film(setting, film_material, species, profile)
+    ref = _strip(film, setting, agitation=agitation, profile=profile)
+    return film, agitation, profile, _x(film, ref)
+
+
 @pytest.mark.xfail(
     strict=True,
     reason=(
@@ -120,15 +134,23 @@ def test_convergence_quadrature(reference, setting, film_material, species):
         "the sequence at stops (464 steps) gives 2.3e-3. Not met within 1.5x the 314 steps."
     ),
 )
-@pytest.mark.parametrize("profile", ["calibration", "image"])
-@pytest.mark.parametrize("tank", ["small", "large"])
-def test_fixed_schedule_vs_reference(setting, film_material, species, profile, tank):
-    agitation = _h.SMALL_TANK if tank == "small" else _h.LARGE_TANK
-    film = _film(setting, film_material, species, profile)
+def test_fixed_schedule_vs_reference(setting, scheduled_reference):
+    film, agitation, profile, x_ref = scheduled_reference
     fixed = _strip(film, setting, method="fixed", agitation=agitation, profile=profile)
-    ref = _strip(film, setting, agitation=agitation, profile=profile)
     limit = 1e-3 if profile == "calibration" else 2e-3
-    assert np.abs(_x(film, fixed) - _x(film, ref)).max() <= limit
+    assert np.abs(_x(film, fixed) - x_ref).max() <= limit
+
+
+def test_low_gamma_vs_reference(setting, scheduled_reference):
+    film, agitation, profile, x_ref = scheduled_reference
+    schedule = _h.make_schedule(profile, DURATION_S, agitation)
+    if profile == "image":
+        schedule = schedule.refine_startup(through_s=5.0, max_step_s=0.5)
+    ev, es = _h.strip_exposures(STRIP_STEPS, film.grid.n_z)
+    fixed = _h.run_strip(film, *setting, schedule, ev, es, method="fixed_low_gamma")
+    assert fixed.min_scaled_concentration >= -1e-6
+    limit = 1e-3 if profile == "calibration" else 2e-3
+    assert np.abs(_x(film, fixed) - x_ref).max() <= limit
 
 
 @pytest.mark.xfail(

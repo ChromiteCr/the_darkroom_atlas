@@ -75,6 +75,7 @@ import numpy as np
 
 __all__ = [
     "GAMMA",
+    "GAMMA_LOW",
     "MIN_SCALE_MOL_L",
     "NEGATIVE_REJECT",
     "NEGATIVE_WARN",
@@ -95,6 +96,15 @@ __all__ = [
 
 GAMMA = 1.0 + 1.0 / math.sqrt(2.0)
 """ROS2 parameter gamma = 1 + 1/sqrt(2), L-stable (spec D1 3.3)."""
+
+GAMMA_LOW = 1.0 - 1.0 / math.sqrt(2.0)
+"""Experimental D1.5 fixed-step coefficient.
+
+Both roots of gamma**2 - 2 gamma + 1/2 = 0 cancel the quadratic numerator
+term in the scalar stability function. The smaller root reduces truncation
+error on post-agitation transients but can give a negative amplification
+factor for stiff decay. The D1 and adaptive modes retain the larger root.
+"""
 
 MIN_SCALE_MOL_L = 1e-3
 """Floor of the concentration scale s_k = max(c_k,bulk(0), 1 mM) (spec D1 3.3)."""

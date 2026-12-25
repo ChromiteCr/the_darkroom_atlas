@@ -250,6 +250,22 @@ def test_schedule_is_read_only():
         schedule.record_steps[3.0] = 1  # type: ignore[index]
 
 
+def test_startup_refinement_preserves_all_events():
+    times = [0.0, 1.13, 2.1, 8.0, 45.0]
+    s = step_schedule(_periods([(0, 2), (30, 35)]), 45, record_s=times, **IMAGE)
+    r = s.refine_startup(through_s=5, max_step_s=0.25)
+    assert r.n_steps > s.n_steps
+    assert np.all(r.steps_s[r.times_s[:-1] < 5] <= 0.25 + 1e-14)
+    indices = np.searchsorted(r.times_s, s.times_s)
+    np.testing.assert_array_equal(r.times_s[indices], s.times_s)
+    np.testing.assert_array_equal(r.agitated, np.repeat(s.agitated, np.diff(indices)))
+    assert all(r.times_s[r.record_steps[t]] == t for t in times)
+    assert not r.times_s.flags.writeable and not r.agitated.flags.writeable
+    assert s.refine_startup(through_s=5, max_step_s=10) is s
+    with pytest.raises(ValueError):
+        s.refine_startup(through_s=5, max_step_s=0.0)
+
+
 @pytest.mark.parametrize(
     ("periods", "duration", "kwargs"),
     [

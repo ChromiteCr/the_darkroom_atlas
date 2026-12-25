@@ -451,6 +451,35 @@ def test_component_conservation(film_cal, d76, kin_test, agitation):
     _check_components(run, coef)
 
 
+@pytest.mark.parametrize("agitation", [SMALL_TANK, LARGE_TANK], ids=["small", "large"])
+def test_low_gamma_fixed_conserves_components(film_cal, d76, kin_test, agitation):
+    # Exercise both sides of the first agitation stop and a finite shared tank.
+    schedule = make_schedule("calibration", 70.0, agitation)
+    ev, es = strip_exposures(5, film_cal.grid.n_z, lo=0.0, hi=3.0)
+    args = film_cal, d76, kin_test, schedule, ev, es
+    run = _integrate(*args, method="fixed_low_gamma", cell_batch_size=3)
+    coef = tk.tank_coefficient(film_area_um2=ROLL_TANK.film_area_um2, volume_l=ROLL_TANK.volume_l)
+    _check_components(run, coef)
+    single = _integrate(*args, method="fixed_low_gamma")
+    np.testing.assert_array_equal(run.result.silver, single.result.silver)
+    np.testing.assert_array_equal(run.bulk, single.bulk)
+    assert not np.array_equal(single.result.silver, _integrate(*args).result.silver)
+
+
+@pytest.mark.parametrize("minimum", [-1e-2, -1e-4, np.nan])
+def test_low_gamma_reports_unstable_steps(film_cal, d76, kin_test, monkeypatch, minimum):
+    schedule = make_schedule("calibration", 0.05)
+    ev, es = strip_exposures(1, film_cal.grid.n_z)
+    monkeypatch.setattr(ros, "min_scaled_concentration", lambda *args: minimum)
+    if minimum == -1e-4:
+        with pytest.warns(RuntimeWarning, match="adaptive rejection threshold"):
+            res = run_strip(film_cal, d76, kin_test, schedule, ev, es, method="fixed_low_gamma")
+        assert res.min_scaled_concentration == minimum
+    else:
+        with pytest.raises(ens.DevelopmentDiverged, match="fixed_low_gamma.*concentration"):
+            run_strip(film_cal, d76, kin_test, schedule, ev, es, method="fixed_low_gamma")
+
+
 def test_component_conservation_ends_agitated(film_cal, d76, kin_test):
     schedule = make_schedule("calibration", 92.0, SMALL_TANK)  # ends inside 90-95 s
     assert schedule.agitated[-1]
