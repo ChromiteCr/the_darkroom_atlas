@@ -673,7 +673,7 @@ def analyze(args, refs, plan):
         truth_ramp = direct(args.ramp, None, ramp, "requested", refs["requested", 480]["scan"][:36])
         if args.noise:
             noisy_y = levels(args.noise_source)
-        if args.high_saves:
+        if args.high_saves or args.high_edits:
             high_y = levels(args.precision / "large.png")
     for backend in ("cpu", "webgl"):
         root = args.browser
@@ -848,6 +848,13 @@ def analyze(args, refs, plan):
                 16,
                 "deflate",
             ),
+            (
+                "high_bit_edits",
+                args.high_edits,
+                args.precision / "large.png" if args.high_edits else None,
+                16,
+                "deflate",
+            ),
         ):
             if not folder:
                 continue
@@ -862,6 +869,21 @@ def analyze(args, refs, plan):
             ):
                 raise ValueError("stale stress exercise or network access")
             stress = {"sourceSha256": run["sourceSha256"], **benchmark(run)}
+            if group == "high_bit_edits":
+                # The photo affects the histogram, visible levels and output
+                # pixels. It must not change any chemical response or draft.
+                if run["records"] != bench["records"] or run["chromium"] != bench["chromium"]:
+                    raise ValueError("the active RGB16 workload changed the browser or strip")
+                check_workload(
+                    run,
+                    list(plan["metol_kbr_g_per_l"]),
+                    display_codes(high_y, actual, stock=True),
+                    actual,
+                )
+                stress["previewCodes"] = run["previewCodes"]
+                stress["traceSha256"] = sha((folder / f"{backend}-bench.json").read_bytes())
+            elif "batches" in run:
+                raise ValueError("expected a save-only stress run")
             if args.ramp:
                 if sha(path.read_bytes()) != run["sourceSha256"]:
                     raise ValueError("incorrect stress input")
@@ -949,6 +971,7 @@ def main():
     p.add_argument("--noise", type=Path)
     p.add_argument("--noise-source", type=Path)
     p.add_argument("--high-saves", type=Path, help="12 MP RGB16 input save benchmarks")
+    p.add_argument("--high-edits", type=Path, help="full edit sequence on the 12 MP RGB16 source")
     p.add_argument("--ramp", type=Path)
     p.add_argument("--receipt", type=Path)
     p.add_argument("--precision", type=Path, help="replay 16-bit PNG test inputs and exports")
@@ -959,7 +982,7 @@ def main():
         return
     if not all((args.pixels, args.viewer, args.browser, args.source)):
         p.error("supply --pixels, --viewer, --browser and --source")
-    if args.high_saves and not args.precision:
+    if (args.high_saves or args.high_edits) and not args.precision:
         p.error("supply --precision to check the high-bit save benchmarks")
     if args.precision and not args.ramp:
         p.error("supply --ramp to compare high-bit inputs against direct D1")

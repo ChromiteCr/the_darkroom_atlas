@@ -188,7 +188,26 @@ def test_recorded_fourth_draw_has_linked_performance_and_fidelity_receipts():
             interval = evidence["quota"]["scheduler"][stage]
             assert interval["nr_periods"] > 0 and interval["usage_usec"] > 0
         assert main[backend]["pss"]["intervalMs"] == 100
-        for series in (main[backend], main[backend]["stress"], main[backend]["high_bit_saves"]):
+        high = main[backend]["high_bit_edits"]
+        assert high["sourceSha256"] == main[backend]["precision"]["large"]["inputSha256"]
+        assert high["sourceSha256"] == main[backend]["high_bit_saves"]["sourceSha256"]
+        assert high["timings"]["uncached"]["changed"] == 98
+        assert high["timings"]["cache"]["ms"]["count"] == 96
+        assert high["timings"]["cold"]["ms"]["count"] == 10
+        assert "editing" in high["pss"]["stages"]
+        assert high["previewCodes"] > main[backend]["images"]["requested"]["direct_codes"]
+        for capture in ("save", "editing"):
+            assert high[capture] == main["cpu"]["high_bit_edits"][capture]
+            assert high[capture]["export_code_error"] == 0
+            assert high[capture]["clip_mismatch_levels"] == 0
+            assert high[capture]["export_render_pct"] < 0.8
+            assert high[capture]["numerical_pct"] < 1
+        for series in (
+            main[backend],
+            main[backend]["stress"],
+            main[backend]["high_bit_saves"],
+            high,
+        ):
             assert series["pss"]["peak"] == max(series["pss"]["stages"].values())
             assert series["pss"]["missing"] == 0
             for phase in ("save", "save_while_editing"):
@@ -207,7 +226,13 @@ def test_recorded_fourth_draw_has_linked_performance_and_fidelity_receipts():
     assert report["cpu"]["software_replay"]["compositor"] == "disable-gpu"
     assert report["cpu"]["quota-soft"]["compositor"] == "disable-gpu"
     assert report["webgl"]["quota"]["scheduler"]["gl_error_check_ms"]["count"] == 54
-    for path in (main["cpu"], main["webgl"], report["cpu"]["software_replay"]):
+    for path in (
+        main["cpu"],
+        main["webgl"],
+        main["cpu"]["high_bit_edits"],
+        main["webgl"]["high_bit_edits"],
+        report["cpu"]["software_replay"],
+    ):
         for phase in ("uncached", "cache", "drag"):
             row = path["timings"][phase]
             assert row["fps"] == 1000 * row["changed"] / row["elapsed_ms"]

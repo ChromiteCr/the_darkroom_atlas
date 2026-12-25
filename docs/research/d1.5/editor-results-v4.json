@@ -1101,6 +1101,188 @@
         "revision": 31,
         "encoding": "deflate"
       }
+    },
+    "high_bit_edits": {
+      "sourceSha256": "93c6f72925376356a3bc4e9ff4d57b06386bd84680c3416ec4b03b886c51817d",
+      "chromium": "156.0.8078.79",
+      "module": "strip-simd.wasm",
+      "pss": {
+        "intervalMs": 100,
+        "maxGapMs": 220.00688400000217,
+        "peak": 506169344,
+        "renderer": 246439936,
+        "gpu": 140092416,
+        "samples": 367,
+        "missing": 0,
+        "stages": {
+          "load": 449215488,
+          "editing": 481569792,
+          "save": 506169344,
+          "readback": 501601280
+        }
+      },
+      "timings": {
+        "uncached": {
+          "ms": {
+            "count": 98,
+            "median": 32.400000002235174,
+            "p95": 52.61500000171363,
+            "worst": 114.0
+          },
+          "worker_ms": {
+            "count": 98,
+            "median": 18.84999999962747,
+            "p95": 39.074999999999996,
+            "worst": 95.0
+          },
+          "changed": 98,
+          "fps": 26.259378349410504,
+          "elapsed_ms": 3732
+        },
+        "cache": {
+          "ms": {
+            "count": 96,
+            "median": 15.0,
+            "p95": 20.675000000745058,
+            "worst": 43.599999997764826
+          },
+          "worker_ms": {
+            "count": 96,
+            "median": 0.19999999925494194,
+            "p95": 0.5,
+            "worst": 3.199999999254942
+          },
+          "changed": 96,
+          "fps": 59.04059040590406,
+          "elapsed_ms": 1626
+        },
+        "add": {
+          "ms": {
+            "count": 12,
+            "median": 33.34999999962747,
+            "p95": 68.43999999836086,
+            "worst": 79.0
+          },
+          "worker_ms": {
+            "count": 12,
+            "median": 20.34999999962747,
+            "p95": 31.775000001490106,
+            "worst": 38.100000001490116
+          },
+          "changed": 12,
+          "fps": null,
+          "elapsed_ms": null
+        },
+        "remove": {
+          "ms": {
+            "count": 8,
+            "median": 31.449999999254942,
+            "p95": 35.09499999955296,
+            "worst": 35.899999998509884
+          },
+          "worker_ms": {
+            "count": 8,
+            "median": 15.649999998509884,
+            "p95": 25.770000000670546,
+            "worst": 29.900000002235174
+          },
+          "changed": 8,
+          "fps": null,
+          "elapsed_ms": null
+        },
+        "cold": {
+          "ms": {
+            "count": 10,
+            "median": 61.70000000111759,
+            "p95": 68.27000000122935,
+            "worst": 68.90000000223517
+          },
+          "worker_ms": {
+            "count": 10,
+            "median": 25.950000001117587,
+            "p95": 37.090000001154834,
+            "worst": 40.600000001490116
+          },
+          "changed": 10,
+          "fps": null,
+          "elapsed_ms": null
+        },
+        "drag": {
+          "completed": 79,
+          "discarded": 5,
+          "ms": {
+            "count": 79,
+            "median": 31.399999998509884,
+            "p95": 41.11999999880789,
+            "worst": 50.0
+          },
+          "changed": 79,
+          "sent": 90,
+          "fps": 26.324558480506496,
+          "elapsed_ms": 3001,
+          "cancelled": 11
+        },
+        "save": {
+          "count": 10,
+          "median": 469.1705974999986,
+          "p95": 551.3379067,
+          "worst": 575.2540990000016,
+          "download_event": {
+            "count": 10,
+            "median": 445.49250299999767,
+            "p95": 525.8644422000008,
+            "worst": 550.328676000001
+          },
+          "after_event": {
+            "count": 10,
+            "median": 24.280931000001146,
+            "p95": 25.8511826999993,
+            "worst": 26.143292999997357
+          }
+        },
+        "save_while_editing": {
+          "count": 10,
+          "median": 489.5225334999959,
+          "p95": 667.6683700000004,
+          "worst": 716.8459900000016,
+          "download_event": {
+            "count": 10,
+            "median": 464.4112819999973,
+            "p95": 631.6570992500007,
+            "worst": 687.2034679999997
+          },
+          "after_event": {
+            "count": 10,
+            "median": 27.530822000000626,
+            "p95": 42.19160859999938,
+            "worst": 43.795296999996935
+          }
+        }
+      },
+      "previewCodes": 57997,
+      "traceSha256": "2cb51309fca6cdf4748031282555623f392c17f8aa966b1fa60ab02a9b61785b",
+      "save": {
+        "direct_codes": 60865,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "5c552a9d9dff26df73a24d52b943700715b69f3eb6a0f33e32a5a4aa2e60fab9",
+        "revision": 640,
+        "encoding": "deflate"
+      },
+      "editing": {
+        "direct_codes": 60865,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "68d8645e22eb3d7888585361c46eaa4f1364a0fd28402b53f561f3c5e7f327f2",
+        "revision": 659,
+        "encoding": "deflate"
+      }
     }
   },
   "webgl": {
@@ -2098,6 +2280,188 @@
         "export_vs_d1_pct": 0.1207303715574426,
         "sha256": "f2f70026970c6898bb26843c14c2bb0ebd65b06a2f9fafd09d506395a7c7aa7e",
         "revision": 31,
+        "encoding": "deflate"
+      }
+    },
+    "high_bit_edits": {
+      "sourceSha256": "93c6f72925376356a3bc4e9ff4d57b06386bd84680c3416ec4b03b886c51817d",
+      "chromium": "156.0.8078.79",
+      "module": "strip-simd.wasm",
+      "pss": {
+        "intervalMs": 100,
+        "maxGapMs": 226.6486870000008,
+        "peak": 488899584,
+        "renderer": 232140800,
+        "gpu": 144336896,
+        "samples": 362,
+        "missing": 0,
+        "stages": {
+          "load": 447466496,
+          "editing": 467683328,
+          "save": 488899584,
+          "readback": 479486976
+        }
+      },
+      "timings": {
+        "uncached": {
+          "ms": {
+            "count": 98,
+            "median": 33.09999999962747,
+            "p95": 49.21499999947846,
+            "worst": 68.30000000074506
+          },
+          "worker_ms": {
+            "count": 98,
+            "median": 19.34999999962747,
+            "p95": 33.514999999664724,
+            "worst": 38.69999999925494
+          },
+          "changed": 98,
+          "fps": 27.70004805111543,
+          "elapsed_ms": 3537.89999999851
+        },
+        "cache": {
+          "ms": {
+            "count": 96,
+            "median": 17.949999999254942,
+            "p95": 33.92499999888241,
+            "worst": 44.099999997764826
+          },
+          "worker_ms": {
+            "count": 96,
+            "median": 0.19999999925494194,
+            "p95": 0.30000000074505806,
+            "worst": 0.4000000022351742
+          },
+          "changed": 96,
+          "fps": 46.61551908326185,
+          "elapsed_ms": 2059.39999999851
+        },
+        "add": {
+          "ms": {
+            "count": 12,
+            "median": 30.949999999254942,
+            "p95": 35.76500000059604,
+            "worst": 38.900000002235174
+          },
+          "worker_ms": {
+            "count": 12,
+            "median": 17.149999998509884,
+            "p95": 22.749999999068677,
+            "worst": 23.299999997019768
+          },
+          "changed": 12,
+          "fps": null,
+          "elapsed_ms": null
+        },
+        "remove": {
+          "ms": {
+            "count": 8,
+            "median": 32.55000000074506,
+            "p95": 45.64000000003725,
+            "worst": 49.69999999925494
+          },
+          "worker_ms": {
+            "count": 8,
+            "median": 21.15000000037253,
+            "p95": 27.780000001005824,
+            "worst": 30.300000000745058
+          },
+          "changed": 8,
+          "fps": null,
+          "elapsed_ms": null
+        },
+        "cold": {
+          "ms": {
+            "count": 10,
+            "median": 66.95000000111759,
+            "p95": 73.34999999850987,
+            "worst": 77.39999999850988
+          },
+          "worker_ms": {
+            "count": 10,
+            "median": 27.84999999962747,
+            "p95": 35.239999998360865,
+            "worst": 38.29999999701977
+          },
+          "changed": 10,
+          "fps": null,
+          "elapsed_ms": null
+        },
+        "drag": {
+          "completed": 69,
+          "discarded": 5,
+          "ms": {
+            "count": 69,
+            "median": 33.30000000074506,
+            "p95": 45.420000000298025,
+            "worst": 49.899999998509884
+          },
+          "changed": 69,
+          "sent": 90,
+          "fps": 22.876467077757383,
+          "elapsed_ms": 3016.2000000029802,
+          "cancelled": 21
+        },
+        "save": {
+          "count": 10,
+          "median": 444.96856700000353,
+          "p95": 486.82388275000005,
+          "worst": 509.9348680000039,
+          "download_event": {
+            "count": 10,
+            "median": 422.37813400001323,
+            "p95": 463.88862165000063,
+            "worst": 479.15129099999467
+          },
+          "after_event": {
+            "count": 10,
+            "median": 18.156062500005646,
+            "p95": 29.569689400000787,
+            "worst": 30.783577000009245
+          }
+        },
+        "save_while_editing": {
+          "count": 10,
+          "median": 435.36316950000037,
+          "p95": 470.41644354999954,
+          "worst": 472.6512969999894,
+          "download_event": {
+            "count": 10,
+            "median": 411.2242094999965,
+            "p95": 443.6160252499976,
+            "worst": 447.561091999989
+          },
+          "after_event": {
+            "count": 10,
+            "median": 25.601847999998427,
+            "p95": 30.38637530000269,
+            "worst": 31.018124000009266
+          }
+        }
+      },
+      "previewCodes": 57997,
+      "traceSha256": "1b7908bda681f309450e4ceef6a8e66908af53e413376147c0a29559fc20deff",
+      "save": {
+        "direct_codes": 60865,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "5c552a9d9dff26df73a24d52b943700715b69f3eb6a0f33e32a5a4aa2e60fab9",
+        "revision": 640,
+        "encoding": "deflate"
+      },
+      "editing": {
+        "direct_codes": 60865,
+        "numerical_pct": 0.1142324364770464,
+        "clip_mismatch_levels": 0,
+        "export_code_error": 0,
+        "export_render_pct": 0.01193639562506732,
+        "export_vs_d1_pct": 0.1207303715574426,
+        "sha256": "68d8645e22eb3d7888585361c46eaa4f1364a0fd28402b53f561f3c5e7f327f2",
+        "revision": 659,
         "encoding": "deflate"
       }
     }
