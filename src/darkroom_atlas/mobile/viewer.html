@@ -39,6 +39,11 @@ small,.fine{color:var(--muted)}
 section>div+div{margin-top:14px}
 .line{border-top:1px solid var(--line);padding:14px 0 0}
 select{width:100%;margin-top:7px}
+#cancelExport,#tryLocal{width:100%;margin-top:8px}
+#tryLocal{color:var(--orange)}
+#solverInfo{margin:8px 0;min-height:3em;overflow-wrap:anywhere}
+#revision{text-align:right}
+#white{display:inline-block}
 #message{min-height:22px;font-size:13px;overflow-wrap:anywhere}
 #name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:60%}
 #recipe{white-space:pre-line;overflow-wrap:anywhere}
@@ -59,32 +64,47 @@ summary{color:var(--muted);font-size:13px;padding-top:8px}
  header .tag{font-size:10px}
  figure{padding:12px;gap:10px}
  section{padding:16px}
+ select{min-width:0}
+ .row{flex-wrap:wrap}
+ #mix .row,figure .row{flex-wrap:nowrap}
+ #name{flex:1;min-width:0;max-width:none}
+ figure label{flex:none}
  .stage{min-height:160px;height:34vh;flex:none}
  #photo{max-height:34vh}
  h1{font-size:28px}
  section>div+div{margin-top:10px}
  .line{padding-top:10px}
 }
+@media(max-width:840px) and (min-height:680px) and (orientation:portrait){
+ html{scroll-padding-top:calc(29vh + 130px)}
+ figure{position:sticky;top:0;z-index:1;align-self:start;box-shadow:0 6px 10px #14151399}
+ .stage{height:29vh}
+ #photo{max-height:29vh}
+}
 </style>
 </head>
 <body>
 <header><span><svg width="27" height="27" viewBox="0 0 30 30" fill="none" aria-hidden="true"><rect x="2" y="2" width="26" height="26" rx="5" stroke="#ffad6a" stroke-width="2"/><circle cx="15" cy="15" r="8" stroke="#ffad6a" stroke-width="2"/><path d="M15 7a8 8 0 0 0 0 16Z" fill="#ffad6a"/></svg>The Darkroom Atlas</span><span class="tag">Experimental</span></header>
-<main>
+<main id="editor" inert>
 <figure>
 <div class="row"><span id="name">Exposure test chart</span><label class="button">Open photo<input id="file" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
-<div class="stage"><canvas id="photo" aria-label="Monochrome scan preview"></canvas><p id="draftNote" hidden></p></div>
-<figcaption class="row"><small id="size"></small><small id="revision"></small></figcaption>
+<div class="stage"><canvas id="photo" hidden aria-label="Monochrome scan preview"></canvas><p id="draftNote">Checking offline build… If the editor cannot start, regenerate the standalone file.</p></div>
+<figcaption class="row"><small id="size"></small><small id="revision" role="status"></small></figcaption>
+<small id="coarse" hidden>8-bit preview. Shadow steps can exceed the 0.8% rendering target. Use the 16-bit export to inspect tones.</small>
 </figure>
 <section>
 <div class="row"><div><span class="tag">35 mm · 20 °C</span><h1>Tri-X 400</h1></div><button id="undo" disabled>Undo</button></div>
 <div class="line"><h2>Developer</h2><label class="button">Load curve<input type="file" id="curve" accept=".json,application/json"></label></div>
 <select id="mode" aria-label="Formula">
 <option value="grid">D-76 · Adjust concentrations</option>
+<option value="local">Metol only · Adjustable KBr</option>
 <option value="off">D-76 · Remove hydroquinone</option>
 <option value="off-m">D-76 · Remove Metol</option>
 <option value="kbr">D-76 · Add 0.2 g/L KBr</option>
 <option value="draft" hidden disabled>Custom formula · No curve</option>
 </select>
+<button type="button" id="tryLocal">Try Metol + KBr locally · 8 min</button>
+<p class="fine" id="solverInfo"></p>
 <details id="mix"><summary>Edit ingredients</summary>
 <form id="mixForm">
 <select id="species" aria-label="Ingredient"></select>
@@ -99,15 +119,18 @@ summary{color:var(--muted);font-size:13px;padding-top:8px}
 </details>
 <div><div class="row"><label for="met">Metol sulfate</label><output id="metVal"></output></div>
 <input type="range" id="met" min="1.5" max="2.5" step="any" value="2"></div>
-<div><div class="row"><label for="hq">Hydroquinone</label><output id="hqVal"></output></div>
+<div id="hqRow"><div class="row"><label for="hq">Hydroquinone</label><output id="hqVal"></output></div>
 <input type="range" id="hq" min="4" max="6" step="any" value="5"></div>
+<div id="brRow" hidden><div class="row"><label for="br">Potassium bromide</label><output id="brVal"></output></div>
+<input type="range" id="br" min="0" max="0.25" step="any" value="0"></div>
 <div class="line"><label for="time">Development</label><select style="width:auto;margin:0" id="time"><option value="0">6 min</option><option value="1" selected>8 min</option><option value="2">10 min</option><option value="3">12 min</option></select></div>
 <div><div class="row"><label for="ev">Exposure</label><output id="evVal"></output></div>
 <input type="range" id="ev" min="-3" max="3" step=".1" value="0"></div>
 <div class="line"><div><small>Scan response</small><br><small id="white"></small></div><button id="reset">Restore stock</button></div>
 <canvas id="chart" width="640" height="128" aria-label="Linear scan response against exposure"></canvas>
-<details><summary>Show working formula and limits</summary><p id="recipe" class="fine"></p><p>Each addition or removal preset starts from stock. Load an Atlas curve for another composition.</p></details>
-<button id="save">Export experimental PNG</button>
+<details><summary>Show working formula and limits</summary><p id="recipe" class="fine"></p><p>The local example starts with 1.625 g/L Metol sulfate, no hydroquinone and 0.250 g/L potassium bromide for 8 minutes. Vary Metol from 1.5 to 2.5 g/L and bromide from 0 to 0.250 g/L with the rest of D-76 unchanged. Opaque, non-interlaced sRGB PNGs can retain 16-bit input. JPEG, WebP and browser color conversion use 8-bit channels. 16F marks a floating-point preview buffer. An 8-bit fallback may show coarser shadow steps. Export always uses the full 16-bit tones. The local error estimate covers simulated tone only. It cannot predict physical accuracy, solubility or safe use.</p></details>
+<button id="save" disabled>Export experimental PNG</button>
+<button id="cancelExport" hidden>Cancel export</button>
 <p id="message" role="status" aria-live="polite">16-bit monochrome · Recipe embedded</p>
 </section>
 </main>

@@ -1,0 +1,224 @@
+"""Native PNG input, actual float surface capability and lossless precision."""
+
+import json
+import os
+import shutil
+import struct
+import subprocess
+import zlib
+
+import imagecodecs
+import numpy as np
+import pytest
+from PIL import Image
+
+from darkroom_atlas.mobile.viewer import write_viewer
+from tools.mobile_reference import ROOT
+from tools.phone_photo_reference import PRECISION_CASES, crc, levels, sha
+
+NODE = shutil.which("node")
+MOBILE = ROOT / "src/darkroom_atlas/mobile"
+
+
+def chunk(name, payload):
+    return (
+        struct.pack(">I", len(payload))
+        + name
+        + payload
+        + struct.pack(">I", zlib.crc32(name + payload))
+    )
+
+
+def png(raw, bits, color, shape, *, ancillary=b"", interlace=0):
+    h, w = shape
+    header = struct.pack(">IIBBBBB", w, h, bits, color, 0, 0, interlace)
+    source = zlib.compress(raw)
+    # Split across the zlib header, compressed data, checksum and empty chunks.
+    blocks = (source[:1], b"", source[1:7], source[7:-1], source[-1:])
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + ancillary
+        + b"".join(chunk(b"IDAT", block) for block in blocks)
+        + chunk(b"IEND", b"")
+    )
+
+
+def filters(pixels, bits):
+    """Independent forward filters defined over bytes, including high channels."""
+    h, w, c = pixels.shape
+    stride = c * (bits // 8)
+    rows = pixels.astype(">u2" if bits == 16 else "u1").view("u1").reshape(h, w * stride)
+    filtered = bytearray()
+    for y, row in enumerate(rows):
+        mode = y % 5
+        filtered.append(mode)
+        for x, v in enumerate(row):
+            a = int(row[x - stride]) if x >= stride else 0
+            b = int(rows[y - 1, x]) if y else 0
+            c = int(rows[y - 1, x - stride]) if y and x >= stride else 0
+            estimate = a + b - c
+            prediction = min((a, b, c), key=lambda j: abs(j - estimate))
+            filtered.append((int(v) - (0, a, b, (a + b) // 2, prediction)[mode]) % 256)
+    return bytes(filtered)
+
+
+def decoder():
+    js = (MOBILE / "viewer.js").read_text()
+    tone = (MOBILE / "tone.js").read_text()
+    return (
+        'const fs=require("node:fs"),assert=require("node:assert/strict");\n'
+        + js[js.index("const crcTable = ") : js.index("function u32(")]
+        + tone[tone.index("const srgb = ") : tone.index("function lookup(")]
+        + js[js.index("function dimensions(") : js.index("function status(")]
+    )
+
+
+@pytest.mark.skipif(not NODE, reason="requires Node with Compression Streams")
+def test_png_all_row_filters_and_full_precision(tmp_path):
+    rng = np.random.default_rng(46243)
+    names = []
+    for cc, nc in ((0, 1), (2, 3), (4, 2), (6, 4)):
+        for bits in (8, 16):
+            dtype = "u1" if bits == 8 else "u2"
+            samples = rng.integers(0, 2**bits, (10, 37, nc), dtype=dtype)
+            if cc in (4, 6):
+                samples[:, :, -1] = 2**bits - 1
+            raw = filters(samples, bits)
+            path = tmp_path / f"test-{cc}-{bits}.png"
+            path.write_bytes(png(raw, bits, cc, samples.shape[:2], ancillary=chunk(b"sRGB", b"\0")))
+            expected = samples[:, :, 0] if nc == 1 else samples
+            np.testing.assert_array_equal(imagecodecs.png_decode(path.read_bytes()), expected)
+            names.append([path.name, bits, cc])
+            rgb = samples[:, :, :3] if cc in (2, 6) else samples[:, :, :1]
+            srgb = rgb.astype(float) / (2**bits - 1)
+            linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+            y = linear @ np.array([0.2126, 0.7152, 0.0722]) if cc in (2, 6) else linear[:, :, 0]
+            np.floor(65535 * y + 0.5).astype("<u2").tofile(str(path) + ".u16")
+    code = (
+        decoder()
+        + """
+    (async()=>{
+      for (const [name,bits,type] of CASES) {
+        const bytes=fs.readFileSync(name);
+        const record=await readPng(new Blob([bytes]),new AbortController().signal);
+        assert.deepEqual(record.input,{decoder:"png-srgb",bits,type});
+        assert.equal(record.w,37);assert.equal(record.h,10);
+        assert.deepEqual(Buffer.from(record.data.buffer),fs.readFileSync(name+".u16"));
+        const values=[], replay=pngRows(record.w,record.h,bits,type);
+        // Force every possible block boundary, even before a filter byte.
+        const blocks=[];
+        for(let i=8;i<bytes.length;) {
+          const len=bytes.readUInt32BE(i);
+          if(bytes.toString("ascii",i+4,i+8)==="IDAT") blocks.push(bytes.subarray(i+8,i+8+len));
+          i+=12+len;
+        }
+        const stream=require("node:zlib").inflateSync(Buffer.concat(blocks));
+        for(const byte of stream) replay.write(Uint8Array.of(byte));
+        replay.close();
+        assert.deepEqual(replay.data,record.data);
+      }
+    })().catch(e=>{console.error(e);process.exitCode=1;});
+    """.replace("CASES", json.dumps(names))
+    )
+    subprocess.run([NODE, "-"], input=code, text=True, check=True, cwd=tmp_path, timeout=20)
+
+
+@pytest.mark.skipif(not NODE, reason="requires Node with Compression Streams")
+def test_damaged_unsupported_or_aborted_inputs_never_publish(tmp_path):
+    raw = bytes([0, 123, 45, 208, 42])
+    original = png(raw, 16, 0, (1, 2))
+    altered = bytearray(original)
+    altered[altered.index(b"IDAT") + 5] ^= 1
+    for name, data in {
+        "crc": bytes(altered),
+        "truncated": original[:-3],
+        "extra": original + b"trailing",
+        "short": png(raw[:-1], 16, 0, (1, 2)),
+        "extra_row": png(raw * 2, 16, 0, (1, 2)),
+        "filter": png(bytes([5]) + raw[1:], 16, 0, (1, 2)),
+        "profile": png(raw, 16, 0, (1, 2), ancillary=chunk(b"iCCP", b"profile")),
+        "gamma": png(raw, 16, 0, (1, 2), ancillary=chunk(b"gAMA", struct.pack(">I", 100000))),
+        "interlace": png(raw, 16, 0, (1, 2), interlace=1),
+        "transparent": png(raw, 16, 4, (1, 1)),
+        "huge": png(raw, 16, 0, (20000, 20000)),
+        "critical": png(raw, 16, 0, (1, 2), ancillary=chunk(b"XLAT", b"")),
+    }.items():
+        (tmp_path / name).write_bytes(data)
+    code = (
+        decoder()
+        + """
+    (async()=>{
+      const signal=new AbortController().signal;
+      assert.equal(await readPng(new Blob(["JPEG"]),signal),null);
+      for(const name of fs.readdirSync(".")) {
+        await assert.rejects(readPng(new Blob([fs.readFileSync(name)]),signal),Error,name);
+      }
+      const aborted=new AbortController(); aborted.abort();
+      await assert.rejects(readPng(new Blob([Buffer.from(HEX,"hex")]),aborted.signal),{name:"AbortError"});
+    })().catch(e=>{console.error(e);process.exitCode=1;});
+    """.replace("HEX", json.dumps(original.hex()))
+    )
+    subprocess.run([NODE, "-"], input=code, text=True, cwd=tmp_path, check=True, timeout=20)
+
+
+@pytest.mark.slow
+def test_true_16_bit_gray_input_and_masked_half_constructor(tmp_path):
+    chromium = os.environ.get("CHROMIUM")
+    if not NODE or not chromium or not shutil.which(chromium):
+        pytest.skip("requires Node, Playwright and CHROMIUM")
+    if subprocess.run(
+        [NODE, "-e", "require.resolve('playwright')"], check=False, capture_output=True
+    ).returncode:
+        pytest.skip("requires Playwright")
+    path = tmp_path / "gray16.png"
+    ramp = np.arange(65536, dtype=np.uint16).reshape((256, 256))
+    path.write_bytes(imagecodecs.png_encode(ramp))
+    expected = levels(path)
+    viewer = tmp_path / "editor.html"
+    write_viewer(viewer)
+    subprocess.run(
+        [NODE, ROOT / "tools/check_phone_input.cjs", viewer, path, tmp_path],
+        check=True,
+        timeout=100,
+    )
+    for k in ("cpu", "webgl"):
+        capture = json.loads((tmp_path / f"{k}-precision.json").read_bytes())["capture"]
+        assert capture["distinct"] == len(np.unique(expected)) > 45000
+        assert capture["crc"] == crc(expected)
+        with Image.open(tmp_path / f"{k}-capture.png") as photo:
+            record = json.loads(photo.info["Atlas"])
+            assert record["version"] == 4
+            assert record["preview"]["storage"] == "rgba16f"
+            assert record["input"] == {"decoder": "png-srgb", "bits": 16, "type": 0}
+            assert record["luminanceCRC32"] == crc(expected)
+            assert np.unique(np.asarray(photo)).size > 256
+    assert (tmp_path / "cpu-capture.png").read_bytes() == (
+        tmp_path / "webgl-capture.png"
+    ).read_bytes()
+
+
+def test_archived_high_bit_replay_matches_the_original_numerical_draw():
+    directory = ROOT / "docs/research/d1.5"
+    report = json.loads((directory / "editor-input-v1.json").read_bytes())
+    prior = json.loads((directory / "editor-results-v1.json").read_bytes())
+    assert report["editorSha256"] != prior["editorSha256"]
+    assert report["drawSha256"] == sha((directory / "editor-draw-v1.json").read_bytes())
+    assert all(report[x] == prior[x] for x in ("solver", "numerical", "drawSha256", "sourceSha256"))
+    assert report["cpu"]["precision"] == report["webgl"]["precision"]
+    for backend in ("cpu", "webgl"):
+        data = report[backend]
+        assert set(data["precision"]) == set(PRECISION_CASES)
+        assert data["precision"]["ramp"]["browser8"]["distinct"] == 256
+        assert data["precision"]["ramp"]["browser8"]["peakPct"] > 0.8
+        for image in data["precision"].values():
+            assert image["storage"] == "rgba16f"
+            assert image["export_code_error"] == image["paired_preview_code_error"] == 0
+            assert image["clip_mismatch_levels"] == 0
+            assert max(image["preview_render_pct"], image["export_render_pct"]) < 0.8
+            assert image["numerical_pct"] < 1
+        assert data["fallback"]["requested"]["preview_render_pct"] > 0.8
+        for bench in (data, data["stress"]):
+            assert bench["pss"]["missing"] == 0
+            assert bench["pss"]["peak"] == max(bench["pss"]["stages"].values())
+            assert "readback" in bench["pss"]["stages"]
