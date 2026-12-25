@@ -59,3 +59,20 @@ function lookup(curve, ev) {
   }
   return result;
 }
+
+
+// The exposure raster lives on the photo object. These four 128 KiB lookups
+// are independent of frame dimensions because they map scalar luminance only.
+// Use every numerical input, including the direct curve for an imported recipe.
+const toneCache = new Map();
+function cachedLookup(curve, ev) {
+  validateCurve(curve);
+  if (!Number.isFinite(ev) || Math.abs(ev)>3) throw Error("Invalid exposure.");
+  const key = JSON.stringify([digest,scan,curve,ev]);
+  let lut = toneCache.get(key);
+  if (lut) toneCache.delete(key);
+  else lut = lookup(curve,ev);
+  toneCache.set(key,lut);
+  if (toneCache.size>4) toneCache.delete(toneCache.keys().next().value);
+  return lut;
+}
