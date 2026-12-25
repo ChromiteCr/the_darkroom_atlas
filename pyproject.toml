@@ -29,9 +29,20 @@ build-backend = "hatchling.build"
 
 # Editable installs also put the repository root on sys.path, so that the digitising tool
 # under tools/ can be run as `python -I -m tools.digitize` (-I drops the working directory).
-# The built wheel still contains only src/darkroom_atlas.
+# Ship runtime inputs only. The two sensitivity curves are dependencies of film files.
+# Calibration observations and held-out references stay in the research checkout.
 [tool.hatch.build.targets.wheel]
-packages = ["src/darkroom_atlas"]
+only-include = [
+    "src/darkroom_atlas",
+    "data/baths",
+    "data/chemistry",
+    "data/developers",
+    "data/films",
+    "data/processes",
+    "data/reference/kodak/t-max-100/spectral-sensitivity-d0.3.csv",
+    "data/reference/kodak/tri-x-400/spectral-sensitivity-d0.3.csv",
+]
+sources = { "src" = "", "data" = "darkroom_atlas/_assets" }
 dev-mode-dirs = ["src", "."]
 
 [dependency-groups]
