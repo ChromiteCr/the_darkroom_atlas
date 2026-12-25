@@ -19,7 +19,7 @@ function forceRGBA8() {
   };
 }
 
-const plan = ()=>require("../docs/research/d1.5/editor-draw-v3.json");
+const plan = ()=>require("../docs/research/d1.5/editor-draw-v4.json");
 const moduleName=process.argv.includes("--scalar") ? "strip.wasm" : "strip-simd.wasm";
 async function run(check, selection=plan()) {
   const [viewer, photo, out] = process.argv.slice(2);

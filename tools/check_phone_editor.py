@@ -16,7 +16,7 @@ from darkroom_atlas.readout.scan import SCAN_D_REF, SCAN_G_REF, SCAN_Y_REF, scan
 from tools.build_phone import MOBILE, MODULES, highlight_safe, matched_wasm
 from tools.check_exposure import javascript
 from tools.check_phone_strip import compare
-from tools.mobile_editor_draw import FROZEN
+from tools.mobile_editor_draw import BUNDLE_FILES, FROZEN
 from tools.mobile_reference import TIMES, collect, metol_only, model, probes
 from tools.phone_photo_reference import EXPORTS, PLAN, PRECISION_CASES, crc, direct, levels, sha
 from tools.phone_strip import Result
@@ -24,7 +24,7 @@ from tools.phone_strip import Result
 
 def check_plan():
     plan = json.loads(PLAN.read_bytes())
-    if plan["solver"] != FROZEN:
+    if plan["solver"] != FROZEN or set(plan["files"]) != set(BUNDLE_FILES):
         raise ValueError("not the frozen solver")
     for key, digest in plan["files"].items():
         if sha((MOBILE / key).read_bytes()) != digest:

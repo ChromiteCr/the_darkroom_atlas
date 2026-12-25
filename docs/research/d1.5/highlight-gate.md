@@ -126,3 +126,31 @@ slider positions there were two primary and five refined differences.
 None of these results was selected. All eight-minute edits passed.
 All 720 s cases in these runs need matching desktop curves, regardless
 of the input photo. The rule is applied to the strip, before rendering.
+
+### The third draw, scored on both builds
+
+The [third joint draw](editor-draw-v3.json) had already been fixed when
+the zero-bromide sweep triggered the fourth freeze. After that freeze, I
+finished its independent D1 runs and scored both the
+[third](editor-joint-v3.json) and [fourth](editor-joint-v4.json) builds.
+The 392 primary and 392 refined summaries matched exactly. They included
+four and three white disagreements respectively. Two were selected by
+the third worker at 720 s.
+
+| Draw | log₁₀ H | D1 Y | Third worker Y | First worker Y |
+| --- | ---: | ---: | ---: | ---: |
+| joint-33 | 0.2375 | 0.99969835 | 1.00002576 | 1.00002576 |
+| joint-40 | 0.2750 | 0.99957570 | 1.00005273 | 1.00005273 |
+
+The last column used new controls with the original editor's model
+hash, the same two input pairs and probe seed 2388159032. That build
+also changed the clipping decision at indices 123 and 124 respectively.
+Its worst errors on the two curves were 0.085068% and 0.088658%,
+rounded up. These two failures predate the speed improvements.
+
+The fourth guard retained 98/98 at 360 s, 98/98 at 480 s and 85/98 at
+600 s. It withheld all 98 at 720 s, including both errors above. There
+were zero clipping disagreements among the 281 selected results. The
+worst selected error was 0.343287%, rounded up. The separate
+[fourth draw](editor-draw-v4.json) uses different joint inputs and
+probe seed 3872141958.

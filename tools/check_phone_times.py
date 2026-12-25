@@ -12,11 +12,20 @@ import numpy as np
 
 from darkroom_atlas.readout.scan import scan_inversion
 from tools.build_phone import MOBILE
-from tools.check_phone_editor import chosen, references, score, summarize
+from tools.check_phone_editor import chosen, controls, references, score, summarize
 from tools.check_phone_slider import plan
 from tools.check_phone_strip import sample_response
 from tools.mobile_reference import TIMES
-from tools.phone_photo_reference import sha
+from tools.phone_photo_reference import PLAN, sha
+
+THIRD_DRAW = "2e85d6d4cb83b0c3361f8da7c55fe58c3f5205a94b03c0a1cf5ac48305e9fcc9"
+
+
+def third_draw():
+    raw = PLAN.with_name("editor-draw-v3.json").read_bytes()
+    if sha(raw) != THIRD_DRAW:
+        raise ValueError("changed third regression draw")
+    return json.loads(raw)
 
 
 def audit(key, pair, ref, meta):
@@ -99,7 +108,17 @@ def assess(directory, selection):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("directory", type=Path)
-    report = assess(p.parse_args().directory, plan())
+    p.add_argument("--regression-v3", action="store_true", help="use the third joint draw")
+    p.add_argument("--collect", action="store_true")
+    p.add_argument("--workers", type=int, default=1)
+    args = p.parse_args()
+    selection = third_draw() if args.regression_v3 else plan()
+    if args.collect:
+        controls(args.directory, selection, args.workers)
+        raise SystemExit(0)
+    report = assess(args.directory, selection)
+    if args.regression_v3:
+        report["regressionDrawSha256"] = THIRD_DRAW
     print(json.dumps(report, indent=2, allow_nan=False))
     if report["exceptions"]:
         raise SystemExit(1)

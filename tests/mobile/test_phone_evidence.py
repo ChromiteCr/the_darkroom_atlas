@@ -8,6 +8,7 @@ import pytest
 from tools.check_phone_editor import check_plan, check_rate, timings
 from tools.check_phone_highlights import DRAW_HASH, prior
 from tools.check_phone_profile import STILL, phases
+from tools.check_phone_times import THIRD_DRAW, audit, third_draw
 from tools.phone_photo_reference import PLAN
 
 
@@ -18,7 +19,7 @@ def result(name):
 def test_failed_draw_and_corrections_are_both_retained():
     draw, rejected = prior()
     replay = result("editor-regression-v3.json")
-    plan = check_plan()
+    plan = third_draw()
     assert replay["regressionDrawSha256"] == DRAW_HASH
     assert replay["manifestSha256"] == plan["files"]["phone.json"]
     assert draw["solver"] != plan["solver"]
@@ -83,3 +84,50 @@ def test_third_freeze_was_rejected_despite_its_regression_pass():
     assert row["case"] == "met-388" and row["seconds"] == 720
     (error,) = row["clipping"]
     assert error["referenceY"] < 1 < error["solverY"]
+
+
+def test_full_wedge_guard_rechecks_rejected_edits_and_requires_fresh_draw():
+    manifest = check_plan()["files"]["phone.json"]
+    old = result("editor-regression-v3.json")
+    new = result("editor-regression-v4.json")
+    assert new["regressionDrawSha256"] == old["regressionDrawSha256"] == DRAW_HASH
+    assert old["manifestSha256"] != new["manifestSha256"] == manifest
+    assert all(row["action"] == "draft" for row in new["replayed"])
+    zero = result("editor-zero-replay-v4.json")
+    assert zero["pairs"] == 96 and zero["status"] == "passed"
+    assert not zero["exceptions"]
+    assert "met-388" in zero["by_time"]["720"]["drafts"]
+    for report in (new, zero):
+        assert report["manifestSha256"] == manifest
+        shown = report["numerical"]["shown"]
+        assert shown["counts_by_seconds"]["720"] == 0
+        assert shown["counts_by_seconds"]["480"] == report["numerical"]["primary"]["curves"] // 4
+        assert shown["clip_mismatches"] == 0
+    assert len({check_plan()["seed"], prior()[0]["seed"], third_draw()["seed"], zero["seed"]}) == 4
+
+
+def test_missing_eight_minute_edit_fails_the_stress_check():
+    blocked = [{"accepted": False}, {"accepted": False}]
+    assert audit(("x", 480), blocked, None, None) == {"draft": True, "invalid": True}
+    assert audit(("x", 720), blocked, None, None) == {"draft": True, "invalid": False}
+
+
+def test_recorded_joint_regression_was_scored_before_and_after():
+    old = result("editor-joint-v3.json")
+    new = result("editor-joint-v4.json")
+    assert old["manifestSha256"] == third_draw()["files"]["phone.json"]
+    assert new["manifestSha256"] == check_plan()["files"]["phone.json"]
+    assert new["regressionDrawSha256"] == THIRD_DRAW
+    assert old["status"] == "rejected"
+    assert [(row["case"], row["seconds"]) for row in old["exceptions"]] == [
+        ("joint-33", 720),
+        ("joint-40", 720),
+    ]
+    assert old["numerical"]["shown"]["clip_mismatches"] == 2
+    assert new["by_time"]["720"]["shown"] == 0
+    assert old["seed"] == new["seed"] == third_draw()["seed"]
+    assert new["status"] == "passed" and not new["exceptions"]
+    for stage in ("primary", "refined"):
+        assert new["numerical"][stage] == old["numerical"][stage]
+    assert new["numerical"]["shown"]["clip_mismatches"] == 0
+    assert new["by_time"]["480"]["shown"] == 98

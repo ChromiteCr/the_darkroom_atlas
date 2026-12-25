@@ -10,12 +10,13 @@ from pathlib import Path
 
 from tools.build_phone import MOBILE
 
-FROZEN = "28b8b196fa9e7014e598130a0a1f49617fb621be"
+FROZEN = "9005325a6e547dd9f5ca67e0040063909d9640fd"
+BUNDLE_FILES = ("strip.wasm", "strip-simd.wasm", "phone.json", "worker.js", "local.js", "tone.js")
 
 
 def draw():
     files = {}
-    for name in ("strip.wasm", "strip-simd.wasm", "phone.json", "worker.js", "local.js", "tone.js"):
+    for name in BUNDLE_FILES:
         data = (MOBILE / name).read_bytes()
         archived = subprocess.check_output(
             ["git", "show", f"{FROZEN}:src/darkroom_atlas/mobile/{name}"]

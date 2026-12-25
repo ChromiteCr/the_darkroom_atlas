@@ -21,7 +21,7 @@ NODE = shutil.which("node")
 def test_independent_draw_is_not_in_the_application(tmp_path):
     plan = check_plan()
     assert (
-        sha(PLAN.read_bytes()) == "2e85d6d4cb83b0c3361f8da7c55fe58c3f5205a94b03c0a1cf5ac48305e9fcc9"
+        sha(PLAN.read_bytes()) == "227d92cc04d30677bede0665c0c2ea63230279781055342d406b7eae5682c39c"
     )
     pairs = plan["metol_kbr_g_per_l"]
     assert pairs["requested"] == [1.625, 0.25]
