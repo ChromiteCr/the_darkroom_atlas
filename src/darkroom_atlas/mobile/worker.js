@@ -27,7 +27,7 @@ async function initialize({identity, build, wasm, moduleName}) {
       manifest.model.precision !== "binary64" ||
       manifest.model.interpolation !== "logH-pchip-linear-fog-v1" ||
       manifest.model.temperature !== 20 || manifest.model.status !== "experimental" ||
-      !manifest.gate || manifest.gate.version !== 2 || !manifest.gate.highlights ||
+      !manifest.gate || manifest.gate.version !== 3 || !manifest.gate.highlights ||
       await sha(wasm) !== manifest.files[moduleName]) throw Error("Local solver build mismatch.");
   const module = await WebAssembly.compile(wasm);
   if (WebAssembly.Module.imports(module).length) throw Error("Local module has host dependencies.");
@@ -96,15 +96,15 @@ function validate(values, manifest, seconds) {
 }
 
 // If the local relative error is strictly below 1%, then Y < 0.99
-// rules out a true white pixel. Monotonicity extends the check through
-// the first knot covering every input up to +3 EV. Protect each remaining
-// weighted knot too. Intermediate probes are still assessed independently.
+// rules out a true white pixel. A monotone interpolant between a dark
+// and a clipped knot can cross white even when both knots are unambiguous.
+// Bound the whole wedge on both attempts, including beyond +3 EV.
 function highlightSafe(curve,rule) {
   if (!rule || !Array.isArray(curve) || curve.length!==36 ||
-      !Number.isInteger(rule.cover) || rule.cover<1 || rule.cover>=curve.length) return false;
+      rule.limit!==.99 || rule.cover!==curve.length-1) return false;
   for(let i=0;i<curve.length;++i) {
     const y=rule.grey*10**((curve[i]-rule.base)/rule.gradient);
-    if (!(Number.isFinite(y) && y>0 && (y<.99 || (i>rule.cover && y>1.01)))) return false;
+    if (!(Number.isFinite(y) && y>0 && y<rule.limit)) return false;
   }
   return true;
 }
@@ -199,7 +199,7 @@ async function resolveRequest(engine,msg) {
     return {kind:"curve",record,checksum,cached:false};
   }
   return {kind:"draft",reason:whiteRisk ?
-    "Local highlight uncertainty near white. Load a matching desktop curve." :
+    "Local highlight uncertainty across the full strip. Load a matching desktop curve." :
     "Local uncertainty is too high. Load a matching desktop curve."};
 }
 

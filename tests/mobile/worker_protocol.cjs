@@ -135,13 +135,15 @@ async function test(moduleName) {
   // latter must act before insertion, even on the second attempt.
   const small={...primary,maxPct:.25};
   const limits={primary:small,refined:small,highlights};
-  assert.equal(highlights.cover,28);
+  assert.equal(highlights.cover,35);
+  assert.equal(highlights.limit,.99);
   assert.equal(screen(fake,limits,false).accepted,true);
   const density=y=>highlights.base+highlights.gradient*Math.log10(y/highlights.grey);
   for (const refined of [false,true]) {
     for (const [index,y,expected] of [
       [28,.989999,true],[28,.990001,false],[28,1.010001,false],
-      [29,.990001,false],[35,1.009999,false],[29,1.010001,true]
+      [29,.990001,false],[35,1.009999,false],[29,1.010001,false],
+      [35,.989999,true],[35,1.1,false]
     ]) {
       const curve=Array.from({length:36},(_,i)=>density(i<index ? .25 : y));
       const result=screen({...fake,curve},limits,refined);
@@ -149,6 +151,9 @@ async function test(moduleName) {
       assert.equal(result.accepted,expected);
     }
     assert.equal(screen({...fake,curve:[]},limits,refined).accepted,false);
+    for (const change of [{cover:28},{limit:1}]) {
+      assert.equal(screen(fake,{...limits,highlights:{...highlights,...change}},refined).accepted,false);
+    }
   }
   const high={...amounts,"metol-sulfate":2.5,"potassium-bromide":0};
   const keys=Array.from(cache.keys());
@@ -158,7 +163,13 @@ async function test(moduleName) {
     assert.match(blocked.reason,/highlight uncertainty/);
     assert.deepEqual(Array.from(cache.keys()),keys);
   }
-  assert.equal((await request(25,high,480)).kind,"curve");
+  // Regression from the sweep. The two knots bracketing white did not
+  // protect the intermediate probe for this exact 720 s recipe.
+  const boundary={...high,"metol-sulfate":1.94};
+  assert.equal((await request(25,boundary,720)).kind,"draft");
+  assert.deepEqual(Array.from(cache.keys()),keys);
+  assert.equal((await request(26,boundary,480)).kind,"curve");
+  assert.equal((await request(27,high,480)).kind,"curve");
   assert.equal(screen(fake,manifest.gate,false).accepted,false);
   assert.equal(api.memory.buffer.byteLength,inputs.buffer.byteLength);
 }

@@ -28,7 +28,7 @@ from tools.phone_strip import ERRORS, SOURCES, STATISTICS, Native, Result
 from tools.profile_phone_strip import PLAN
 
 MOBILE = TABLE.parent
-RECEIPT = PLAN.with_name("wasm-gate-v3.json")
+RECEIPT = PLAN.with_name("wasm-gate-v4.json")
 INPUTS = SOURCE / "fixed-film.json"
 ABI = ("strip_inputs", "strip_begin", "strip_advance", "strip_consumption", "strip_result")
 ZIG = "0.14.1"
@@ -93,13 +93,11 @@ def compile_modules(directory, solver, *, native=False):
 
 def initial_gate(meta):
     """Fix the supported exposure interval and scan before fitting any limits."""
-    max_exposure = 10 / 400 * 2**3 / 0.18
-    cover = next(i + 1 for i, x in enumerate(meta["logH"]) if 10**x >= max_exposure)
     return {
-        "version": 2,
+        "version": 3,
         "highlights": {
-            "maxExposure": max_exposure,
-            "cover": cover,  # index in the exported curve including fog
+            "limit": 0.99,
+            "cover": len(meta["logH"]),  # last positive knot, counting fog at index 0
             "grey": SCAN_Y_REF,
             "base": meta["base"] + SCAN_D_REF,
             "gradient": SCAN_G_REF,
@@ -112,9 +110,7 @@ def highlight_safe(curve, meta):
     full = scan_inversion(np.asarray(curve), meta["base"])
     cover = initial_gate(meta)["highlights"]["cover"]
     return bool(
-        np.all(np.isfinite(full) & (full > 0))
-        and np.all(full[: cover + 1] < 0.99)
-        and np.all((full < 0.99) | (full > 1.01))
+        full.shape == (cover + 1,) and np.all(np.isfinite(full) & (full > 0) & (full < 0.99))
     )
 
 

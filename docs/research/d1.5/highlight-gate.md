@@ -96,3 +96,33 @@ test, the previous development and estimator samples, both Wasm modules
 and the finite-tank integrator. Expect many 720 s cases to require a
 matching desktop result. Do not infer accuracy outside the sampled
 conditions. Repeat the independent draw only after freezing that change.
+
+## Fourth freeze
+
+I repeated the 1.940 g/L case on the [first editor](https://github.com/ChromiteCr/the_darkroom_atlas/commit/54b1f24af3e43d5e827619d3e8116456396bdfae)
+with new D1 controls, the same 2918506659 probe seed and that build's
+exact model identity. It also changed the decision at index 122, with
+Y 0.99988516 in D1 and 1.00038190 in the worker. The maximum error
+was 0.08732969%. Unlike the three failures on the second draw, this
+failure preceded the speed work.
+
+The fourth freeze applies the full-wedge check in the worker before
+each insertion. A change to the worker or rule changes the manifest
+and therefore the cache key and the provenance of a saved image.
+The scalar and SIMD binaries, physical data, D1 model and interpolation
+remain identical to the third freeze.
+
+| Non-holdout comparison | 360 s | 480 s | 600 s | 720 s | Worst shown, % | Shown clipping disagreements |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Development and estimator](wasm-gate-v4.json) | 17/17 | 17/17 | 14/17 | 0/17 | 0.345551 | 0 |
+| [Entire second draw](editor-regression-v4.json) | 98/98 | 98/98 | 89/98 | 0/98 | 0.344210 | 0 |
+| [First 96 zero-bromide slider positions](editor-zero-replay-v4.json) | 96/96 | 96/96 | 81/96 | 0/96 | 0.424868 | 0 |
+
+The values in the table are rounded up. The last row is a subset of
+the extended slider comparison, with positions 300 through 395. Preserve
+both numerical attempts for every case. On the second draw there were
+still one primary and nine refined clipping differences. On the 96
+slider positions there were two primary and five refined differences.
+None of these results was selected. All eight-minute edits passed.
+All 720 s cases in these runs need matching desktop curves, regardless
+of the input photo. The rule is applied to the strip, before rendering.

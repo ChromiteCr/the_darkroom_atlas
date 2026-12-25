@@ -159,14 +159,13 @@ def test_pinned_film_replay_requires_exact_geometry_and_bytes(packaged_root, mon
         film_header(s, frozen=raw)
 
 
-def test_highlight_band_covers_reachable_exposures_and_every_remaining_knot():
+def test_highlight_guard_covers_the_entire_wedge_on_both_attempts():
     manifest = json.loads((MOBILE / "phone.json").read_bytes())
     meta = manifest["model"]
     rule = initial_gate(meta)["highlights"]
     assert rule == manifest["gate"]["highlights"]
-    i = rule["cover"] - 1
-    assert 10 ** meta["logH"][i - 1] < rule["maxExposure"] <= 10 ** meta["logH"][i]
-    assert rule["maxExposure"] == (10 / 400) * 2**3 / 0.18
+    assert rule["cover"] == len(meta["logH"]) == 35
+    assert rule["limit"] == 0.99
     low = rule["base"] + rule["gradient"] * np.log10(0.98 / rule["grey"])
     high = rule["base"] + rule["gradient"] * np.log10(1.02 / rule["grey"])
     white = rule["base"] + rule["gradient"] * np.log10(1 / rule["grey"])
@@ -178,4 +177,7 @@ def test_highlight_band_covers_reachable_exposures_and_every_remaining_knot():
         assert not highlight_safe(unsafe, meta)
         above = curve.copy()
         above[index:] = high
-        assert highlight_safe(above, meta) == (index > rule["cover"])
+        assert not highlight_safe(above, meta)
+    assert not highlight_safe(curve[:-1], meta)
+    assert not highlight_safe(np.r_[curve, low], meta)
+    assert not highlight_safe(np.r_[curve[:-1], np.nan], meta)
