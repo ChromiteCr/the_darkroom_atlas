@@ -40,7 +40,7 @@ explicit loops, so a cell's result does not depend on the batch it runs in (spec
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Literal
 
 import numpy as np
@@ -1139,6 +1139,9 @@ class _State:
     q: np.ndarray
     ph: np.ndarray  # (N, L) last pH
 
+    def rows(self, sl: slice) -> "_State":
+        return _State(*(getattr(self, f.name)[sl] for f in fields(self)))
+
     def copy(self) -> "_State":
         return _State(
             self.conc.copy(),
@@ -1281,6 +1284,52 @@ def _c_step(
     if want_err:
         err = tuple((0.5 * h) * (a + b) for a, b in zip(k1, k2, strict=True))
     return _StepOut(new_state, flux, err)
+
+
+def _batches(state: _State, kernels: _Kernels, size: int):
+    for start in range(0, len(state.conc), size):
+        sl = slice(start, start + size)
+        basis = None if kernels.basis is None else kernels.basis[sl]
+        yield sl, state.rows(sl), _Kernels(kernels.omega[sl], basis)
+
+
+def _fixed_columns(st, state, kernels, t, h, bulk0, bulk1, n_act, size):
+    """Bound Jacobian and ROS2 workspace without splitting the physical domain.
+
+    The two lateral half steps remain global. For a live tank, predict its second
+    stage ONCE from every cell's initial flux, before replacing any column. A
+    prescribed trajectory (normal image path) needs no extra pass.
+    """
+    n = len(state.conc)
+    if n <= size:
+        return _c_step(st, state, kernels, t, h, bulk0, bulk1, n_act, False)
+    flux = np.empty((n, st.nc))
+    if callable(bulk1):
+        car = _bath_carriers(st, bulk0)
+        swell = st.swelling_mean(t, t + h)
+        for sl, col, kern in _batches(state, kernels, size):
+            flux[sl] = _evaluate(
+                st,
+                swell,
+                col.conc,
+                col.loc,
+                col.g,
+                col.h,
+                kern,
+                bulk0,
+                car,
+                n_act,
+                col.ph[:, :n_act],
+                False,
+            ).phi
+        bulk1 = bulk1(flux, h)
+
+    for sl, col, kern in _batches(state, kernels, size):
+        out = _c_step(st, col, kern, t, h, bulk0, bulk1, n_act, False)
+        for f in fields(col):
+            getattr(col, f.name)[:] = getattr(out.state, f.name)
+        flux[sl] = out.flux
+    return _StepOut(state, flux, None)
 
 
 # ---------------------------------------------------------------------------------------
@@ -1612,6 +1661,7 @@ def _integrate(
     method: str = "fixed",
     rtol: float = 1e-4,
     record_cells: int = 0,
+    cell_batch_size: int | None = None,
     initial: tuple[np.ndarray, np.ndarray] | None = None,
     kernels: _Kernels | None = None,
 ) -> _Run:
@@ -1634,6 +1684,17 @@ def _integrate(
     if isinstance(n_cells, bool) or not isinstance(n_cells, (int, np.integer)) or n_cells < 1:
         raise ValueError(f"n_cells must be an int >= 1, got {n_cells!r}")
     n = int(n_cells)
+    if cell_batch_size is None:
+        cell_batch_size = n
+    elif (
+        isinstance(cell_batch_size, bool)
+        or not isinstance(cell_batch_size, (int, np.integer))
+        or cell_batch_size < 1
+    ):
+        raise ValueError("cell_batch_size must be a positive integer or None")
+    elif method != "fixed":
+        raise ValueError("cell_batch_size requires the fixed method")
+    cell_batch_size = min(n, int(cell_batch_size))
     weights = np.asarray(cell_weights, dtype=np.float64)
     if weights.shape != (n,) or not np.all(np.isfinite(weights)) or np.any(weights < 0.0):
         raise ValueError(f"cell_weights must be finite and >= 0 with shape ({n},)")
@@ -1769,6 +1830,7 @@ def _integrate(
             held,
             None,
             bulk_n,
+            cell_batch_size,
         )
 
     if 0 in record_at:
@@ -1806,7 +1868,9 @@ def _integrate(
             if lateral is not None:
                 _lateral_half(st, state, lateral, inner_sl, 0.5 * h, t0 + 0.25 * h, n_act)
             try:
-                out = _c_step(st, state, kernels, t0, h, stage0, stage1, n_act, False)
+                out = _fixed_columns(
+                    st, state, kernels, t0, h, stage0, stage1, n_act, cell_batch_size
+                )
             except (ValueError, RuntimeError, FloatingPointError) as exc:
                 raise DevelopmentDiverged(
                     f"development diverged in the step from {t0:.6g} s to {t1:.6g} s: {exc}"
@@ -1903,6 +1967,7 @@ def _integrate(
         held,
         history,
         bulk_n,
+        cell_batch_size,
         snapshots,
     )
     return _Run(result=result, state=state, setup=st, bulk=bulk_hist, held_final=held)
@@ -1924,26 +1989,30 @@ def _result(
     held,
     history,
     bulk_n,
+    cell_batch_size,
     snapshots=None,
 ) -> EnsembleResult:
     t = float(schedule.times_s[step])
     n_act = st.agit_cell + 1 if held else st.L
     car = _bath_carriers(st, bulk_n)
-    ev_end = _evaluate(
-        st,
-        st.swelling(t),
-        state.conc,
-        state.loc,
-        state.g,
-        state.h,
-        kernels,
-        bulk_n,
-        car,
-        n_act,
-        state.ph[:, :n_act],
-        False,
-    )
-    kappa = ev_end.kappa
+    # Only kappa survives this evaluation. Do not materialize the full residual
+    # arrays for the whole image when writing a snapshot or the final output.
+    kappa = np.empty((len(state.conc), st.n_z))
+    for sl, col, kern in _batches(state, kernels, cell_batch_size):
+        kappa[sl] = _evaluate(
+            st,
+            st.swelling(t),
+            col.conc,
+            col.loc,
+            col.g,
+            col.h,
+            kern,
+            bulk_n,
+            car,
+            n_act,
+            col.ph[:, :n_act],
+            False,
+        ).kappa
     if kernels.basis is not None:
         # Test-only member basis: report the cell's area-mean member (omega-weighted kernels).
         outs = _synthesise(
@@ -2000,6 +2069,7 @@ def run_ensemble(
     method: Literal["fixed", "adaptive"] = "fixed",
     rtol: float = 1e-4,
     record_cells: int = 0,
+    cell_batch_size: int | None = None,
 ) -> EnsembleResult:
     """Develop ``n_cells`` cells on ``schedule`` (spec D1 2.4, 3.2-3.5, 3.7).
 
@@ -2011,6 +2081,8 @@ def run_ensemble(
     control with ``rtol``. ``record_cells > 0`` records :class:`CellHistories` on the steps
     nearest ``record_cells`` equally spaced times. Outputs are per member: ``(n_cells, ...)``
     for ``"columns"``, the inner pixels row-major for ``"raster"``.
+    With fixed steps, ``cell_batch_size`` limits column solves and final residual
+    evaluations. The tank, flux reduction and lateral diffusion remain global.
     """
     return _integrate(
         film,
@@ -2027,4 +2099,5 @@ def run_ensemble(
         method=method,
         rtol=rtol,
         record_cells=record_cells,
+        cell_batch_size=cell_batch_size,
     ).result
