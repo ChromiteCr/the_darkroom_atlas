@@ -654,3 +654,20 @@ def _fail(exc: Exception) -> NoReturn:
 
 def _count(n: int, singular: str, plural: str | None = None) -> str:
     return f"{n} {singular if n == 1 else (plural or singular + 's')}"
+
+
+@app.command("assess-mobile")
+def assess_mobile_command(worksheet: Path) -> None:
+    """Score a preregistered physical worksheet. Exit 1 for unverified results."""
+    import json
+
+    from darkroom_atlas.validate.mobile import assess_file
+
+    try:
+        report = assess_file(worksheet)
+        output = json.dumps(report, indent=2, allow_nan=False)
+    except (OSError, ValueError) as exc:
+        _fail(exc)
+    typer.echo(output)
+    if not report["passed"]:
+        raise typer.Exit(EXIT_PROBLEMS)

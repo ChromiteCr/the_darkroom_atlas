@@ -1,0 +1,175 @@
+{
+  "protocol": {
+    "version": "d1.5a-1",
+    "source": "synthetic",
+    "owner": "example",
+    "build": "00c87a1bf152dab4a6e96b0cd896210eb52d71cad1c339ad83156b7645211b75",
+    "device": "synthetic-fixture",
+    "precision": "fp64",
+    "scanner": "none",
+    "acquisition_hash": "8a114aa93eace557140283f9e01fedd2f91f1fddb0687776ac67e943b93d371f",
+    "cases": {
+      "stock": {
+        "split": "training",
+        "family": "stock",
+        "recipe_hash": "f828b178d83f530c735f00a2cba901bed471561e45573d3105fe342099135e9a",
+        "scene": "stock-scene",
+        "rolls": {
+          "roll-a": "bath-a"
+        }
+      },
+      "pilot": {
+        "split": "uncertainty",
+        "family": "buffer",
+        "recipe_hash": "78b80f60b2deda04f7545a924be9937bc8e9c66e4ade762bfe0690e3211c5041",
+        "scene": "buffer-scene",
+        "rolls": {
+          "roll-b": "bath-b"
+        }
+      },
+      "dose": {
+        "split": "blind",
+        "family": "new-ratio",
+        "recipe_hash": "1f38773d548d4767cbca32f80f50ec7f74e445f5728c36f7959ce3731af7b723",
+        "scene": "new-ratio-scene",
+        "rolls": {
+          "roll-c": "bath-c",
+          "roll-d": "bath-d",
+          "roll-e": "bath-e"
+        }
+      }
+    },
+    "instruments": {
+      "transmission.shadow": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "transmission.midtone": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "transmission.highlight": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "transmission.edge": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "transmission.texture": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "luminance.shadow": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "luminance.midtone": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "luminance.highlight": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "luminance.edge": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "luminance.texture": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "speed": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "contrast": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "overshoot": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "halation_radius_um": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "halation_energy": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "mtf.2.5": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "mtf.5": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "mtf.10": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "mtf.20": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "mtf.30": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "mtf.50": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "rms_48um": {"floor": 0.0001, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "power.0-10": {"floor": 1e-07, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "power.10-30": {"floor": 1e-07, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0},
+      "power.30-50": {"floor": 1e-07, "absolute_limit": null, "reference_bound": 0.0, "output_bound": 0.0}
+    }
+  },
+  "protocol_hash": "63c4c7ff848d4a1a58240c707fd527936f8e4538d7d7a2beb9e68c3d82639a91",
+  "observations": {
+    "roll-c": {
+      "record_hash": "e2d9fff1f602cd0e9c143f81623e31d487f620bb4867c47a0a236c238ba11102",
+      "clipping_matches": true,
+      "polarity_matches": true,
+      "detail_preserved": true,
+      "registration_ok": true,
+      "values": {
+        "transmission.shadow": [0.8, 0.8, 0.8],
+        "transmission.midtone": [0.4, 0.4, 0.4],
+        "transmission.highlight": [0.1, 0.1, 0.1],
+        "transmission.edge": [0.35, 0.35, 0.35],
+        "transmission.texture": [0.45, 0.45, 0.45],
+        "luminance.shadow": [0.08, 0.08, 0.08],
+        "luminance.midtone": [0.4, 0.4, 0.4],
+        "luminance.highlight": [0.8, 0.84, 0.8],
+        "luminance.edge": [0.41, 0.41, 0.41],
+        "luminance.texture": [0.42, 0.42, 0.42],
+        "speed": [400, 400, 400],
+        "contrast": [0.56, 0.56, 0.56],
+        "overshoot": [0.08, 0.08, 0.08],
+        "halation_radius_um": [120, 120, 120],
+        "halation_energy": [0.015, 0.015, 0.015],
+        "mtf.2.5": [0.94, 0.94, 0.94],
+        "mtf.5": [0.92, 0.92, 0.92],
+        "mtf.10": [0.8, 0.8, 0.8],
+        "mtf.20": [0.7, 0.7, 0.7],
+        "mtf.30": [0.5, 0.5, 0.5],
+        "mtf.50": [0.25, 0.25, 0.25],
+        "rms_48um": [0.011, 0.011, 0.011],
+        "power.0-10": [2e-05, 2e-05, 2e-05],
+        "power.10-30": [4e-05, 4e-05, 4e-05],
+        "power.30-50": [3e-05, 3e-05, 3e-05]
+      }
+    },
+    "roll-d": {
+      "record_hash": "64cf7fb3231a9675a0c6f53fba13c1340355c0887e927d770ae15c61a43c79c7",
+      "clipping_matches": true,
+      "polarity_matches": true,
+      "detail_preserved": true,
+      "registration_ok": true,
+      "values": {
+        "transmission.shadow": [0.8, 0.8, 0.8],
+        "transmission.midtone": [0.4, 0.4, 0.4],
+        "transmission.highlight": [0.1, 0.1, 0.1],
+        "transmission.edge": [0.35, 0.35, 0.35],
+        "transmission.texture": [0.45, 0.45, 0.45],
+        "luminance.shadow": [0.08, 0.08, 0.08],
+        "luminance.midtone": [0.4, 0.4, 0.4],
+        "luminance.highlight": [0.8, 0.84, 0.8],
+        "luminance.edge": [0.41, 0.41, 0.41],
+        "luminance.texture": [0.42, 0.42, 0.42],
+        "speed": [400, 400, 400],
+        "contrast": [0.56, 0.56, 0.56],
+        "overshoot": [0.08, 0.08, 0.08],
+        "halation_radius_um": [120, 120, 120],
+        "halation_energy": [0.015, 0.015, 0.015],
+        "mtf.2.5": [0.94, 0.94, 0.94],
+        "mtf.5": [0.92, 0.92, 0.92],
+        "mtf.10": [0.8, 0.8, 0.8],
+        "mtf.20": [0.7, 0.7, 0.7],
+        "mtf.30": [0.5, 0.5, 0.5],
+        "mtf.50": [0.25, 0.25, 0.25],
+        "rms_48um": [0.011, 0.011, 0.011],
+        "power.0-10": [2e-05, 2e-05, 2e-05],
+        "power.10-30": [4e-05, 4e-05, 4e-05],
+        "power.30-50": [3e-05, 3e-05, 3e-05]
+      }
+    },
+    "roll-e": {
+      "record_hash": "1951ac2016002514aeeda54ae0820a7aed3a3943742875480eb5115bbda0b0cd",
+      "clipping_matches": true,
+      "polarity_matches": true,
+      "detail_preserved": true,
+      "registration_ok": true,
+      "values": {
+        "transmission.shadow": [0.8, 0.8, 0.8],
+        "transmission.midtone": [0.4, 0.4, 0.4],
+        "transmission.highlight": [0.1, 0.1, 0.1],
+        "transmission.edge": [0.35, 0.35, 0.35],
+        "transmission.texture": [0.45, 0.45, 0.45],
+        "luminance.shadow": [0.08, 0.08, 0.08],
+        "luminance.midtone": [0.4, 0.4, 0.4],
+        "luminance.highlight": [0.8, 0.84, 0.8],
+        "luminance.edge": [0.41, 0.41, 0.41],
+        "luminance.texture": [0.42, 0.42, 0.42],
+        "speed": [400, 400, 400],
+        "contrast": [0.56, 0.56, 0.56],
+        "overshoot": [0.08, 0.08, 0.08],
+        "halation_radius_um": [120, 120, 120],
+        "halation_energy": [0.015, 0.015, 0.015],
+        "mtf.2.5": [0.94, 0.94, 0.94],
+        "mtf.5": [0.92, 0.92, 0.92],
+        "mtf.10": [0.8, 0.8, 0.8],
+        "mtf.20": [0.7, 0.7, 0.7],
+        "mtf.30": [0.5, 0.5, 0.5],
+        "mtf.50": [0.25, 0.25, 0.25],
+        "rms_48um": [0.011, 0.011, 0.011],
+        "power.0-10": [2e-05, 2e-05, 2e-05],
+        "power.10-30": [4e-05, 4e-05, 4e-05],
+        "power.30-50": [3e-05, 3e-05, 3e-05]
+      }
+    }
+  }
+}
