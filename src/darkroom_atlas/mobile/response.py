@@ -10,6 +10,7 @@ import hashlib
 import json
 from collections import OrderedDict
 from dataclasses import replace
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +31,36 @@ from darkroom_atlas.validate.splits import TrainingLibrary
 METOL = "metol-sulfate"
 HQ = "hydroquinone"
 TIMES = (360, 480, 600, 720)
+TABLE = Path(__file__).with_name("trix.json")
+INTERPOLATION = "logH-pchip-linear-fog-v1"
+
+
+def exposure_hash(ev, es) -> str:
+    """Hash the actual consumed arrays, including dimensions and every binary64 bit."""
+    optical = hashlib.sha256()
+    for array in (ev, es):
+        optical.update(str(array.shape).encode())
+        optical.update(np.asarray(array, dtype="<f8").tobytes())
+    return optical.hexdigest()
+
+
+def read_optics(table, config, shape):
+    """Reuse a frozen *input* only under its complete generating configuration."""
+    if any(table.get(k) != v for k, v in config.items()):
+        return None
+    pair = table.get("optics")
+    if not isinstance(pair, list) or len(pair) != 2:
+        raise ValueError("missing frozen exposure inputs")
+    arrays = tuple(np.asarray(values, dtype=np.float64) for values in pair)
+    for a in arrays:
+        if a.shape != shape or not np.isfinite(a).all() or (a < 0).any() or a[-1].any():
+            raise ValueError("invalid frozen exposure inputs")
+        a.flags.writeable = False
+    if exposure_hash(*arrays) != table.get("exposureHash"):
+        raise ValueError("frozen exposure checksum mismatch")
+    return arrays
+
+
 CONDITION = Condition(
     material_id="kodak/tri-x-400",
     film_format="135",
@@ -63,7 +94,9 @@ class StripSolver:
     This cache is deliberately local to one solver. It has no shared disk entries.
     """
 
-    def __init__(self, library: Library, start: Path | None = None):
+    def __init__(
+        self, library: Library, start: Path | None = None, *, native_exposure: bool = False
+    ):
         raw = start.read_bytes() if start else b""
         self.start_hash = hashlib.sha256(raw).hexdigest() if start else None
         self.library = LibraryOverlay(
@@ -73,9 +106,21 @@ class StripSolver:
         ctx = RunContext(self.library, profile="calibration", workers=1)
         self.film = sen._film(CONDITION, ctx)
         self.log_h = sen.wedge_log_h()
-        unit = sen.photons_per_lux_s(CONDITION.illuminant, ctx.grid)
-        self.ev, self.es = sen._column_exposures(self.film, unit, self.log_h, zero=True)
         self.base = self.film.material.base_density(CONDITION.film_format)
+        # The build ships its actual, recipe-independent optical inputs. No local
+        # result is rounded to them, and the desktop D1 calculation is unchanged.
+        inputs = None
+        if not native_exposure and TABLE.is_file():
+            inputs = read_optics(
+                json.loads(TABLE.read_bytes()),
+                self._configuration(),
+                (len(self.log_h) + 1, self.film.response.n_z),
+            )
+        self.exposure_source = "frozen" if inputs is not None else "native"
+        if inputs is None:
+            unit = sen.photons_per_lux_s(CONDITION.illuminant, ctx.grid)
+            inputs = sen._column_exposures(self.film, unit, self.log_h, zero=True)
+        self.ev, self.es = inputs
         self._responses: OrderedDict[str, str] = OrderedDict()
 
     def clear_responses(self):
@@ -83,6 +128,9 @@ class StripSolver:
         self._responses.clear()
 
     def metadata(self):
+        return {**self._configuration(), "exposureHash": exposure_hash(self.ev, self.es)}
+
+    def _configuration(self):
         # Only the consumed stock, chemistry and film inputs. No reference library.
         inputs = [
             self.film.material,
@@ -94,14 +142,12 @@ class StripSolver:
         digest = hashlib.sha256()
         for model in inputs:
             digest.update(model.model_dump_json().encode())
-        optical = hashlib.sha256()
-        for array in (self.ev, self.es):
-            optical.update(str(array.shape).encode())
-            optical.update(np.asarray(array, dtype="<f8").tobytes())
         return {
-            "version": 1,
+            "version": 2,
+            "interpolation": INTERPOLATION,
+            "precision": "binary64",
+            "numerics": {name: version(name) for name in ("numpy", "scipy", "colour-science")},
             "solverHash": solver_hash(),
-            "exposureHash": optical.hexdigest(),
             "schedule": list(PROFILE_SCHEDULES["calibration"]),
             "tank": CONDITION.tank.model_dump(mode="json"),
             "readout": "D50 scan density",
@@ -273,6 +319,7 @@ def bundle(solver: StripSolver, rows: dict, extra: dict) -> dict:
     even = range(0, 9, 2)
     return {
         **solver.metadata(),
+        "optics": [solver.ev.tolist(), solver.es.tolist()],
         "validation": diagnostics,
         "grid": [[compact(rows[i, j])["curves"] for j in even] for i in even],
         "stock": rows[4, 4]["amounts"],

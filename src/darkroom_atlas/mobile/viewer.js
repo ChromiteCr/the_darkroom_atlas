@@ -271,7 +271,7 @@ function freezeResponse(value) {
 }
 
 async function checkImported(data) {
-  const {stock,variants,validation,grid,...required} = table;
+  const {stock,variants,validation,grid,optics,...required} = table;
   const {integrity,...payload} = data;
   const {amounts,curves,pH,warning,...metadata} = payload;
   if (canonical(metadata) !== canonical(required)) throw Error("Incompatible curve metadata.");
@@ -425,7 +425,8 @@ async function png(run) {
   const {id,src,lut,s,amounts,curve} = run;
   const {w,h,data} = src;
   const record = {
-    version:1,status:"experimental",tableSha256:digest,revision:id,
+    version:2,status:"experimental",tableSha256:digest,revision:id,
+    interpolation:table.interpolation,precision:table.precision,
     solverHash:table.solverHash,inputHash:table.inputHash,startHash:table.startHash,
     exposureHash:table.exposureHash,strip:s.mode === "custom" ? s.custom : undefined,
     film:table.film,format:table.format,temperatureC:20,volumeML:table.volumeML,

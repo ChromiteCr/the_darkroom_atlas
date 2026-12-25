@@ -46,7 +46,7 @@ def check(directory: Path) -> None:
                 if archive.read(name) != path.read_bytes():
                     raise ValueError(f"{path}: mobile asset differs from its source")
         table = json.loads(archive.read("darkroom_atlas/mobile/trix.json"))
-        if table["version"] != 1 or table["status"] != "experimental":
+        if table["version"] != 2 or table["status"] != "experimental":
             raise ValueError("unexpected mobile response table")
         print(
             f"{len(assets)} runtime inputs, SHA-256 {hashlib.sha256(wheel.read_bytes()).hexdigest()}"
@@ -79,7 +79,7 @@ def check(directory: Path) -> None:
             cwd=directory,
         )
     )
-    for key in table.keys() - {"grid", "stock", "validation", "variants"}:
+    for key in table.keys() - {"grid", "stock", "validation", "variants", "optics"}:
         if response[key] != table[key]:
             raise ValueError(f"installed solver differs from shipped table at {key}")
     if response["integrity"]["format"] != "atlas-strip-v1":

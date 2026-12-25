@@ -1,0 +1,64 @@
+{
+  "revision": "metol-only-development-1",
+  "scope": "simulation only, zero approved instruments, zero blind acquisitions",
+  "reference": {
+    "baseline": "6d5d9d9e0678f2ee2139779903ca2995ca1f3819",
+    "values_sha256": "faf8398f981438056368fc6fc476cdf03681820d96020b4df16dca00724dccaa",
+    "profile": "calibration",
+    "film": "kodak/tri-x-400",
+    "format": "135",
+    "illuminant": "iso_daylight",
+    "exposure_s": 0.02,
+    "positive_logH": [-4, 1.1, 0.15],
+    "cm2": {"positive_steps": 35, "fog": 1, "additional_probes": 0},
+    "volume_ml": 3785,
+    "temperature_c": 20,
+    "agitation_s": {"method": "lift", "initial": 22.5, "interval": 60, "duration": 7.5},
+    "stop_fix_wash_s": [30, 300, 600],
+    "target_s": 480,
+    "readout": "D50, linear unclipped Y, fixed standard scan, base retained in scan density",
+    "precision": "binary64",
+    "seed": null
+  },
+  "stock_g_per_l": {
+    "sodium-sulfite": 100.0,
+    "borax-pentahydrate": 1.53,
+    "dtpa": 0.5,
+    "boric-oxide": 0,
+    "hydroquinone": 0,
+    "metol-sulfate": [1.5, 2.5],
+    "potassium-bromide": [0, 0.25]
+  },
+  "simulation_only": {
+    "exposure_probe_seed": 150305,
+    "exposure_probe_quarters_per_interval": 3,
+    "independent_probes_per_interval": 1,
+    "solver_development_metol_kbr": [
+      [1.5, 0], [1.5, 0.25], [2.5, 0], [2.5, 0.25],
+      [1.625, 0.25], [1.723, 0], [1.517, 0.00037], [2.083, 0.133], [2.471, 0.241]
+    ],
+    "numerical_estimator_metol_kbr": [
+      [1.571, 0], [2.361, 0], [1.881, 0.000001], [2.283, 0.017],
+      [1.812, 0.064], [2.132, 0.188], [1.653, 0.209], [2.427, 0.25]
+    ],
+    "estimator_probe_seed": 150408,
+    "editor_verification": "Draw fresh interior joint concentrations from OS entropy after the Wasm solver commit. Archive the draw and compare with fresh D1 runs. Also test exact zero and removal. Never put the draws or their responses into application assets.",
+    "solver_max_unclipped_pct_exclusive": 1,
+    "rendering_target_pct_exclusive": 0.8,
+    "physical_model_target_pct_exclusive": 3
+  },
+  "physical": {
+    "protocol": "d1.5a-1",
+    "required_observables": 25,
+    "outputs": ["preview", "export"],
+    "confidence": 0.95,
+    "individual_and_simultaneous_limit_pct_exclusive": 5,
+    "scanner_repeats_min": 3,
+    "inventory": [],
+    "approved_devices": [],
+    "instrument_floors": null,
+    "pilot_variance": null,
+    "pairs_per_blind_case": null,
+    "verification_allowed": false
+  }
+}
