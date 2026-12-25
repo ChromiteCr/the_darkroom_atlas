@@ -27,7 +27,7 @@ async function initialize({identity, build, wasm, moduleName}) {
       manifest.model.precision !== "binary64" ||
       manifest.model.interpolation !== "logH-pchip-linear-fog-v1" ||
       manifest.model.temperature !== 20 || manifest.model.status !== "experimental" ||
-      !manifest.gate || manifest.gate.version !== 1 ||
+      !manifest.gate || manifest.gate.version !== 2 || !manifest.gate.highlights ||
       await sha(wasm) !== manifest.files[moduleName]) throw Error("Local solver build mismatch.");
   const module = await WebAssembly.compile(wasm);
   if (WebAssembly.Module.imports(module).length) throw Error("Local module has host dependencies.");
@@ -95,13 +95,28 @@ function validate(values, manifest, seconds) {
   return {curve,bulk,stats,exposurePct,indicator};
 }
 
+// If the local relative error is strictly below 1%, then Y < 0.99
+// rules out a true white pixel. Monotonicity extends the check through
+// the first knot covering every input up to +3 EV. Protect each remaining
+// weighted knot too. Intermediate probes are still assessed independently.
+function highlightSafe(curve,rule) {
+  if (!rule || !Array.isArray(curve) || curve.length!==36 ||
+      !Number.isInteger(rule.cover) || rule.cover<1 || rule.cover>=curve.length) return false;
+  for(let i=0;i<curve.length;++i) {
+    const y=rule.grey*10**((curve[i]-rule.base)/rule.gradient);
+    if (!(Number.isFinite(y) && y>0 && (y<.99 || (i>rule.cover && y>1.01)))) return false;
+  }
+  return true;
+}
+
 function screen(result, gate, refined) {
   const limits = refined ? gate.refined : gate.primary;
   const estimatePct = 1.75*Math.max(limits.maxPct,limits.maxRatio*result.indicator);
-  const accepted = estimatePct >= 0 && estimatePct < 1 &&
+  const safe = highlightSafe(result.curve,gate.highlights);
+  const accepted = safe && estimatePct >= 0 && estimatePct < 1 &&
     result.indicator <= 1.25*limits.maxIndicator &&
     result.stats.max_depletion <= (refined ? 1.1 : 1)*limits.maxConsumption;
-  return {estimatePct, accepted};
+  return {estimatePct,accepted,highlightSafe:safe};
 }
 
 async function integrate(engine, vector, seconds, refined, active, pause, primaryLimit) {
@@ -156,6 +171,7 @@ async function resolveRequest(engine,msg) {
       return {kind:"curve",record:stored.record,checksum:stored.checksum,cached:true};
     }
   }
+  let whiteRisk=false;
   for (const refined of [false,true]) {
     let result;
     try {
@@ -168,7 +184,10 @@ async function resolveRequest(engine,msg) {
     if (!active()) throw CANCELLED;
     if (!result) continue;
     const gate=screen(result,manifest.gate,refined);
-    if (!gate.accepted) continue;
+    if (!gate.accepted) {
+      whiteRisk ||= !gate.highlightSafe;
+      continue;
+    }
     const {curve,bulk,stats,exposurePct,indicator}=result;
     const record={identity,moduleName,key,seconds,curve,bulk,stats,refined,exposurePct,indicator,
       estimatePct:gate.estimatePct,status:"experimental",precision:manifest.model.precision,
@@ -179,7 +198,9 @@ async function resolveRequest(engine,msg) {
     if (cache.size>8) cache.delete(cache.keys().next().value);
     return {kind:"curve",record,checksum,cached:false};
   }
-  return {kind:"draft",reason:"Local uncertainty is too high. Load a matching desktop curve."};
+  return {kind:"draft",reason:whiteRisk ?
+    "Local highlight uncertainty near white. Load a matching desktop curve." :
+    "Local uncertainty is too high. Load a matching desktop curve."};
 }
 
 self.onmessage=({data:msg})=>{

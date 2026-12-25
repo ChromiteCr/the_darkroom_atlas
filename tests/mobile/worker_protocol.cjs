@@ -127,9 +127,38 @@ async function test(moduleName) {
   await assert.rejects(request(20,{...amounts,extra:1}),/Unsupported ingredient/);
   await assert.rejects(request(21,amounts,479),/Unsupported time/);
   await assert.rejects(request(22,{...amounts,"metol-sulfate":0}),/no developing agent/);
-  const fake = {indicator:2,stats:{max_depletion:.1}};
+  const {highlights}=manifest.gate;
+  const fake = {indicator:2,stats:{max_depletion:.1},curve:full.curve};
   const primary={maxPct:1/1.75,maxRatio:0,maxIndicator:2,maxConsumption:.2};
-  assert.equal(screen(fake,{primary},false).accepted,false);
+  assert.equal(screen(fake,{primary,highlights},false).accepted,false);
+  // Separate the pre-existing error margin from the highlight gate. The
+  // latter must act before insertion, even on the second attempt.
+  const small={...primary,maxPct:.25};
+  const limits={primary:small,refined:small,highlights};
+  assert.equal(highlights.cover,28);
+  assert.equal(screen(fake,limits,false).accepted,true);
+  const density=y=>highlights.base+highlights.gradient*Math.log10(y/highlights.grey);
+  for (const refined of [false,true]) {
+    for (const [index,y,expected] of [
+      [28,.989999,true],[28,.990001,false],[28,1.010001,false],
+      [29,.990001,false],[35,1.009999,false],[29,1.010001,true]
+    ]) {
+      const curve=Array.from({length:36},(_,i)=>density(i<index ? .25 : y));
+      const result=screen({...fake,curve},limits,refined);
+      assert.equal(result.highlightSafe,expected);
+      assert.equal(result.accepted,expected);
+    }
+    assert.equal(screen({...fake,curve:[]},limits,refined).accepted,false);
+  }
+  const high={...amounts,"metol-sulfate":2.5,"potassium-bromide":0};
+  const keys=Array.from(cache.keys());
+  for (const id of [23,24]) {
+    const blocked=await request(id,high,720);
+    assert.equal(blocked.kind,"draft");
+    assert.match(blocked.reason,/highlight uncertainty/);
+    assert.deepEqual(Array.from(cache.keys()),keys);
+  }
+  assert.equal((await request(25,high,480)).kind,"curve");
   assert.equal(screen(fake,manifest.gate,false).accepted,false);
   assert.equal(api.memory.buffer.byteLength,inputs.buffer.byteLength);
 }

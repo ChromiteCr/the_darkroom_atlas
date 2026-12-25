@@ -13,7 +13,16 @@ import pytest
 from darkroom_atlas.data.library import Library
 from darkroom_atlas.mobile import viewer
 from darkroom_atlas.mobile.response import StripSolver
-from tools.build_phone import MOBILE, MODULES, RECEIPT, derive_gate, encode, matched_wasm
+from tools.build_phone import (
+    MOBILE,
+    MODULES,
+    RECEIPT,
+    derive_gate,
+    encode,
+    highlight_safe,
+    initial_gate,
+    matched_wasm,
+)
 from tools.mobile_reference import START, metol_only
 from tools.phone_model import RECIPE
 from tools.phone_strip import Native, Result
@@ -36,7 +45,7 @@ def test_assets_csp_and_gate(tmp_path):
     assert manifest["geometry"]["exposureHash"] == manifest["model"]["exposureHash"]
     assert not ({"grid", "optics", "variants", "curves", "amounts"} & set(manifest))
     assert manifest["process"]["loadCm2"] == [1] * 36
-    initial = {**manifest, "gate": {"version": 1}}
+    initial = {**manifest, "gate": initial_gate(manifest["model"])}
     assert derive_gate(initial, RECEIPT.read_bytes()) == manifest["gate"]
     with pytest.raises(ValueError, match="stale"):
         derive_gate({**initial, "tolerance": 1e-2}, RECEIPT.read_bytes())
@@ -148,3 +157,25 @@ def test_pinned_film_replay_requires_exact_geometry_and_bytes(packaged_root, mon
     monkeypatch.setattr(s, "ev", different)
     with pytest.raises(ValueError, match="stale or corrupt"):
         film_header(s, frozen=raw)
+
+
+def test_highlight_band_covers_reachable_exposures_and_every_remaining_knot():
+    manifest = json.loads((MOBILE / "phone.json").read_bytes())
+    meta = manifest["model"]
+    rule = initial_gate(meta)["highlights"]
+    assert rule == manifest["gate"]["highlights"]
+    i = rule["cover"] - 1
+    assert 10 ** meta["logH"][i - 1] < rule["maxExposure"] <= 10 ** meta["logH"][i]
+    assert rule["maxExposure"] == (10 / 400) * 2**3 / 0.18
+    low = rule["base"] + rule["gradient"] * np.log10(0.98 / rule["grey"])
+    high = rule["base"] + rule["gradient"] * np.log10(1.02 / rule["grey"])
+    white = rule["base"] + rule["gradient"] * np.log10(1 / rule["grey"])
+    curve = np.full(36, low)
+    assert highlight_safe(curve, meta)
+    for index in range(36):
+        unsafe = curve.copy()
+        unsafe[index:] = white
+        assert not highlight_safe(unsafe, meta)
+        above = curve.copy()
+        above[index:] = high
+        assert highlight_safe(above, meta) == (index > rule["cover"])

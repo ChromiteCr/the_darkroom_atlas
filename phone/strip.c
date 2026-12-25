@@ -648,7 +648,12 @@ static int advance_event(Cursor *run) {
     // of the cap on mixing and three tenths on release. Keep the same
     // rejection, curvature and local half-supply tests at every attempt.
     double restart = fmin(5.0, max_step) / 10;
-    double h = event == 0 ? 0.05 : (agit ? restart : 3 * restart), prev_h = 0;
+    // The full 720 s wedge reaches scan white. Preserve the original
+    // smaller restarts there, including when replaying the refined cap.
+    // At that duration the faster restarts changed clipping decisions.
+    double h = run->seconds == 720 ? fmin(agit ? 0.05 : 0.5, max_step)
+                                   : (event == 0 ? 0.05 : (agit ? restart : 3 * restart));
+    double prev_h = 0;
     while (t < event_end[event]) {
         double left = event_end[event] - t;
         h = fmin(h, left);

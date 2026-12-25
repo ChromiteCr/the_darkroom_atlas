@@ -61,3 +61,16 @@ Add the following checks to **both** attempts, before caching.
 
 The rule constrains local numerical use. The physical and named-phone
 gates remain unchanged.
+
+## Third build, before drawing new recipes
+
+The [new calibration](wasm-gate-v3.json) kept all 17 eight-minute
+curves. On both attempts at all four times the 23,936 comparisons
+had zero clipping differences. The [regression replay](editor-regression-v3.json)
+kept 359 of the 392 previously tested curves, including every
+eight-minute edit. All three prior white errors resolved on the
+primary attempt. There were zero disagreements among the 63,184
+selected comparisons and the worst relative error was 0.344210%.
+The diagnostic runs had one primary and nine refined clipping
+differences. Those attempts did not determine the shown result.
+The next independent test must repeat both error and clipping checks.

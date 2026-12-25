@@ -95,7 +95,12 @@ const phoneSolver = (() => {
     ]);
     // A capability fallback is allowed only for a complete, matching build.
     // Never interpret corruption of either module as a feature limitation.
-    if (actual!==identity || manifest.version!==2 || script!==manifest.files["worker.js"] ||
+    const rule=manifest.gate?.highlights;
+    if (actual!==identity || manifest.version!==2 || manifest.gate?.version!==2 || !rule ||
+        rule.grey!==scan.grey || rule.base!==table.base+scan.density || rule.gradient!==scan.gradient ||
+        rule.maxExposure!==10/400*2**3/.18 ||
+        rule.cover!==1+table.logH.findIndex(x=>10**x>=rule.maxExposure) || rule.cover<1 ||
+        script!==manifest.files["worker.js"] ||
         scalarHash!==manifest.files["strip.wasm"] || simdHash!==manifest.files["strip-simd.wasm"] ||
         tableHash!==digest || tableHash!==manifest.files["trix.json"] ||
         manifest.model.solverHash!==table.solverHash || manifest.model.exposureHash!==table.exposureHash ||

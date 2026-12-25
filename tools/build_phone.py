@@ -17,7 +17,7 @@ import numpy as np
 from scipy.interpolate import PchipInterpolator
 
 from darkroom_atlas.mobile.response import TABLE
-from darkroom_atlas.readout.scan import SCAN_G_REF
+from darkroom_atlas.readout.scan import SCAN_D_REF, SCAN_G_REF, SCAN_Y_REF, scan_inversion
 from darkroom_atlas.validate.sensitometer import POST_STEPS
 from tools.check_exposure import javascript, relative
 from tools.check_phone_strip import compare, controls, read_controls
@@ -28,7 +28,7 @@ from tools.phone_strip import ERRORS, SOURCES, STATISTICS, Native, Result
 from tools.profile_phone_strip import PLAN
 
 MOBILE = TABLE.parent
-RECEIPT = PLAN.with_name("wasm-gate-v2.json")
+RECEIPT = PLAN.with_name("wasm-gate-v3.json")
 INPUTS = SOURCE / "fixed-film.json"
 ABI = ("strip_inputs", "strip_begin", "strip_advance", "strip_consumption", "strip_result")
 ZIG = "0.14.1"
@@ -91,6 +91,33 @@ def compile_modules(directory, solver, *, native=False):
     return geometry
 
 
+def initial_gate(meta):
+    """Fix the supported exposure interval and scan before fitting any limits."""
+    max_exposure = 10 / 400 * 2**3 / 0.18
+    cover = next(i + 1 for i, x in enumerate(meta["logH"]) if 10**x >= max_exposure)
+    return {
+        "version": 2,
+        "highlights": {
+            "maxExposure": max_exposure,
+            "cover": cover,  # index in the exported curve including fog
+            "grey": SCAN_Y_REF,
+            "base": meta["base"] + SCAN_D_REF,
+            "gradient": SCAN_G_REF,
+        },
+    }
+
+
+def highlight_safe(curve, meta):
+    """Independent implementation of the 1% white guard on both attempts."""
+    full = scan_inversion(np.asarray(curve), meta["base"])
+    cover = initial_gate(meta)["highlights"]["cover"]
+    return bool(
+        np.all(np.isfinite(full) & (full > 0))
+        and np.all(full[: cover + 1] < 0.99)
+        and np.all((full < 0.99) | (full > 1.01))
+    )
+
+
 def describe(directory, solver, geometry):
     table = json.loads(TABLE.read_bytes())
     meta = solver.metadata()
@@ -117,7 +144,7 @@ def describe(directory, solver, geometry):
     )
     return {
         "version": 2,
-        "engine": "finite-strip-sbdf2-v2",
+        "engine": "finite-strip-sbdf2-v3",
         "model": meta,
         "geometry": geometry,
         "fixedFilmSha256": sha256((directory / INPUTS.name).read_bytes()),
@@ -138,7 +165,7 @@ def describe(directory, solver, geometry):
             "loadCm2": [1] * 36,
             "post": [[bath, seconds] for _, bath, seconds in POST_STEPS],
         },
-        "gate": {"version": 1},
+        "gate": initial_gate(meta),
     }
 
 
@@ -243,7 +270,14 @@ def evaluate(directory, controls_dir, manifest, split):
             native_delta_D=float(delta),
         )
         if "accepted" in result:
-            row.update(accepted=result["accepted"], estimate_pct=result["estimatePct"])
+            safe = highlight_safe(np.roll(out.density, 1), manifest["model"])
+            if result["highlightSafe"] != safe or (
+                result["accepted"] and (not safe or row["clip_mismatches"])
+            ):
+                raise ValueError("inconsistent or unsafe clipping decision")
+            row.update(
+                accepted=result["accepted"], estimate_pct=result["estimatePct"], highlight_safe=safe
+            )
         if not row["combined_pct"] < 1:
             raise ValueError(f"unclipped numerical budget exceeded: {row}")
         report["refined" if job["refined"] else "primary"].append(row)
@@ -272,7 +306,10 @@ def derive_gate(manifest, raw):
     receipt = json.loads(raw)
     if receipt["version"] != 1 or receipt["build"] != sha256(encode(manifest)):
         raise ValueError("stale calibration, regenerate on the matching build")
-    gate = {"version": 1, "evidenceSha256": sha256(raw)}
+    initial = initial_gate(manifest["model"])
+    if manifest["gate"] != initial:
+        raise ValueError("invalid highlight rule")
+    gate = {**initial, "evidenceSha256": sha256(raw)}
     fixed = json.loads(PLAN.read_bytes())["simulation_only"]
     expected = {
         (f"estimator-{i}", seconds)
