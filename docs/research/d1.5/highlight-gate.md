@@ -1,0 +1,63 @@
+# Reject the second freeze and recheck highlight decisions
+
+The [paired solver](solver-performance.md) passed its 17 development
+and estimator recipes. The [subsequent draw](editor-draw-v2.json)
+exposed a regression. The [rejected run](editor-rejection-v2.json)
+and [all 392 pairs of errors](editor-errors-v2.json) are preserved
+even though this build cannot pass the original editor check.
+
+At the second freeze, 374 curves were shown and 18 stayed drafts.
+Every 480 s edit passed. Among the 65,824 points on the displayed
+curves, the worst unclipped relative error was 0.344210%. **Three
+clipping decisions were wrong**. All were primary solutions at 720 s.
+The seven differences in the full diagnostic refinement run are also
+included in the receipt. Every one of the 137,984 tested errors was
+below 1%. Passing that test alone was insufficient.
+
+| Draw | log₁₀ H | Direct D1 Y | Paired solver Y |
+| --- | ---: | ---: | ---: |
+| joint-38 | 0.1625 | 0.99888524 | 1.00013650 |
+| maximum-2 | 0.1250 | 0.99922211 | 1.00001373 |
+| maximum-5 | 0.2750 | 0.99930278 | 1.00036810 |
+
+These three points are beyond the viewer's maximum log₁₀ H of 0.04576
+at +3 EV. All still count in the full-strip comparison. Running the
+[same three recipes on the first editor](https://github.com/ChromiteCr/the_darkroom_atlas/commit/54b1f24af3e43d5e827619d3e8116456396bdfae)
+with new matching D1 records, the same probe seed and 36 cm² fixed load
+gave zero clipping disagreements. Its worst corresponding errors over
+all 176 points were 0.079796%, 0.066464% and 0.075060%.
+
+## Rule for the next build
+
+Keep the old 0.05 s and 0.5 s agitation and release restarts for the
+longest run (720 s). Retain the faster hydrated restarts at the shorter
+times. Keep every supply, charge, balance, curvature, convergence and
+[numerical screening](numerical-gate.md) condition. Refit the same four
+aggregates on the eight designated estimator recipes at each cap.
+
+Add the following checks to **both** attempts, before caching.
+
+- Protect the entire available input range. At +3 EV and a full-scale
+  input the modeled exposure is (10/400) × 8 / 0.18. Find the first
+  positive knot at least that high. Require its unclipped Y and all
+  earlier values to be strictly below 0.99. The monotone interpolant
+  cannot exceed that knot inside this domain.
+- Also protect the remaining weighted knots outside the viewer's range.
+  Reject any with Y in the closed interval [0.99, 1.01]. An error
+  strictly below 1% relative to D1 could change the clipping decision
+  in this band. This is a conditional check, independent of the observed
+  errors, individual recipes and probe locations.
+- If the first attempt fails, retry from the initial bath. A failed
+  second attempt remains a draft with a matching desktop import path.
+  No change to the display or export transfer curve is allowed.
+- Keep the separate full-strip validation, including all 140 unweighted
+  probes beyond and between the knots. There is no proof of the clipping
+  decision at every continuous exposure outside the available domain.
+  Reject any selected probe disagreement or underestimate. Recheck the
+  entire failed draw as regression cases. Use a new independent draw
+  only after the revised build has been frozen. If there is still an
+  unresolved clipping disagreement, withhold the entire ambiguous
+  shoulder whenever the model can reach white across the full wedge.
+
+The rule constrains local numerical use. The physical and named-phone
+gates remain unchanged.
