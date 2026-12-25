@@ -17,7 +17,7 @@ from darkroom_atlas.mobile.integrity import _canonical
 from darkroom_atlas.mobile.viewer import write_viewer
 from tools.check_mobile_png import check as check_stock
 from tools.check_phone_editor import check_canvas_png, local_readout
-from tools.check_phone_offsets import CASES, STOPS, fixture
+from tools.check_phone_offsets import CASES, STOPS, fixture, native_levels
 from tools.mobile_reference import ROOT
 from tools.phone_photo_reference import PLAN, PRECISION_CASES, crc, levels, sha
 
@@ -238,6 +238,11 @@ def test_independent_exposure_mapping_covers_fog_and_both_slider_limits(tmp_path
     rgb.write_bytes(imagecodecs.png_encode(fixture()))
     values = np.unique(levels(rgb))
     assert len(values) == 48 and values[[0, 1, -1]].tolist() == [0, 1, 65535]
+    original = native_levels(values)
+    assert original[[0, -1]].tolist() == [0, 1]
+    assert 0.4 < np.max(abs(original * 65535 - values)) < 0.5
+    with pytest.raises(AssertionError):
+        native_levels(values[::-1])
     table = json.loads((MOBILE / "trix.json").read_bytes())
     curve = {**table, "curve": table["grid"][2][2][1]}
     # Increasing exposure by 6 stops multiplies linear input by exactly 64.
@@ -296,6 +301,12 @@ def test_recorded_rgb16_offsets_match_both_renderers():
         assert row["export_code_error"] == row["paired_preview_code_error"] == 0
         assert row["clip_mismatch_levels"] == 0 and row["numerical_pct"] < 1
         assert max(row["preview_render_pct"], row["export_render_pct"]) < 0.8
+        actual = row["unrounded_input"]
+        assert 0 < actual["numerical_pct"] < 1
+        assert max(actual["preview_render_pct"], actual["export_render_pct"]) < 0.8
+    assert max(r["unrounded_input"]["export_render_pct"] for r in rows) > max(
+        r["export_render_pct"] for r in rows
+    )
 
 
 def test_archived_high_bit_replay_matches_the_original_numerical_draw():

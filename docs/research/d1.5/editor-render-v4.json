@@ -1,0 +1,50 @@
+{
+  "manifestSha256": "759ae075f540aaa9343eedd4f6dad59c23be8012c5a4546c88c8fcb1da2301ab",
+  "editorSha256": "b9bf9f7814abf09ed3d0feb53e255295574e1692bfdfac921cec3625fd5b6f2f",
+  "drawSha256": "227d92cc04d30677bede0665c0c2ea63230279781055342d406b7eae5682c39c",
+  "curves": 284,
+  "stops": 61,
+  "bins": 1135345664,
+  "maximum": {
+    "input": {
+      "case": "near-zero-7",
+      "seconds": 600,
+      "ev": 3.0,
+      "pct": 0.11481335736733822,
+      "code": 110,
+      "input_y": 0.001670862897688258,
+      "target_y": 0.011593069450467768,
+      "decoded_y": 0.011606379842725776
+    },
+    "png16": {
+      "case": "joint-52",
+      "seconds": 600,
+      "ev": 3.0,
+      "pct": 0.12562749425517605,
+      "code": 112,
+      "input_y": 0.001701380941481651,
+      "target_y": 0.011644118316862458,
+      "decoded_y": 0.01165874653093204
+    },
+    "rgba16f": {
+      "case": "near-zero-7",
+      "seconds": 600,
+      "ev": 3.0,
+      "pct": 0.18495756321557089,
+      "code": 220,
+      "input_y": 0.0033493553063248644,
+      "target_y": 0.014651933561026098,
+      "decoded_y": 0.014679033420304537
+    },
+    "rgba8": {
+      "case": "near-zero-2",
+      "seconds": 600,
+      "ev": 3.0,
+      "pct": 3.1415112167436643,
+      "code": 40,
+      "input_y": 0.0006027313649195087,
+      "target_y": 0.010015194568867269,
+      "decoded_y": 0.010329823029626936
+    }
+  }
+}

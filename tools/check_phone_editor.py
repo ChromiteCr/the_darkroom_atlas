@@ -285,15 +285,19 @@ def max_pct(actual, expected):
     return float(100 * np.max(np.abs(actual / expected - 1)))
 
 
-def local_readout(record, used):
+def continuous_readout(record, luminance):
     # This PCHIP implementation is independent of the shipped JavaScript.
     x = record["logH"]
     d = np.asarray(record["curve"])
-    h = (used / 65535.0) * (10 / 400) * 2 ** record.get("ev", 0) / 0.18
+    h = luminance * (10 / 400) * 2 ** record.get("ev", 0) / 0.18
     first = 10 ** x[0]
     pred = PchipInterpolator(x, d[1:], extrapolate=False)(np.log10(np.maximum(h, first)))
     pred[h < first] = np.interp(h[h < first], [0, first], d[:2])
-    linear = scan_inversion(pred, record["base"])
+    return scan_inversion(pred, record["base"])
+
+
+def local_readout(record, used):
+    linear = continuous_readout(record, used / 65535.0)
     clipped = np.minimum(linear, 1)
     srgb = np.where(clipped <= 0.0031308, 12.92 * clipped, 1.055 * clipped ** (1 / 2.4) - 0.055)
     codes = np.zeros(65536, dtype=np.int32)

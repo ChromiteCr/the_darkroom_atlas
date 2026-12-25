@@ -36,7 +36,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08342106483076872,
-      "preview_vs_d1_pct": 0.1263202603221214
+      "preview_vs_d1_pct": 0.1263202603221214,
+      "unrounded_input": {
+        "numerical_pct": 0.07281339404274778,
+        "export_render_pct": 0.01099250377767369,
+        "preview_render_pct": 0.08335692297500863,
+        "export_vs_d1_pct": 0.07987768103594473,
+        "preview_vs_d1_pct": 0.1261258476022875
+      }
     },
     {
       "case": "joint-00",
@@ -55,7 +62,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08004256529969833,
-      "preview_vs_d1_pct": 0.150294804533746
+      "preview_vs_d1_pct": 0.150294804533746,
+      "unrounded_input": {
+        "numerical_pct": 0.10050016072388201,
+        "export_render_pct": 0.010626829178161934,
+        "preview_render_pct": 0.08002600635823587,
+        "export_vs_d1_pct": 0.10836042150222935,
+        "preview_vs_d1_pct": 0.15072742865858135
+      }
     },
     {
       "case": "joint-00",
@@ -74,7 +88,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08086691726729711,
-      "preview_vs_d1_pct": 0.16769245281620382
+      "preview_vs_d1_pct": 0.16769245281620382,
+      "unrounded_input": {
+        "numerical_pct": 0.1305702358081029,
+        "export_render_pct": 0.010536954500861562,
+        "preview_render_pct": 0.08488486221749358,
+        "export_vs_d1_pct": 0.13317245734311145,
+        "preview_vs_d1_pct": 0.16781208352359966
+      }
     },
     {
       "case": "joint-00",
@@ -93,7 +114,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08612486683203802,
-      "preview_vs_d1_pct": 0.21601371426147598
+      "preview_vs_d1_pct": 0.21601371426147598,
+      "unrounded_input": {
+        "numerical_pct": 0.13646121713128956,
+        "export_render_pct": 0.034024565279011654,
+        "preview_render_pct": 0.08568759487083133,
+        "export_vs_d1_pct": 0.13950007977553414,
+        "preview_vs_d1_pct": 0.21582449164843087
+      }
     },
     {
       "case": "joint-00",
@@ -112,7 +140,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.0824490412979495,
-      "preview_vs_d1_pct": 0.126803538607001
+      "preview_vs_d1_pct": 0.126803538607001,
+      "unrounded_input": {
+        "numerical_pct": 0.06958917673690612,
+        "export_render_pct": 0.010180656792813103,
+        "preview_render_pct": 0.08255444555753666,
+        "export_vs_d1_pct": 0.06873239550067023,
+        "preview_vs_d1_pct": 0.1268496421226617
+      }
     },
     {
       "case": "joint-00",
@@ -131,7 +166,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08320051524441929,
-      "preview_vs_d1_pct": 0.13143180862137394
+      "preview_vs_d1_pct": 0.13143180862137394,
+      "unrounded_input": {
+        "numerical_pct": 0.0801150382381488,
+        "export_render_pct": 0.012360358490393075,
+        "preview_render_pct": 0.08496816781822236,
+        "export_vs_d1_pct": 0.08553157951194379,
+        "preview_vs_d1_pct": 0.13158571066316238
+      }
     },
     {
       "case": "joint-00",
@@ -150,7 +192,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.07685715276664062,
-      "preview_vs_d1_pct": 0.15122706290604526
+      "preview_vs_d1_pct": 0.15122706290604526,
+      "unrounded_input": {
+        "numerical_pct": 0.08115447563414868,
+        "export_render_pct": 0.031050294779855214,
+        "preview_render_pct": 0.07653293996503496,
+        "export_vs_d1_pct": 0.08735838813412888,
+        "preview_vs_d1_pct": 0.15174999682345813
+      }
     },
     {
       "case": "joint-00",
@@ -169,7 +218,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.07775399587719445,
-      "preview_vs_d1_pct": 0.12997764507552967
+      "preview_vs_d1_pct": 0.12997764507552967,
+      "unrounded_input": {
+        "numerical_pct": 0.08169085551751332,
+        "export_render_pct": 0.060305889160083836,
+        "preview_render_pct": 0.07865952790022668,
+        "export_vs_d1_pct": 0.08379073485987876,
+        "preview_vs_d1_pct": 0.12926125907902764
+      }
     },
     {
       "case": "joint-00",
@@ -188,7 +244,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.0728174556454686,
-      "preview_vs_d1_pct": 0.11846849275926052
+      "preview_vs_d1_pct": 0.11846849275926052,
+      "unrounded_input": {
+        "numerical_pct": 0.06341942777374765,
+        "export_render_pct": 0.010938399873572369,
+        "preview_render_pct": 0.07262572587130034,
+        "export_vs_d1_pct": 0.06696377890070826,
+        "preview_vs_d1_pct": 0.11778593422219208
+      }
     },
     {
       "case": "joint-00",
@@ -207,7 +270,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08193908255831328,
-      "preview_vs_d1_pct": 0.12433171745385163
+      "preview_vs_d1_pct": 0.12433171745385163,
+      "unrounded_input": {
+        "numerical_pct": 0.06389176144339093,
+        "export_render_pct": 0.011613421776646149,
+        "preview_render_pct": 0.08161255597560757,
+        "export_vs_d1_pct": 0.07153079293817921,
+        "preview_vs_d1_pct": 0.12448368979132152
+      }
     },
     {
       "case": "joint-00",
@@ -226,7 +296,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.06720833191060649,
-      "preview_vs_d1_pct": 0.10621287675014468
+      "preview_vs_d1_pct": 0.10621287675014468,
+      "unrounded_input": {
+        "numerical_pct": 0.06423735034472022,
+        "export_render_pct": 0.04904204077478269,
+        "preview_render_pct": 0.09309352526107872,
+        "export_vs_d1_pct": 0.0567959542922436,
+        "preview_vs_d1_pct": 0.09741134776504179
+      }
     },
     {
       "case": "joint-00",
@@ -247,7 +324,14 @@
       "preview_png_vs_binary64_pixels": 576,
       "storage": "rgba16f",
       "preview_render_pct": 0.08584044988473316,
-      "preview_vs_d1_pct": 0.10338499097404252
+      "preview_vs_d1_pct": 0.10338499097404252,
+      "unrounded_input": {
+        "numerical_pct": 0.05980837156701613,
+        "export_render_pct": 0.10392707916717647,
+        "preview_render_pct": 0.0861116121405825,
+        "export_vs_d1_pct": 0.0918449234876384,
+        "preview_vs_d1_pct": 0.10323650895551761
+      }
     },
     {
       "case": "zero-0",
@@ -266,7 +350,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08213770809260001,
-      "preview_vs_d1_pct": 0.12597582069314717
+      "preview_vs_d1_pct": 0.12597582069314717,
+      "unrounded_input": {
+        "numerical_pct": 0.06665073851745973,
+        "export_render_pct": 0.011902587537360176,
+        "preview_render_pct": 0.08261654337791136,
+        "export_vs_d1_pct": 0.0667923671788806,
+        "preview_vs_d1_pct": 0.12579836747473871
+      }
     },
     {
       "case": "zero-0",
@@ -285,7 +376,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.07613199216354172,
-      "preview_vs_d1_pct": 0.12807794852109922
+      "preview_vs_d1_pct": 0.12807794852109922,
+      "unrounded_input": {
+        "numerical_pct": 0.07572479357244033,
+        "export_render_pct": 0.012265188069238153,
+        "preview_render_pct": 0.07409596919221162,
+        "export_vs_d1_pct": 0.08010877236322989,
+        "preview_vs_d1_pct": 0.1281628849450489
+      }
     },
     {
       "case": "zero-0",
@@ -304,7 +402,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08498654475274092,
-      "preview_vs_d1_pct": 0.15597382640096802
+      "preview_vs_d1_pct": 0.15597382640096802,
+      "unrounded_input": {
+        "numerical_pct": 0.07571569137831968,
+        "export_render_pct": 0.03047213227411749,
+        "preview_render_pct": 0.08586565327517448,
+        "export_vs_d1_pct": 0.08207438327181293,
+        "preview_vs_d1_pct": 0.1568517857574725
+      }
     },
     {
       "case": "zero-0",
@@ -323,7 +428,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08799066435327685,
-      "preview_vs_d1_pct": 0.12183054373812174
+      "preview_vs_d1_pct": 0.12183054373812174,
+      "unrounded_input": {
+        "numerical_pct": 0.07476170691537165,
+        "export_render_pct": 0.07963413517171336,
+        "preview_render_pct": 0.09939087854058393,
+        "export_vs_d1_pct": 0.07613565840335346,
+        "preview_vs_d1_pct": 0.12060410878030892
+      }
     },
     {
       "case": "requested",
@@ -342,7 +454,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.07559443416069733,
-      "preview_vs_d1_pct": 0.138874686293311
+      "preview_vs_d1_pct": 0.138874686293311,
+      "unrounded_input": {
+        "numerical_pct": 0.07764058148460595,
+        "export_render_pct": 0.010670867652673444,
+        "preview_render_pct": 0.07534565543934058,
+        "export_vs_d1_pct": 0.08311196741169757,
+        "preview_vs_d1_pct": 0.138874686293311
+      }
     },
     {
       "case": "requested",
@@ -361,7 +480,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.06649442011290585,
-      "preview_vs_d1_pct": 0.14021694083160563
+      "preview_vs_d1_pct": 0.14021694083160563,
+      "unrounded_input": {
+        "numerical_pct": 0.1009582895827088,
+        "export_render_pct": 0.012153898956546172,
+        "preview_render_pct": 0.06647202100393823,
+        "export_vs_d1_pct": 0.10117240816863715,
+        "preview_vs_d1_pct": 0.14033114801035307
+      }
     },
     {
       "case": "requested",
@@ -380,7 +506,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08993827544838684,
-      "preview_vs_d1_pct": 0.19538733271172726
+      "preview_vs_d1_pct": 0.19538733271172726,
+      "unrounded_input": {
+        "numerical_pct": 0.12561016367015343,
+        "export_render_pct": 0.030445114222676928,
+        "preview_render_pct": 0.08976315288902192,
+        "export_vs_d1_pct": 0.12893476634970868,
+        "preview_vs_d1_pct": 0.19535624697621934
+      }
     },
     {
       "case": "requested",
@@ -399,7 +532,14 @@
       "paired_preview_code_error": 0,
       "storage": "rgba16f",
       "preview_render_pct": 0.08196175024870467,
-      "preview_vs_d1_pct": 0.20423632812711645
+      "preview_vs_d1_pct": 0.20423632812711645,
+      "unrounded_input": {
+        "numerical_pct": 0.13202511471862577,
+        "export_render_pct": 0.0720336121503351,
+        "preview_render_pct": 0.09202500753371368,
+        "export_vs_d1_pct": 0.13532409446574967,
+        "preview_vs_d1_pct": 0.20547810721868176
+      }
     }
   ]
 }
