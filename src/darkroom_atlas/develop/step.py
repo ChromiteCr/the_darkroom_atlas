@@ -369,6 +369,9 @@ def _block_values(block: Block, setup: _BlockSetup, ev_src, es_src):
         cell_weights=weights.ravel(),
         lateral=Lateral(shape_cells=bp, spacing_um=CHEM_CELL_UM, boundary="neumann"),
         bulk=setup.bulk,
+        # Bound temporary column arrays. Keep the unbatched worker budget as a
+        # conservative ceiling until all profiles have new peak measurements.
+        cell_batch_size=2048,
         presoaked=setup.presoaked,
         method="fixed",
     )
