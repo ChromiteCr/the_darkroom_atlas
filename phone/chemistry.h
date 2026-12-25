@@ -43,6 +43,8 @@ typedef struct {
 
 // Complete stock formula in g/L in the order of the G_* enum.
 int prepare_bath(const double *amounts, int count, double temperature, Bath *bath);
+// Fixed-pH residual and Jacobian for the transport solve. Caller checks bounds.
+void moments(const Equilibrium *eq, const double c[NC], double gel, double ph, Speciation *out);
 int speciate(const Equilibrium *eq, const double c[NC], double gelatin, double guess,
              Speciation *out);
 Surface surface(const Bath *bath, const Speciation *sp, const double c[NC]);

@@ -31,8 +31,7 @@ static void condition(Bath *b) {
 
 // pH bracket and a maximum of 5 dissociations bound the largest power at
 // 10^72.5. Avoid 16 exponentials per Newton iteration using a shared power basis.
-static void moments(const Equilibrium *eq, const double c[NC], double gel, double ph,
-                    Speciation *s) {
+void moments(const Equilibrium *eq, const double c[NC], double gel, double ph, Speciation *s) {
     double power[MAX_FORMS];
     power[0] = 1;
     power[1] = exp(LN10 * ph);
@@ -42,28 +41,58 @@ static void moments(const Equilibrium *eq, const double c[NC], double gel, doubl
     s->h = eq->inverse_gamma / power[1];
     s->oh = WATER_KW * eq->inverse_gamma * power[1];
     double excess = s->h - s->oh, buffer = s->h + s->oh;
+    // Fixed supported topology: 3, 2, 3, 6 and 2 forms. The generator
+    // rejects other state counts and proton offsets. The pairwise identity
+    // Var(n) = sum_{i<j} alpha_i alpha_j (i-j)^2 avoids cancellation.
     for (int f = 0; f < N_FAMILIES; ++f) {
-        const Acid *a = &acids[f];
-        double sum = 0, first = 0, variance = 0;
         double *alpha = s->fraction[f];
-        for (int j = 0; j < a->count; ++j) {
-            alpha[j] = power[j] * eq->weight[f][j];
-            sum += alpha[j];
-            first += alpha[j] * (a->protons - j);
-        }
-        double mean = first / sum;
-        for (int j = 0; j < a->count; ++j) {
-            alpha[j] /= sum;
-            double d = a->protons - j - mean;
-            variance += alpha[j] * d * d;
+        double mean, variance;
+        double a = power[1] * eq->weight[f][1];
+        if (f == BORATE || f == GELATIN) {
+            double inv = 1 / (1 + a);
+            alpha[0] = inv;
+            alpha[1] = a * inv;
+            mean = f == BORATE ? -alpha[1] : alpha[0];
+            variance = alpha[0] * alpha[1];
+        } else if (f == SULFITE || f == METOL) {
+            double b = power[2] * eq->weight[f][2];
+            double inv = 1 / (1 + a + b);
+            alpha[0] = inv;
+            alpha[1] = a * inv;
+            alpha[2] = b * inv;
+            mean = f == METOL ? alpha[0] - alpha[2] : 2 * alpha[0] + alpha[1];
+            variance = alpha[1] * (alpha[0] + alpha[2]) + 4 * alpha[0] * alpha[2];
+        } else {
+            double sum = 0, first = 0;
+            for (int j = 0; j < 6; ++j) {
+                alpha[j] = power[j] * eq->weight[f][j];
+                sum += alpha[j];
+                first -= alpha[j] * j;
+            }
+            double inv = 1 / sum;
+            mean = first * inv;
+            variance = 0;
+            for (int j = 0; j < 6; ++j) {
+                alpha[j] *= inv;
+                double d = j + mean;
+                variance += alpha[j] * d * d;
+            }
         }
         s->mean[f] = mean;
         s->variance[f] = variance;
         double total = (f == GELATIN) ? gel : c[f];
-        excess += total * mean;
         buffer += total * variance;
+        if (f != GELATIN)
+            excess += total * mean;
+        else if (alpha[1] < 0.5 && gel > 0) {
+            // Nearly protonated dry film. Subtract the two large totals
+            // first, then count only the small deprotonated fraction.
+            // Otherwise one ulp in TOTH can exceed a 1e-12 pH step.
+            excess += (gel - c[TOTH]) - gel * alpha[1];
+        } else
+            excess += gel * mean - c[TOTH];
     }
-    s->residual = excess - c[TOTH];
+    s->residual = excess;
     s->beta = LN10 * buffer;
 }
 
