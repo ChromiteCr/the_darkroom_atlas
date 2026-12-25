@@ -355,6 +355,15 @@ class PrepassCheck:
         """``delta <= epsilon_tank``."""
         return tk.prepass_passed(self.delta)
 
+    @property
+    def trajectory_passed(self) -> bool:
+        """D1.5 requires the bath itself to converge as well as the silver.
+
+        Successive iterates are an internal check. Compare independently to
+        the fully coupled solution before qualifying the operating point.
+        """
+        return self.passed and self.depletion_change <= 1e-2 and self.ph_change <= 1e-3
+
 
 def bulk_ph(solution: WorkingSolution, values: np.ndarray) -> np.ndarray:
     """Bulk pH along a trajectory ``(S+1, K_c + 1)`` (totals then TOTH)."""
