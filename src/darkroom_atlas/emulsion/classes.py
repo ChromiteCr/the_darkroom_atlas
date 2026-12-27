@@ -1,21 +1,24 @@
 """Grain size classes of an emulsion layer (spec D1 2.0.2).
 
 The equivalent circular diameter (ECD) is log-normal by number, ``ln d ~ N(ln d_50,
-sigma_d^2)``, truncated at +-3 sigma and renormalised. The range is cut into ``K`` classes of
-equal width in ``ln d``; class ``c`` is represented by the geometric centre of its bounds.
+sigma_d^2)``, truncated at +-3 sigma and renormalised. Gaussian quadrature in standardised
+log diameter gives the ``K`` representative diameters and their number fractions.
 ``conventional`` (and ``cubic``) grains are spheres of diameter ``d_c``; ``tabular`` grains are
 flat discs of diameter ``d_c`` and thickness ``t_g``.
 """
 
 from dataclasses import dataclass
+from functools import cache
 from typing import Literal
 
 import numpy as np
-from scipy.special import ndtr
+from scipy.linalg import eigh_tridiagonal
+from scipy.special import roots_legendre
 
 from darkroom_atlas.data.models import EmulsionLayer
 
 __all__ = [
+    "GRAIN_RULE",
     "M_AG",
     "M_AGBR",
     "M_AGI",
@@ -46,6 +49,9 @@ Spec D1 2.0.2 uses rho_gel without a value; this is the value behind its 4.1 um 
 
 TRUNCATION_SIGMA = 3.0
 """The size distribution is truncated at +-3 sigma and renormalised (spec D1 2.0.2)."""
+
+GRAIN_RULE = "truncated-normal-gauss-v1"
+"""Integration rule recorded for mechanistic runs and calibrations."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -90,6 +96,36 @@ def _scalar(quantity, unit: str, name: str) -> float:
     return value
 
 
+@cache
+def _grain_rule(k: int) -> tuple[np.ndarray, np.ndarray]:
+    """Gaussian rule for the standard normal conditional on |t| <= 3.
+
+    A 128-point Legendre rule resolves the smooth truncated density even at the
+    largest supported K (64). The Stieltjes recurrence works on weighted sample
+    vectors, avoiding powers of t and an ill-conditioned moment matrix. Symmetry
+    gives a zero diagonal for the Jacobi matrix. Its eigenvalues and squared
+    first eigenvector components are the nodes and number fractions.
+    """
+    u, w = roots_legendre(128)
+    t = TRUNCATION_SIGMA * u
+    w *= np.exp(-0.5 * t**2)
+    p = np.sqrt(w / w.sum())
+    previous = np.zeros_like(p)
+    off = np.empty(k - 1)
+    for j in range(k - 1):
+        y = t * p
+        if j:
+            y -= off[j - 1] * previous
+        off[j] = np.linalg.norm(y)
+        previous, p = p, y / off[j]
+    nodes, vectors = eigh_tridiagonal(np.zeros(k), off, lapack_driver="stev")
+    weights = vectors[0] ** 2
+    # Restore exact symmetry after the eigensolve, including t=0 for odd K.
+    nodes = (nodes - nodes[::-1]) * 0.5
+    weights += weights[::-1]
+    return _read_only(nodes), _read_only(weights / weights.sum())
+
+
 def size_classes(layer: EmulsionLayer, n_classes: int | None = None) -> SizeClasses:
     """Size classes of ``layer`` (spec D1 2.0.2).
 
@@ -129,12 +165,8 @@ def size_classes(layer: EmulsionLayer, n_classes: int | None = None) -> SizeClas
     if m_gel < 0.0:
         raise ValueError(f"gelatin_coverage must not be negative, got {m_gel}")
 
-    # Class bounds in standardised log diameter t = (ln d - mu_d) / sigma_d.
-    t_edges = -TRUNCATION_SIGMA + 2.0 * TRUNCATION_SIGMA * np.arange(k + 1) / k
-    cdf = ndtr(t_edges)
-    number_fraction = np.diff(cdf) / (cdf[-1] - cdf[0])
-    ln_d50 = np.log(d50)
-    ecd = np.exp(ln_d50 + sigma * 0.5 * (t_edges[:-1] + t_edges[1:]))
+    nodes, number_fraction = _grain_rule(k)
+    ecd = d50 * np.exp(sigma * nodes)
 
     projected = np.pi * ecd**2 / 4.0
     if grain.morphology == "tabular":
@@ -164,7 +196,7 @@ def size_classes(layer: EmulsionLayer, n_classes: int | None = None) -> SizeClas
         volume_um3=_read_only(volume),
         surface_um2=_read_only(surface),
         projected_um2=_read_only(projected),
-        number_fraction=_read_only(number_fraction),
+        number_fraction=_read_only(number_fraction.copy()),
         number_per_um2=_read_only(number_per_um2),
         silver_g_per_grain=_read_only(silver_per_grain),
         iodide_fraction=float(x_i),

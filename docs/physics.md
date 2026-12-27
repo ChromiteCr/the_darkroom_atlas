@@ -213,16 +213,18 @@ RGB_linear = M * XYZ
 
 这一步做什么：把乳剂层的颗粒群体参数变成 `K` 个尺寸档，给出每档的单颗几何、单颗含银量和单位胶片面积上的个数。光传输（4.2）用它算吸收，潜影（4.3）用每档的直径和体积，后面的显影与颗粒统计也读同一个对象。
 
-颗粒的等效圆直径（ECD）按个数服从对数正态分布，在 ±3σ 处截断后重新归一，再按标准化对数直径等分成 `K` 档：
+颗粒的等效圆直径（ECD）按个数服从对数正态分布，在 ±3σ 处截断后重新归一。在标准化对数直径上，用截断正态分布的 `K` 点高斯求积计算颗粒群体的平均值。
 
 ```
 ln d ~ N(ln d_50, sigma_d^2)                       截断于 ±3 sigma
-t_k = -3 + 6 k / K,   k = 0 … K                    档界（标准化对数直径）
-w_c = [Phi(t_c) - Phi(t_(c-1))] / [Phi(3) - Phi(-3)]       个数分数，c = 1 … K
-d_c = d_50 * exp( sigma_d * (t_(c-1) + t_c) / 2 )         档中心（对数直径的中点）
+t = ln(d/d_50) / sigma_d                          标准化对数直径
+d_c = d_50 * exp(sigma_d * t_c)                   求积节点对应的直径
+E[f(t)] ≈ sum_c w_c f(t_c)                        w_c 为个数分数，c = 1 … K
 ```
 
-`Phi` 是标准正态分布函数，`d_50` 是 ECD 的个数中位数（µm）。截去的个数分数是 0.27 %。
+`d_50` 是 ECD 的个数中位数（µm）。截去的个数分数是 0.27 %。在区间 [−3, 3] 上用 128 点 Gauss–Legendre 求积采样，权重乘以 exp(−t²/2) 后归一，按 Stieltjes 递推构造三对角 Jacobi 矩阵。其特征值为节点，归一化特征向量首分量的平方为权重。理论上可精确积分关于 t 的 2K−1 次及以下多项式。对直径的幂和完整显影响应另做[收敛检验](d1.5-reference.md#b04-grain-size-integration)。
+
+这项改动取代原来的等宽对数直径分档及中点近似。黑白运行记录的 `model_settings.grain_rule` 为 `truncated-normal-gauss-v1`，标定记录的 `model_version` 为 `D1e-truncated-normal-gauss-v1`。理想材料没有颗粒，运行记录不变。
 
 单颗几何（`cubic` 按 `conventional` 处理；`tabular` 是直径 `d_c`、厚度 `t_g` 的圆片）：
 
@@ -273,9 +275,10 @@ L_e     = m_Ag,coat * (M_AgX / 107.87) / rho_AgX + m_gel / rho_gel     [um]
 | `test_size_classes_conserve_silver` | `1e12 Σ ν_c m_Ag,c` 等于涂布量，相对差 ≤ 1e-12 |
 | `test_layer_thickness_formula` | 1.75 g/m² 银加 4.84 g/m² 明胶得 L_e = 4.1 ± 0.05 µm |
 | `test_dry_thickness_with_iodide` | 含碘时 L_e 随 `M_AgX` 变化 |
-| `test_number_fractions_sum_to_one_and_match_truncated_lognormal` | 个数分数之和为 1，且等于截断对数正态的各档质量 |
+| `test_grain_rule_integrates_truncated_normal_moments` | 节点和权重对称，权重为正，检验 0 至 2K−1 阶矩 |
 | `test_truncated_mass_is_0_27_percent` | 被截去的个数分数 |
-| `test_class_centres_are_geometric_means_of_bounds` | 档中心取档界的几何平均 |
+| `test_grain_rule_conserves_volume_and_silver_at_widest_prior` | σ_d = 0.7 时核查两类颗粒平均体积与涂银量 |
+| `test_grain_class_convergence_on_d76_training_strips` | 只改变档数，核查两种胶片的密度、反差指数与速度点 |
 | `test_conventional_geometry`、`test_tabular_geometry`、`test_cubic_is_treated_as_conventional` | 单颗几何 |
 | `test_fine_classes_approach_the_continuous_mean_volume` | 档数增加时平均体积收敛到连续分布的值 |
 | `test_missing_iodide_counts_as_pure_bromide` | 没有碘化物字段时按 0 |

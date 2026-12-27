@@ -129,6 +129,7 @@ def test_manifest_records_model_settings(library, baseline):
     assert settings["profile"] == "image"
     assert (settings["n_z"], settings["n_l"], settings["r_l"]) == (2, 4, 2.0)
     assert settings["size_classes"] == 6
+    assert settings["grain_rule"] == "truncated-normal-gauss-v1"
     assert settings["time_steps"] == {"h0_s": 0.1, "ratio": 1.6, "h_max_s": 5.0}
     assert settings["develop_block_cells"] == SMALL_BLOCK_CELLS
     assert settings["develop_halo_um"] == SMALL_HALO_UM
