@@ -15,6 +15,14 @@ uv run atlas validate kodak/tri-x-400 --start docs/research/d1/d1-start-values.j
 - 密度误差从参考曲线左端密度加 0.10 处起算，包含交点和后续全部数字化点。光谱形状按 5 nm 间隔在参考跨度内的 420–650 nm 计分。颗粒度用抽样值，另列标准误差和期望值。MTF 用参考档周期条带（调制度 0.4），并报告 30 c/mm 以内与标定档小信号的最大差。完整报告因此会较慢。拟合网格和权重保持原样。
 - 内部检查与计分项共用条带，按条件取所需显影时刻的并集。内部检查不计入状态。解盲后复算保留标定记录中的第一次结果，请给每次报告单独的输出目录。
 
+## 训练复核
+
+先看[训练残差总表与复现步骤](research/d1/training-residuals.md)。按 [11 个 pH 锚点](research/d1/stage-a.md)单独更新阶段 A 后，D-76 的密度和反差偏差明显增大，Tri-X 在 1/10,000 s 也达不到 0.80 的净密度。保留起点和阶段 A 两组参数供比较，联合检查显影动力学与胶片响应后再考虑写回。
+
+- [Tri-X 两画幅的密度差](research/d1/trix-formats.md)和 [T-Max 片基与曲线形状](research/d1/tmax-density.md)
+- [完整数值档位比较](d1.5-reference.md#full-profiles-at-the-saved-starts)和 [T-Max 颗粒度与密度](research/d1/tmax-granularity.md)
+- [D-76 反差与搅动](research/d1/d76-contrast.md)、[MTF 尾段](research/d1/mtf.md)和[短曝光倒易律](research/d1/reciprocity.md)
+
 ## 在另一台机器上继续
 
 ```bash
