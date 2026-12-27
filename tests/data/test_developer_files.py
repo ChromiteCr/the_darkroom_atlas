@@ -27,11 +27,16 @@ DEVELOPERS = {
     "rodinal": ("msds-estimated", "adox-2024", "concentrate"),
 }
 
-# Spec D1 7.2 anchor table, one per file: (dilution, temperature C, pH, uncertainty, method).
+# Spec D1 7.2 anchors, including formula variants. Uncertainties are the published ones.
 ANCHORS = {
     "d-76": [("stock", 25.0, 8.5, 0.05, "typical")],
-    "d-76-published": [("stock", 25.0, 8.5, 0.1, "colorimetric")],
-    "xtol": [("stock", 25.0, 8.20, 0.05, "glass_electrode")],
+    "d-76-published": [
+        ("stock", 25.0, ph, 0.1, "colorimetric") for ph in (8.5, 8.1, 8.9, 9.2, 8.1, 8.6)
+    ],
+    "xtol": [
+        ("stock", 25.0, 8.20, 0.05, "glass_electrode"),
+        ("stock", 25.0, 10.19, 0.05, "glass_electrode"),
+    ],
     "hc-110-pre2019": [("1+15", 25.0, 8.9, 0.10, "typical")],
     "hc-110-2019": [],
     "t-max-dev": [("1+4", 25.0, 8.37, 0.05, "typical")],

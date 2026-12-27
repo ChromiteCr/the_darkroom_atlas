@@ -413,18 +413,28 @@ class SensitometerSimulator:
 
     def _ph(self, obs: Observation, ctx: RunContext) -> float:
         bath_id, dilution, temperature = _ph_bath(obs), _ph_dilution(obs), float(obs.x[0])
+        lib = ctx.library
         if self.ph is not None:
-            ph = float(self.ph(ctx.library, bath_id, dilution, temperature))
+            # Preserve the four-argument simulator contract for alternate pH models.
+            if obs.ph_overrides:
+                lib = LibraryOverlay(
+                    lib,
+                    {
+                        f"developers/{bath_id}:components.{key}.amount": value
+                        for key, value in obs.ph_overrides
+                    },
+                )
+            ph = float(self.ph(lib, bath_id, dilution, temperature))
         else:
             from darkroom_atlas.chemistry.solution import working_solution
 
-            lib = ctx.library
             ws = working_solution(
                 lib.bath(bath_id),
                 lib.species(),
                 lib.kinetics(),
                 dilution=dilution,
                 temperature_c=temperature,
+                overrides=dict(obs.ph_overrides),
             )
             ph = float(ws.ph)
         if takes_delta_cc(obs):

@@ -1,0 +1,13 @@
+{
+ "note": "Stage A only with 11 pH anchors and amine fixed at 0, all other parameters from docs/research/d1/d1-start-values.json or file defaults. Merge into start before use. Exploratory, training only.",
+ "values": {
+  "calibration:delta_cc": -0.058621544068696886,
+  "chemistry/kinetics:activity.delta_eps.amine": 0.0,
+  "chemistry/kinetics:activity.delta_eps.borate": 0.21015000236655293,
+  "chemistry/kinetics:activity.delta_eps.organic": 0.18787284403781396,
+  "chemistry/kinetics:activity.delta_eps.sulfite": -0.019382612400577936,
+  "developers/d-76:components.boric-oxide.amount": 1.2382838738261763e-26,
+  "developers/hc-110-pre2019:components.potassium-hydroxide.amount": 175.90962687111895,
+  "developers/t-max-dev:components.sulfur-dioxide.amount": 89.49999999999999
+ }
+}

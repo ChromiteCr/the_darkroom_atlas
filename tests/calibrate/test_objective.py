@@ -182,6 +182,7 @@ def test_stage_observations_follow_spec_7_3(observations) -> None:
     assert all(o.condition.material_id == TM for o in c)
     assert all(o.condition.developer == "d-76" for o in c if o.kind == "density")
     d = stage_observations(observations, "D")
+    assert [o for o in d if o.kind == "ph"] == a
     assert {o.kind for o in d} == {"density", "ci", "table_ci", "ph", "mtf"}
     assert not any(o.kind == "speed" for o in d)  # speed is report-only (7.2)
     # The chemistry sets the adjacency amplitude, so its block fits the MTF tails too (6.7).
@@ -189,9 +190,11 @@ def test_stage_observations_follow_spec_7_3(observations) -> None:
     assert {o.condition.material_id for o in tails} == {TX, TM}
     assert all(o.condition.developer == "d-76" for o in tails)
     assert tails == [o for o in stage_observations(observations, "C") if o.kind == "mtf"]
-    assert not [o for o in stage_observations(observations, "D", films=[TX]) if (
-        o.kind == "mtf" and o.condition.material_id == TM
-    )]
+    assert not [
+        o
+        for o in stage_observations(observations, "D", films=[TX])
+        if (o.kind == "mtf" and o.condition.material_id == TM)
+    ]
     e = stage_observations(observations, "E")
     assert len(e) == len({o.item_id for o in e})  # an observation of both blocks is listed once
     with pytest.raises(ValueError, match="unknown stage"):
@@ -199,6 +202,34 @@ def test_stage_observations_follow_spec_7_3(observations) -> None:
 
 
 # ---- residual rows --------------------------------------------------------------------------
+
+
+def test_real_ph_formula_variants_and_offset(training, observations, ctx) -> None:
+    from darkroom_atlas.validate.reference import takes_delta_cc
+
+    specs = parameter_specs(training, "A")
+    obs = stage_observations(observations, "A")
+    objective = Objective(specs, obs, training, ctx, include_prior=False)
+    theta = _theta(training, specs)
+    jac = objective.jacobian(theta)
+    np.testing.assert_array_equal(jac, objective.jacobian(theta, sparse=False))
+    assert jac.shape == (11, 8)
+    assert np.linalg.matrix_rank(jac) == 7
+    amine = next(i for i, s in enumerate(specs) if s.name.endswith(".amine"))
+    assert np.linalg.matrix_rank(np.delete(jac, amine, axis=1)) == 7
+    delta = next(i for i, s in enumerate(specs) if s.name == "calibration:delta_cc")
+    np.testing.assert_allclose(jac[:, delta], [10 if takes_delta_cc(o) else 0 for o in obs])
+    values = {
+        o.item_id: float(v[0])
+        for o, v in zip(obs, objective.evaluate(theta).simulated, strict=True)
+    }
+    # Dimezone S ionises in the model at pKa 8.5. The 10.76 in D1 12.4 assumes
+    # non-ionising Dimezone S (see tests/chemistry/test_solution.py).
+    assert values["bath:xtol#ph_anchors/stock#part-a"] == pytest.approx(10.439, abs=0.001)
+    prefix = "bath:d-76-published#ph_anchors/stock"
+    assert values[f"{prefix}#cc-12#delta_cc"] < values[f"{prefix}#delta_cc"]
+    assert values[f"{prefix}#delta_cc"] < values[f"{prefix}#cc-11#delta_cc"]
+    assert values[f"{prefix}#cc-11#delta_cc"] < values[f"{prefix}#cc-10#delta_cc"]
 
 
 def test_prior_rows_only_with_include_prior(training, observations, ctx) -> None:

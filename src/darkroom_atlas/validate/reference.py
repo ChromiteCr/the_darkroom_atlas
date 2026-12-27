@@ -13,12 +13,9 @@ of a development series) joins their ids with ``" + "`` (:func:`observation_sour
 of a developer publication (``developers/*.yaml``) is one registry item but gives one
 observation per cell: those share ``item_id`` and differ by ``condition.temperature_c``. pH
 anchors come from the bath files, outside the reference registry, as
-``bath:<bath id>#ph_anchors/<dilution>``; a colorimetric (Carlton & Crabtree) anchor carries
-the suffix ``#delta_cc`` (:func:`takes_delta_cc`): its residual is pH_sim + delta_CC - pH_ref
-with one offset for the whole series (spec 7.2). The bath files hold one such anchor so far
-(``d-76-published`` 8.5); with one member delta_CC absorbs it exactly, so the series gives no
-information until the other Carlton & Crabtree variants (8.1, 8.9, 9.2, 8.1, 8.6) are anchors
-too. XTOL Part A (10.19, sigma 0.3) is not a dilution of a bath and is not an anchor yet.
+``bath:<bath id>#ph_anchors/<dilution>[#<formula id>]``. The six Carlton & Crabtree
+anchors carry the suffix ``#delta_cc`` (:func:`takes_delta_cc`) and share a single
+colorimetric offset. XTOL Part A has its own composition and fit sigma (spec 7.2).
 
 Held-out observations carry ``sigma = NaN`` and ``in_objective = False``: they are scored
 against the pre-registered thresholds of spec 8.3, never fitted.
@@ -172,6 +169,7 @@ class Observation:
     d_min_ref: float | None = None
     in_objective: bool = True
     development_percent: float = 0.0
+    ph_overrides: tuple[tuple[str, float], ...] = ()  # formula-specific stock g/L
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -204,6 +202,8 @@ class Observation:
                 f"{self.item_id}: development_percent applies to reciprocity rows only"
             )
         object.__setattr__(self, "development_percent", pct)
+        if self.ph_overrides and self.kind != "ph":
+            raise ValueError(f"{self.item_id}: ph_overrides applies to pH rows only")
 
 
 def takes_delta_cc(obs: Observation) -> bool:
@@ -557,16 +557,23 @@ def _ph(library: Library) -> list[Observation]:
                 PH_SIGMA_COLORIMETRIC if colorimetric else float(anchor.ph.uncertainty)  # type: ignore[arg-type]
             )
             suffix = DELTA_CC_SUFFIX if colorimetric else ""
+            if anchor.fit_sigma is not None:
+                sigma = float(anchor.fit_sigma.value)
+            overrides = ()
+            if anchor.formula is not None:
+                suffix = f"#{anchor.formula.id}{suffix}"
+                overrides = tuple(anchor.formula.overrides(bath.components).items())
             out.append(
                 Observation(
                     "ph",
                     f"{PH_PREFIX}{bath_id}#ph_anchors/{anchor.dilution}{suffix}",
                     None,
-                    [float(anchor.temperature.value)],
+                    [float(anchor.temperature.to("C"))],
                     [float(anchor.ph.value)],  # type: ignore[arg-type]
                     [sigma],
                     [1.0],
                     1.0,
+                    ph_overrides=overrides,
                 )
             )
     return out

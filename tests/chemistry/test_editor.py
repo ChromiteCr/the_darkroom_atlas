@@ -63,6 +63,32 @@ def test_stock_and_editor_agree_without_mutation(editor):
     assert editor.parent.model_dump_json() == snapshot
 
 
+@pytest.mark.parametrize("parent", ["d-76-published", "xtol"])
+def test_ph_variants_match_editor_without_carrying_evidence(parent):
+    editor = DeveloperEditor(TrainingLibrary(Library()), parent)
+    snapshot = editor.parent.model_dump_json()
+    standard = editor.prepare()
+    variants = [a for a in editor.parent.ph_anchors if a.formula]
+    assert variants
+    for row in variants:
+        overrides = row.formula.overrides(editor.parent.components)
+        edits = [set_amount(key, value) for key, value in overrides.items()]
+        result = editor.prepare(edits, temperature_c=25)
+        solution = working_solution(
+            editor.parent,
+            editor.species,
+            editor.kfile,
+            dilution="stock",
+            temperature_c=25,
+            overrides=overrides,
+        )
+        assert result.solution.ph == pytest.approx(solution.ph, abs=1e-12)
+        assert not result.bath.ph_anchors and result.status == "experimental"
+        assert all(key not in result.amounts for key, value in overrides.items() if value == 0)
+    assert editor.parent.model_dump_json() == snapshot
+    assert editor.prepare().recipe == standard.recipe
+
+
 @pytest.mark.parametrize(
     "amount,unit",
     [(1.19, "g/L"), (1190, "mg/L"), (0.01, "mol/L"), (10, "mmol/L"), (0.595, "g"), (595, "mg")],

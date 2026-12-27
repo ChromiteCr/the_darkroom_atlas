@@ -119,6 +119,7 @@ COVERAGE_95 = 1.959963984540054  # two-sided 95 % normal quantile (spec D1 7.8 i
 _INTERIOR = 1e-6  # fraction of the box kept off a bound where the transform diverges
 _NULL_SINGULAR_RATIO = 1e-12  # numerical choice: s_k / s_max at or below this is a null direction
 _NULL_COMPONENT = 1e-6  # numerical choice: |V_jk| above this ties parameter j to that direction
+_AMINE = "chemistry/kinetics:activity.delta_eps.amine"
 
 _RECORD_NAMES = {
     "A": "A_activity",
@@ -429,6 +430,10 @@ def _specs_for(
     exclude: Sequence[str],
 ) -> list[ParameterSpec]:
     specs = parameter_specs(library, stage, films=films)
+    # D1 7.5: jointly fitting amine activity and the two amine-bath nuisances has
+    # a null direction. Keep the full registry for old starts and explicit subfits.
+    if stage == "A" and parameters is None:
+        specs = [s for s in specs if s.name != _AMINE]
     if parameters is not None:
         wanted = set(parameters)
         unknown = wanted - {s.name for s in specs}
@@ -505,8 +510,10 @@ def fit_stage(
     """Fit stage A, B, C or D (spec D1 7.3, 7.4); see the module docstring.
 
     ``library`` holds the values of every other block (an overlay chain on a
-    :class:`TrainingLibrary`). ``parameters`` restricts and ``exclude`` removes parameters of
-    the stage. ``observations`` default to the training observations; the stage's subset of
+    :class:`TrainingLibrary`). Stage A fixes amine activity at zero (D1 7.5), including
+    for an older warm start. An explicit ``parameters`` list instead fits that subset at
+    the library's current values. ``exclude`` removes parameters of the stage.
+    ``observations`` default to the training observations; the stage's subset of
     spec D1 7.3 is taken from them. ``workers > 1`` uses one worker pool for the whole fit
     (the enclosing one, if a pool is open). ``progress`` receives the progress lines.
 
@@ -571,6 +578,9 @@ def _fit_stage(
     if not obs:
         raise ValueError(f"stage {key}: no training observation for films {films}")
     specs = _specs_for(key, library, films, parameters, exclude)
+    fixed = {_AMINE: 0.0} if key == "A" and parameters is None else {}
+    if fixed:
+        library = LibraryOverlay(library, fixed)
     given_names = {s.name for s in specs} & set(start_given)
     if given_names and starts != 1:
         raise ValueError("start_given needs starts = 1: a multi-start does not use the values")
@@ -629,6 +639,8 @@ def _fit_stage(
     }
     if given_names:
         optimizer["start_given"] = {n: float(start_values[n]) for n in sorted(given_names)}
+    if fixed:
+        optimizer["fixed"] = fixed
     record = StageRecord(
         name=_RECORD_NAMES[key],
         parameters=[s.name for s in specs],
@@ -874,7 +886,7 @@ def _blocks(
     """``(block key, stage, specs, films)`` of every fitted block."""
     out = []
     if "A" in stages:
-        out.append(("A", "A", parameter_specs(library, "A"), ()))
+        out.append(("A", "A", _specs_for("A", library, films, None, ()), ()))
     for film in films:
         if "B" in stages:
             out.append((f"B:{film}", "B", parameter_specs(library, "B", films=[film]), (film,)))
@@ -1191,6 +1203,8 @@ def _calibrate(
         lib = fitted(
             label, fit_stage("A", lib, ctx, starts=1, seed=seed, start_given=pending, **common)
         )
+        pending.discard(_AMINE)
+        notes.append(f"{_AMINE}: fixed at 0 in stage A (spec D1 7.5)")
     first_c = True
     rounds = bc_rounds if "B" in stages else 1
     for r in range(rounds):
@@ -1375,6 +1389,10 @@ def _calibrate(
             )
     else:
         parameters = _plain_results(records, lib, stages, films)
+    if "A" in stages:
+        # Keep the assumption in the record, even for an older library with another value.
+        spec = next(s for s in parameter_specs(lib, "A") if s.name == _AMINE)
+        parameters.append(_prior_result(spec, lib))
     if pending:
         held = "; ".join(f"{n} = {parameter_value(lib, n)!r}" for n in sorted(pending))
         notes.append(
@@ -1409,19 +1427,20 @@ def _plain_results(
         for spec in specs:
             if spec.name not in fitted:
                 continue
-            value = float(current_values(library, [spec])[spec.name])
-            sigma = spec.prior_tau if math.isfinite(spec.prior_tau) else _box_sigma(spec)
-            out.append(
-                ParameterResult(
-                    name=spec.name,
-                    value=value,
-                    unit=spec.unit,
-                    transform=spec.transform,
-                    sigma_transformed=sigma,
-                    interval=None,
-                    method="prior",
-                    at_bound=_at_bound(spec, value),
-                    identifiable=False,
-                )
-            )
+            out.append(_prior_result(spec, library))
     return out
+
+
+def _prior_result(spec: ParameterSpec, library: Library) -> ParameterResult:
+    value = parameter_value(library, spec.name)
+    return ParameterResult(
+        name=spec.name,
+        value=value,
+        unit=spec.unit,
+        transform=spec.transform,
+        sigma_transformed=spec.prior_tau if math.isfinite(spec.prior_tau) else _box_sigma(spec),
+        interval=None,
+        method="prior",
+        at_bound=_at_bound(spec, value),
+        identifiable=False,
+    )
