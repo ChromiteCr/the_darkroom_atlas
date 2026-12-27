@@ -361,6 +361,7 @@ def _model_settings(state, ctx: RunContext) -> dict:
     """Discretisation of a ``bw-mechanistic`` run (spec D1 3.1, 3.6)."""
     from darkroom_atlas.develop import step as dstep
     from darkroom_atlas.develop.grid import PROFILE_LEVELS
+    from darkroom_atlas.emulsion.classes import GRAIN_RULE
     from darkroom_atlas.models.bw import PROFILE_CLASSES
 
     n_z, n_l, r_l = PROFILE_LEVELS[ctx.profile]
@@ -372,6 +373,7 @@ def _model_settings(state, ctx: RunContext) -> dict:
         "n_l": n_l,
         "r_l": r_l,
         "size_classes": PROFILE_CLASSES[ctx.profile],
+        "grain_rule": GRAIN_RULE,
         "time_steps": {"h0_s": h0, "ratio": ratio, "h_max_s": h_max},
         "develop_block_cells": dstep.BLOCK_CELLS,
         "develop_halo_um": develop.get("halo_um"),

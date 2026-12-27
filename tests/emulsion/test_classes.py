@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from scipy.integrate import quad
+from scipy.integrate import quad, quad_vec
 from scipy.stats import norm
 
 from darkroom_atlas.data.library import Library
@@ -83,33 +83,45 @@ def test_dry_thickness_with_iodide():
     )
 
 
-@pytest.mark.parametrize("k", [2, 6, 12, 64])
-def test_number_fractions_sum_to_one_and_match_truncated_lognormal(k):
-    classes = size_classes(_layer(n_classes=k))
+@pytest.mark.parametrize("k", [2, 5, 6, 12, 48, 64])
+def test_grain_rule_integrates_truncated_normal_moments(k):
+    d50, sigma = 0.9, 0.45
+    classes = size_classes(_layer(d50=d50, sigma=sigma, n_classes=k))
     assert classes.count == k
-    assert np.sum(classes.number_fraction) == pytest.approx(1.0, abs=1e-14)
-    assert np.all(classes.number_fraction > 0.0)
-    # symmetric in t, so symmetric across classes
-    np.testing.assert_allclose(classes.number_fraction, classes.number_fraction[::-1], rtol=1e-12)
-    edges = np.linspace(-3.0, 3.0, k + 1)
-    expected = np.diff(norm.cdf(edges)) / (norm.cdf(3.0) - norm.cdf(-3.0))
-    np.testing.assert_allclose(classes.number_fraction, expected, rtol=1e-12)
+    w = classes.number_fraction
+    t = np.log(classes.ecd_um / d50) / sigma
+    assert np.all(np.diff(t) > 0.0) and np.all(np.abs(t) < 3.0)
+    assert np.all(w > 0.0)
+    np.testing.assert_allclose(w, w[::-1], rtol=1e-12)
+    np.testing.assert_allclose(t, -t[::-1], rtol=0, atol=1e-14)
+    # Integrate independently with adaptive quadrature. Scaling t keeps even the
+    # highest power bounded. Includes the zeroth moment (normalisation).
+    powers = np.arange(2 * k)
+    moments, _ = quad_vec(lambda x: (x / 3.0) ** powers * norm.pdf(x), -3.0, 3.0, epsrel=1e-13)
+    expected = moments / (norm.cdf(3.0) - norm.cdf(-3.0))
+    actual = w @ ((t[:, None] / 3.0) ** powers)
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-13)
 
 
 def test_truncated_mass_is_0_27_percent():
     assert 1.0 - (norm.cdf(3.0) - norm.cdf(-3.0)) == pytest.approx(0.0027, abs=5e-5)
 
 
-def test_class_centres_are_geometric_means_of_bounds():
-    d50, sigma, k = 0.9, 0.45, 6
-    classes = size_classes(_layer(d50=d50, sigma=sigma, n_classes=k))
-    c = np.arange(1, k + 1)
-    ln_lo = np.log(d50) + sigma * (-3.0 + 6.0 * (c - 1) / k)
-    ln_hi = np.log(d50) + sigma * (-3.0 + 6.0 * c / k)
-    np.testing.assert_allclose(classes.ecd_um, np.exp((ln_lo + ln_hi) / 2.0), rtol=1e-14)
-    assert np.all(np.diff(classes.ecd_um) > 0.0)
-    # with an even K the distribution median is a class bound: the middle centres straddle it
-    assert np.sqrt(classes.ecd_um[2] * classes.ecd_um[3]) == pytest.approx(d50, rel=1e-14)
+@pytest.mark.parametrize("morphology", ["conventional", "tabular"])
+@pytest.mark.parametrize("k,rtol", [(6, 2e-4), (12, 1e-12)])
+def test_grain_rule_conserves_volume_and_silver_at_widest_prior(morphology, k, rtol):
+    # Complete the square in the truncated-normal expectation of exp(a*t).
+    d50, sigma = 0.7, 0.7
+    thickness = 0.12 if morphology == "tabular" else None
+    layer = _layer(morphology=morphology, d50=d50, sigma=sigma, thickness=thickness)
+    classes = size_classes(layer, k)
+    a = (2 if thickness else 3) * sigma
+    factor = np.exp(0.5 * a**2) * (norm.cdf(3 - a) - norm.cdf(-3 - a))
+    factor /= norm.cdf(3.0) - norm.cdf(-3.0)
+    volume = np.pi * d50**2 * (thickness / 4 if thickness else d50 / 6)
+    assert classes.number_fraction @ classes.volume_um3 == pytest.approx(volume * factor, rel=rtol)
+    coated = 1e12 * (classes.number_per_um2 @ classes.silver_g_per_grain)
+    assert coated == pytest.approx(classes.silver_coverage_g_m2, rel=1e-12)
 
 
 def test_conventional_geometry():
@@ -165,7 +177,7 @@ def test_fine_classes_approach_the_continuous_mean_volume():
         return np.pi / 6.0 * np.exp(3.0 * (np.log(d50) + sigma * t)) * norm.pdf(t)
 
     exact = quad(integrand, -3.0, 3.0)[0] / (norm.cdf(3.0) - norm.cdf(-3.0))
-    assert mean_volume == pytest.approx(exact, rel=2e-3)
+    assert mean_volume == pytest.approx(exact, rel=1e-12)
 
 
 def test_n_classes_override():

@@ -30,7 +30,11 @@ def test_grid_domain_and_splits():
         assert [e.amount for e in edits] == [1.5 + i / 8, 4 + j / 4]
     assert np.shape(TABLE["grid"]) == (5, 5, 4, 36)
     assert TABLE["status"] == "experimental"
-    assert TABLE["validation"]["visual"]["max_density_error"] < 0.000108
+    # Reproduced over 16 independent recipe midpoints with Gaussian size classes.
+    # The previous midpoint grain rule gave 0.00010724325 D (docs/d1.5-response.md).
+    assert TABLE["validation"]["visual"]["max_density_error"] == pytest.approx(
+        0.00010846916, abs=1e-10
+    )
     assert TABLE["validation"]["scan"]["max_unclipped_scan_error_pct"] < 0.045
     assert HQ not in TABLE["variants"]["off"]["amounts"]
     assert METOL not in TABLE["variants"]["off-m"]["amounts"]

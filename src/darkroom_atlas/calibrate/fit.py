@@ -83,6 +83,7 @@ from darkroom_atlas.calibrate.parameters import (
 )
 from darkroom_atlas.data.library import Library
 from darkroom_atlas.data.models import CalibrationRecord, ParameterResult, StageRecord
+from darkroom_atlas.emulsion.classes import GRAIN_RULE
 from darkroom_atlas.manifest import FileRef
 from darkroom_atlas.pipeline import RunContext
 from darkroom_atlas.validate.reference import PH_PREFIX, Observation, training_observations
@@ -100,7 +101,7 @@ __all__ = [
     "start_library",
 ]
 
-MODEL_VERSION = "D1e"
+MODEL_VERSION = f"D1e-{GRAIN_RULE}"
 """Model version written into the calibration and fit records (spec D1 5.1)."""
 START_PRIOR_HALF_WIDTH = 2.0
 """Half-width in prior taus of the start box of a parameter without finite bounds (a choice;

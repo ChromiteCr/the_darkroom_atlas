@@ -252,7 +252,8 @@ def test_calibrate_reduced_run(training, observations, synthetic, ctx) -> None:
         simulator=FAKE,
     )
     assert isinstance(record, CalibrationRecord)
-    assert record.profile == "calibration" and record.model_version == "D1e"
+    assert record.profile == "calibration"
+    assert record.model_version == "D1e-truncated-normal-gauss-v1"
     assert record.split_registry_sha256 == registry_sha256()
     assert len(record.training_set_sha256) == 64
     assert record.thresholds == {} and not record.frozen
