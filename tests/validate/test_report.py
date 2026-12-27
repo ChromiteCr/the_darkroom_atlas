@@ -433,3 +433,151 @@ def test_freeze_record_accepts_written_values(monkeypatch, data_copy):
     )
     report.write_record(data_copy, open_record)
     assert report.freeze_record(data_copy).frozen
+
+
+@pytest.mark.parametrize("run_id", [None, "t1"])
+def test_report_refuses_unapplied_record_before_simulation(data_copy, tmp_path, run_id):
+    name = "chemistry/kinetics:barriers.u_gel"
+    record = _frozen_record(parameters=[_parameter(name, 0.98765)])
+    report.write_record(data_copy, record)
+    with pytest.raises(report.FreezeError, match="active data differ.*u_gel"):
+        _partial(RunContext(library=data_copy), tmp_path / "result", run_id=run_id)
+    assert not (tmp_path / "result").exists()
+
+
+def test_effective_writeback_values_include_optics_and_grain(data_copy):
+    from darkroom_atlas.calibrate.writeback import write_back
+    from darkroom_atlas.data.library import DataError
+
+    amp = "films/kodak/tri-x-400:emulsion.optics.dye_bands[0].amplitude"
+    record = _frozen_record(
+        frozen=False,
+        parameters=[
+            _parameter(amp, 0.06),
+            _parameter("calibration:kodak/tri-x-400/s_abs", 0.1),
+            _parameter("calibration:kodak/t-max-100/aspect_ratio", 19.0),
+            _parameter("films/kodak/t-max-100:emulsion.grain.thickness", 0.15),
+        ],
+    )
+    missing = report._unwritten(record, data_copy)
+    assert amp in missing
+    assert any(name.endswith(".alpha0") for name in missing)
+    assert any(name.endswith(".grain.mean_diameter") for name in missing)
+    write_back(record, data_copy.root)
+    assert report._unwritten(record, Library(data_copy.root)) == []
+    changed = record.model_copy(
+        update={
+            "parameters": [
+                _parameter(amp, 0.05),
+                *record.parameters[1:],
+            ]
+        }
+    )
+    assert report._unwritten(changed, Library(data_copy.root)) == [amp]
+    with pytest.raises(DataError, match="already scaled"):
+        write_back(changed, data_copy.root)
+    assert report._unwritten(record, Library(data_copy.root)) == []
+
+
+def test_cli_previews_only_the_requested_checkpoint(tmp_path, monkeypatch, data_copy):
+    from typer.testing import CliRunner
+
+    from darkroom_atlas.calibrate.fit import write_start_values
+    from darkroom_atlas.calibrate.parameters import parameter_value
+    from darkroom_atlas.cli import app
+    from darkroom_atlas.validate.splits import TrainingLibrary
+
+    name = "films/kodak/tri-x-400:emulsion.latent.efficiency"
+    before = report.write_record(data_copy, _frozen_record())
+    contents = before.read_bytes()
+    hashes = report._data_hashes(data_copy.root)
+    start = tmp_path / "checkpoint.json"
+    write_start_values(start, {name: 0.6})
+    seen = []
+
+    def strips(conditions, ctx):
+        assert isinstance(ctx.library.base, TrainingLibrary)
+        seen.append(parameter_value(ctx.library, name))
+        return _fake_strips(data_copy)(conditions, ctx)
+
+    monkeypatch.setattr(report, "_run_strips", strips)
+    args = [
+        "validate",
+        TX,
+        "--data",
+        str(data_copy.root),
+        "--pair",
+        "d-76",
+        "--only",
+        "char-35mm-d76-08min",
+        "--start",
+        str(start),
+        "-o",
+        str(tmp_path),
+    ]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert seen == [0.6]
+    text = (tmp_path / "report.md").read_text()
+    assert "训练预览" in text and "checkpoint.json" in text and "run_id：t1" not in text
+    assert report._data_hashes(data_copy.root) == hashes
+    assert before.read_bytes() == contents
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"held_out": True}, {"after_unblinding": True}, {"run_id": "x"}]
+)
+def test_no_preview_of_reserved_data_or_calibration_record(tmp_path, ctx, kwargs):
+    with pytest.raises(ValueError, match="--start"):
+        report.validation_report(TM, ctx, tmp_path, start=tmp_path / "unused", **kwargs)
+
+
+def test_scoring_grids_are_separate_from_optimizer(library):
+    from darkroom_atlas.validate.reference import training_observations
+    from darkroom_atlas.validate.splits import TrainingLibrary
+
+    train = TrainingLibrary(library)
+    obs = training_observations(train)
+    density = next(o for o in obs if o.item_id == CURVE)
+    checked = report._report_grid(density, train.reference_curve)
+    curve = train.reference_curve(CURVE)
+    assert checked.y[0] == pytest.approx(curve.y[0] + 0.10)
+    assert checked.x[-1] == curve.x[-1]
+    assert density.y[0] == pytest.approx(curve.y[0] + 0.05)
+    assert not checked.in_objective and density.in_objective
+    for o in obs:
+        if o.kind != "spectral":
+            continue
+        grid = report._report_grid(o, train.reference_curve)
+        ref = train.reference_curve(o.item_id)
+        bands = np.arange(420, 651, 5)
+        np.testing.assert_array_equal(grid.x, bands[(bands >= ref.x[0]) & (bands <= ref.x[-1])])
+        assert np.max(grid.y[(grid.x >= 450) & (grid.x <= 600)]) == pytest.approx(0)
+        assert not grid.in_objective and o.in_objective
+
+
+def test_periodic_mtf_and_sampled_granularity_are_scored(ctx, monkeypatch):
+    from types import SimpleNamespace
+
+    from darkroom_atlas.validate import metrics
+
+    calls = []
+
+    def mtf(c, f, context, *, method, modulation=None):
+        calls.append((context.profile, method, modulation))
+        return np.array([85.0, 55.0]) if method == "periodic" else np.array([86.0, 65.0])
+
+    def granularity(c, context, *, net_density, sample):
+        assert sample and net_density == 1.0
+        return metrics.GranularityResult(9.2, 0.1, 8.0, 1.0, 4356, 0.06, 0.0)
+
+    monkeypatch.setattr(metrics, "mtf_effective_exposure", mtf)
+    monkeypatch.setattr(metrics, "rms_granularity", granularity)
+    ev = report._Evaluator(ctx, None, {})
+    mtf_obs = SimpleNamespace(kind="mtf", item_id="m", condition=None, x=np.array([30.0, 40.0]))
+    grain_obs = SimpleNamespace(kind="granularity", item_id="g", condition=None, x=np.array([1.0]))
+    np.testing.assert_array_equal(ev.evaluate(mtf_obs).sim, [85.0, 55.0])
+    assert calls == [("reference", "periodic", 0.4), ("calibration", "small_signal", None)]
+    assert "最大差 1 " in ev.diagnostics[0] and "警告" not in ev.diagnostics[0]
+    assert ev.evaluate(grain_obs).sim[0] == pytest.approx(9.2)
+    assert "标准误差 0.1" in ev.diagnostics[1] and "警告" in ev.diagnostics[1]

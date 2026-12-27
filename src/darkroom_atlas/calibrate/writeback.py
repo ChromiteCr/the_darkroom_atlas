@@ -33,7 +33,7 @@ from darkroom_atlas.calibrate.parameters import CALIBRATION_PREFIX, KINETICS_FIL
 from darkroom_atlas.data.library import DataError, Library
 from darkroom_atlas.data.models import CalibrationRecord, ParameterResult
 
-__all__ = ["write_back"]
+__all__ = ["unwritten_parameters", "write_back"]
 
 _CALIBRATION_DIR = "calibration"
 _S_ABS = "s_abs"
@@ -42,6 +42,7 @@ _ASPECT_RATIO = "aspect_ratio"
 
 @dataclass(frozen=True)
 class _Edit:
+    name: str
     tokens: tuple[str | int, ...]
     result: ParameterResult
     value: float
@@ -242,7 +243,7 @@ def _plan(record: CalibrationRecord, library: Library) -> dict[Path, list[_Edit]
     def add(name: str, result: ParameterResult, value: float, **extra: Any) -> None:
         kind, _, path, field = _file_of(library, name)
         edits.setdefault(path, []).append(
-            _Edit(_tokens(kind, field), result, float(value), **extra)
+            _Edit(name, _tokens(kind, field), result, float(value), **extra)
         )
 
     scales: dict[str, tuple[float, float, str]] = {}  # emulsion prefix -> (factor, s_abs, film)
@@ -281,6 +282,7 @@ def _plan(record: CalibrationRecord, library: Library) -> dict[Path, list[_Edit]
             kind, _, path, field = _file_of(library, name)
             edits.setdefault(path, []).append(
                 _Edit(
+                    name,
                     _tokens(kind, field),
                     s_abs_result,
                     math.nan,  # filled from the file value in _apply
@@ -314,6 +316,39 @@ def _plan(record: CalibrationRecord, library: Library) -> dict[Path, list[_Edit]
     return edits
 
 
+def unwritten_parameters(record: CalibrationRecord, library: Library) -> list[str]:
+    """Compare the effective quantities produced by the same plan as write-back."""
+    from darkroom_atlas.calibrate.parameters import _quantity as read_quantity
+
+    missing = []
+    for edits in _plan(record, library).values():
+        for edit in edits:
+            value, _, _ = read_quantity(library, edit.name)
+            expected = edit.value
+            if math.isnan(expected):
+                # When B was skipped the record lacks the original absorption.
+                # Preserve that scalar on write-back to verify the fold later.
+                if edit.scale == 1.0:
+                    continue
+                prefix = _fold_prefix(edit, record)
+                note = value.note or ""
+                try:
+                    if not note.startswith(prefix):
+                        raise ValueError
+                    original = float(note[len(prefix) :].split(";", 1)[0])
+                    expected = original * edit.scale
+                except ValueError:
+                    missing.append(edit.name)
+                    continue
+            if not math.isclose(float(value.value), expected, rel_tol=1e-9, abs_tol=1e-12):
+                missing.append(edit.name)
+    return missing
+
+
+def _fold_prefix(edit: _Edit, record: CalibrationRecord) -> str:
+    return f"{edit.derived} by calibration {record.run_id} from "
+
+
 def _apply(text: str, edits: Sequence[_Edit], record: CalibrationRecord, where: Path) -> str:
     tree = yaml.compose(text, Loader=yaml.SafeLoader)
     spans = []
@@ -323,12 +358,20 @@ def _apply(text: str, edits: Sequence[_Edit], record: CalibrationRecord, where: 
         if not isinstance(old, dict) or "value" not in old:
             raise DataError(f"{where}: {edit.tokens}: not an inline quantity")
         if math.isnan(edit.value):  # an s_abs fold of a value the record did not fit
+            # A legacy fold without a saved original cannot be verified. Refuse
+            # to multiply it again even if another parameter has since drifted.
+            marker = f"{edit.derived} by calibration {record.run_id}"
+            note = (old.get("note") or "").split(";", 1)[0]
+            if note == marker or note.startswith(marker + " from "):
+                raise DataError(f"{where}: {edit.name} already scaled by {record.run_id}")
             new = dict(old)
             new["value"] = float(old["value"]) * edit.scale
             if new.get("uncertainty") is not None:
                 new["uncertainty"] = float(old["uncertainty"]) * edit.scale
             new["note"] = "; ".join(
-                n for n in (edit.derived + f" by calibration {record.run_id}", old.get("note")) if n
+                n
+                for n in (_fold_prefix(edit, record) + repr(float(old["value"])), old.get("note"))
+                if n
             )
             value = new["value"]
             bounds = old.get("bounds")
