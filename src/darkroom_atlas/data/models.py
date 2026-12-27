@@ -94,6 +94,7 @@ __all__ = [
     "PairStatus",
     "ParameterResult",
     "PhAnchor",
+    "PhFormula",
     "Process",
     "ProcessStep",
     "ReferenceCurve",
@@ -625,6 +626,41 @@ class BathComponent(FrozenModel):
     amount: Quantity
 
 
+class PhFormula(FrozenModel):
+    """A calibration variant of an existing bath, never an editor recipe.
+
+    A full batch gives masses in grams and a volume. Without a volume the amounts
+    replace only the named stock concentrations, in g/L.
+    """
+
+    id: NameId
+    amounts: dict[NameId, Quantity] = Field(min_length=1)
+    volume: Quantity | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.id == "delta_cc":
+            raise ValueError("delta_cc is reserved for colorimetric pH offsets")
+        unit = "g/L" if self.volume is None else "g"
+        if self.volume is not None and (
+            isinstance(self.volume.value, list) or self.volume.to("L") <= 0
+        ):
+            raise ValueError("pH batch volume must be a positive scalar")
+        for name, q in self.amounts.items():
+            if q.unit != unit or isinstance(q.value, list) or q.value < 0:
+                raise ValueError(f"{name}: expected a nonnegative scalar in {unit}")
+        return self
+
+    def overrides(self, components: list[BathComponent]) -> dict[str, float]:
+        """Stock g/L for working_solution. Omitted ingredients in a batch are absent."""
+        if self.volume is None:
+            return {k: float(q.value) for k, q in self.amounts.items()}
+        litres = float(self.volume.to("L"))
+        stock = dict.fromkeys((c.species for c in components), 0.0)
+        stock.update({k: float(q.value) / litres for k, q in self.amounts.items()})
+        return stock
+
+
 class PhAnchor(FrozenModel):
     """A measured or published pH of a working solution (spec D1 5.5); ``ph`` needs an
     ``uncertainty``."""
@@ -634,11 +670,18 @@ class PhAnchor(FrozenModel):
     ph: Dimensionless
     method: Literal["glass_electrode", "colorimetric", "typical"]
     note: str | None = None
+    # Existing baths retain their serialized identity for the mobile input digest.
+    formula: PhFormula | None = Field(default=None, exclude_if=lambda v: v is None)
+    fit_sigma: Dimensionless | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _check(self) -> Self:
-        if self.ph.uncertainty is None:
-            raise ValueError("ph: a pH anchor needs an uncertainty")
+        if not self.ph.uncertainty:
+            raise ValueError("ph: a pH anchor needs an uncertainty greater than zero")
+        if self.fit_sigma is not None and (
+            isinstance(self.fit_sigma.value, list) or self.fit_sigma.value <= 0
+        ):
+            raise ValueError("fit_sigma must be a positive scalar")
         return self
 
 
@@ -685,6 +728,15 @@ class Bath(FrozenModel):
         if duplicates:
             raise ValueError(f"nuisance: duplicate id(s): {', '.join(map(repr, duplicates))}")
         amounts = {c.species: c.amount for c in self.components}
+        anchors = set()
+        for anchor in self.ph_anchors:
+            formula = anchor.formula
+            key = (anchor.dilution, formula.id if formula else None)
+            if key in anchors:
+                raise ValueError(f"duplicate pH anchor for {key}")
+            anchors.add(key)
+            if formula and (unknown := formula.amounts.keys() - amounts.keys()):
+                raise ValueError(f"unknown pH formula ingredients: {sorted(unknown)}")
         for name in self.nuisance:
             if name not in amounts:
                 raise ValueError(f"nuisance: {name!r} is not a component of this bath")

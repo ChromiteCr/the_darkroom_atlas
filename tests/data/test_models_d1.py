@@ -468,6 +468,14 @@ def test_bath_rejects(extra, match):
     ("change", "match"),
     [
         ({"ph": _q(8.5)}, "needs an uncertainty"),
+        ({"fit_sigma": _q(0)}, "fit_sigma"),
+        ({"formula": {"id": "delta_cc", "amounts": {"a": _q(1, "g/L")}}}, "reserved"),
+        ({"formula": {"id": "sample", "amounts": {"a": _q(-1, "g/L")}}}, "nonnegative"),
+        ({"formula": {"id": "sample", "amounts": {"a": _q(1, "g")}}}, "g/L"),
+        (
+            {"formula": {"id": "sample", "amounts": {"a": _q(1, "g")}, "volume": _q(0, "mL")}},
+            "positive scalar",
+        ),
         ({"dilution": "1:1"}, "ambiguous"),
         ({"method": "guess"}, "method"),
     ],
@@ -482,6 +490,21 @@ def test_ph_anchor_rejects(change, match):
     }
     with pytest.raises(ValidationError, match=match):
         PhAnchor.model_validate(anchor)
+
+
+def test_ph_formula_ids_and_ingredients():
+    anchor = {
+        "dilution": "stock",
+        "temperature": _q(25, "C"),
+        "ph": _q(8.5, uncertainty=0.05),
+        "method": "typical",
+        "formula": {"id": "sample", "amounts": {"b": _q(0.5, "g/L")}},
+    }
+    with pytest.raises(ValidationError, match="duplicate pH anchor"):
+        Bath.model_validate(_bath(ph_anchors=[anchor, anchor]))
+    anchor["formula"]["amounts"] = {"missing": _q(0.5, "g/L")}
+    with pytest.raises(ValidationError, match="unknown pH formula ingredients"):
+        Bath.model_validate(_bath(ph_anchors=[anchor]))
 
 
 def test_process_d1_fields():

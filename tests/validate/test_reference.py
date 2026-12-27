@@ -311,7 +311,7 @@ def test_observation_counts(training, within, capsys):
         for key, n in observation_counts(within).items():
             print(f"  {key[0]:18s} {key[1]:12s} {n}")
     assert counts == {
-        ("bath", "ph"): 5,
+        ("bath", "ph"): 11,
         (_TM, "ci"): 3,
         (_TM, "density"): 3,
         (_TM, "granularity"): 1,
@@ -395,7 +395,32 @@ def test_ph_sigma(training):
     cc = _one(training, "bath:d-76-published#ph_anchors/stock#delta_cc")
     assert cc.sigma[0] == 0.10  # Carlton & Crabtree colorimetric (spec 7.2)
     assert ref_mod.takes_delta_cc(cc) and not ref_mod.takes_delta_cc(xtol)
-    assert [o.item_id for o in training if ref_mod.takes_delta_cc(o)] == [cc.item_id]
+    variants = [o for o in training if ref_mod.takes_delta_cc(o)]
+    assert len(variants) == 6
+    assert all(o.sigma[0] == 0.1 and o.x[0] == 25 for o in variants)
+    assert not cc.ph_overrides
+    for i, name, amount, ph in [
+        (12, "borax-decahydrate", 0, 8.1),
+        (11, "borax-decahydrate", 6, 8.9),
+        (10, "borax-decahydrate", 20, 9.2),
+        (8, "metol-sulfate", 4, 8.1),
+        (14, "hydroquinone", 0, 8.6),
+    ]:
+        row = _one(variants, f"bath:d-76-published#ph_anchors/stock#cc-{i}#delta_cc")
+        assert row.y[0] == ph and row.ph_overrides == ((name, amount),)
+    part = _one(training, "bath:xtol#ph_anchors/stock#part-a")
+    assert not ref_mod.takes_delta_cc(part)
+    assert (part.x[0], part.y[0], part.sigma[0]) == (25, 10.19, 0.30)
+    assert dict(part.ph_overrides) == pytest.approx(
+        {
+            "sodium-sulfite": 10 / 0.85,
+            "dtpa-pentasodium": 1 / 0.85,
+            "sodium-metaborate-tetrahydrate": 4 / 0.85,
+            "dimezone-s": 0.2 / 0.85,
+            "sodium-metabisulfite": 0,
+            "sodium-erythorbate-monohydrate": 0,
+        }
+    )
     hc = _one(training, "bath:hc-110-pre2019#ph_anchors/1+15")
     assert hc.sigma[0] == 0.10 and not ref_mod.takes_delta_cc(hc)  # CIS-61, its own sigma
 

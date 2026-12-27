@@ -274,6 +274,52 @@ def test_calibrate_reduced_run(training, observations, synthetic, ctx) -> None:
     assert again == record
 
 
+def test_stage_a_fixes_amine_after_loading_old_starts(training, observations, ctx):
+    amine = "chemistry/kinetics:activity.delta_eps.amine"
+    initial = {amine: -0.05}
+    loaded = start_library(training, initial)
+    assert loaded.kinetics().activity.delta_eps["amine"].value == -0.05
+    ph = stage_observations(observations, "A")
+    checkpoints = []
+    record = calibrate(
+        training,
+        ctx,
+        run_id="ph",
+        stages=("A", "F"),
+        start=initial,
+        observations=ph,
+        explore_iterations=1,
+        refine_iterations=1,
+        simulator=FAKE,
+        checkpoint=lambda _, values: checkpoints.append(values),
+    )
+    stage, analysis = record.stages
+    assert stage.n_parameters == analysis.n_parameters == 7
+    assert stage.n_observations == analysis.n_observations == 11
+    assert stage.optimizer["fixed"] == {amine: 0}
+    assert amine not in stage.parameters
+    assert checkpoints[0][amine] == 0
+    assert len(record.singular_values["A"]) == 7
+    result = next(p for p in record.parameters if p.name == amine)
+    assert result.value == 0 and not result.identifiable and result.method == "prior"
+    assert all("no stage" not in n for n in record.notes)
+    # An explicit eight-parameter diagnostic still includes the historical start.
+    fit = fit_stage(
+        "A",
+        loaded,
+        ctx,
+        starts=1,
+        start_given=initial,
+        observations=ph,
+        parameters=[s.name for s in parameter_specs(loaded, "A")],
+        explore_iterations=1,
+        refine_iterations=1,
+        simulator=FAKE,
+    )
+    assert fit.record.n_parameters == 8
+    assert fit.record.optimizer["start_given"] == initial
+
+
 def test_calibrate_checkpoint(training, observations, synthetic, ctx, tmp_path) -> None:
     """After every fit ``checkpoint`` gets the current value of every parameter, in the form
     of a start-values file: a run that stops can be started again from the last one."""
@@ -443,14 +489,14 @@ def test_identifiability_ignores_prior(training, observations, ctx, tmp_path) ->
     from darkroom_atlas.calibrate.writeback import write_back
     from darkroom_atlas.data.provenance import Source
 
-    amine = "chemistry/kinetics:activity.delta_eps.amine"
+    organic = "chemistry/kinetics:activity.delta_eps.organic"
     specs = parameter_specs(training, "A")
-    assert math.isfinite(next(s for s in specs if s.name == amine).prior_tau)
+    assert math.isfinite(next(s for s in specs if s.name == organic).prior_tau)
     obs = stage_observations(observations, "A")
     objective = Objective(specs, obs, training, ctx, include_prior=False, simulator=FAKE)
     jac = objective.jacobian(to_theta(specs, current_values(training, specs)))
-    j = [s.name for s in specs].index(amine)
-    assert np.all(jac[:, j] == 0.0)  # fake_ph never reads delta_eps.amine
+    j = [s.name for s in specs].index(organic)
+    assert np.all(jac[:, j] == 0.0)  # fake_ph never reads delta_eps.organic
     s, v = weighted_svd(jac, np.ones(jac.shape[0]))
     assert s[-1] == 0.0
     assert loose_parameters(s, v)[j]
@@ -465,14 +511,14 @@ def test_identifiability_ignores_prior(training, observations, ctx, tmp_path) ->
         observations=obs,
         simulator=FAKE,
     )
-    result = next(p for p in record.parameters if p.name == amine)
+    result = next(p for p in record.parameters if p.name == organic)
     assert not result.identifiable
-    assert amine in record.stages[-1].parameters
+    assert organic in record.stages[-1].parameters
     src = Library().root
     root = tmp_path / "data"
     shutil.copytree(src, root, ignore=shutil.ignore_patterns("reference"))
     write_back(record, root)
-    q = Library(root).kinetics().activity.delta_eps["amine"]
+    q = Library(root).kinetics().activity.delta_eps["organic"]
     assert q.source is Source.ASSUMED and q.fit is None
     assert "not identifiable" in q.note and "calibration prior-only" in q.note
 

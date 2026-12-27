@@ -24,6 +24,19 @@ ph_anchors:
     ph: {value: 8.20, unit: "1", source: literature, ref: "US 5,756,271 Example 1 (final solution 8.20 +- 0.05); J-109 (Feb 2018) and CIS-61 give 8.2 +- 0.05; DEV 2.1, 2.3", uncertainty: 0.05}
     method: glass_electrode
     note: "J-109 and CIS-61 give specific gravity 1.085 +- 0.003 at 25 C for the working tank solution"
+  - dilution: stock
+    temperature: {value: 25, unit: C, source: assumed, note: "Use the stock measurement temperature for Part A (spec D1 12.4)."}
+    formula:
+      id: part-a
+      volume: {value: 850, unit: mL, source: literature, ref: "US 5,756,271 Example 1, DEV 2.1", note: "Use the water volume as the solution volume (spec D1 12.4)."}
+      amounts:
+        sodium-sulfite: {value: 10, unit: g, source: literature, ref: "US 5,756,271 Example 1, Part A, DEV 2.1"}
+        dtpa-pentasodium: {value: 1, unit: g, source: literature, ref: "US 5,756,271 Example 1, Part A, DEV 2.1"}
+        sodium-metaborate-tetrahydrate: {value: 4, unit: g, source: literature, ref: "US 5,756,271 Example 1, Part A, DEV 2.1", note: "Same interpretation of '8 mol' as for the stock."}
+        dimezone-s: {value: 0.2, unit: g, source: literature, ref: "US 5,756,271 Example 1, Part A, DEV 2.1"}
+    ph: {value: 10.19, unit: "1", source: literature, ref: "US 5,756,271 Example 1, Part A, DEV 2.1", uncertainty: 0.05}
+    fit_sigma: {value: 0.30, unit: "1", source: assumed, note: "DTPA form uncertain (spec D1 7.2, 12.4)."}
+    method: glass_electrode
 standard_dilutions: ["stock", "1+1", "1+2", "1+3"]
 refs:
   - "US 5,756,271 (Opitz & Zawadzki, Eastman Kodak, 1998), Example 1; DEV 2.1"
@@ -31,9 +44,7 @@ refs:
   - "PSI SDS 1058338A v2.0 (2024-02-20) for Part A; DEV 2.2"
   - "Kodak CIS-61; TMX 10.3"
 note: >-
-  No initial bromide. Part A alone in 850 mL has pH 10.19 +- 0.05 (patent Example 1, glass
-  electrode, DEV 2.1); it is not a dilution of this solution, so it is not a ph_anchor here
-  (the calibration builds it from the Part A amounts / 0.85 L, spec D1 7.2, 12.4). The
+  No initial bromide. The Part A pH anchor uses only the four listed ingredients. The
   commercial kit differs: Part A buffers with borax pentahydrate, and the SDS give Dimezone S
   < 0.01 % (PSI 2024) or 0.1 to < 1 % (Kodak 2015, secondary) (DEV 2.2, 7 items 3-4).
   Working pH at 1:1-1:3 not published (DEV 2.3).
