@@ -1,10 +1,19 @@
 # D1 现状与未解决的问题
 
-写于 2026-12-07。给之后在别的机器上继续跑模拟、改代码的人看。更细的依据见文末的文件清单。
+## 当前入口
 
-## 一句话现状
+D1 已有[分块拟合得到的起点](research/d1/d1-start-values.json)，还没有完成全阶段标定、写回、冻结和留出评估。D1.5 的移动端工作另见[路线图](d1.5-to-d2-roadmap.md)。下方的问题清单保留 2026-12-07 的历史测量，数值不能代表当前起点。
 
-黑白链路从曝光到读出的代码已齐，标定和验证的工具也已写好，但**还没有做过任何标定，没有任何组合被验证过**。两份胶片文件和动力学常数文件里是标定前的起始值；按这些值，模型几乎不显影（Tri-X 配 D-76 的光楔最高净密度约 0.013）。
+用训练数据预览起点或检查点，不改动数据文件。先做一次单曲线检查，再去掉两个筛选选项跑完整的训练报告。
+
+```bash
+uv run atlas validate kodak/tri-x-400 --start docs/research/d1/d1-start-values.json \
+  --pair d-76 --only char-35mm-d76-08min -o out/preview
+```
+
+- 预览只把文件内的参数叠加到当前数据上，报告记录参数值的哈希。它不能与 `--run-id`、`--held-out`、`--after-unblinding` 合用。选择标定记录（默认最新）时，报告会先核对当前数据中的实际值，包括折入吸收系数的 `s_abs` 和由长厚比计算的直径。
+- 密度误差从参考曲线左端密度加 0.10 处起算，包含交点和后续全部数字化点。光谱形状按 5 nm 间隔在参考跨度内的 420–650 nm 计分。颗粒度用抽样值，另列标准误差和期望值。MTF 用参考档周期条带（调制度 0.4），并报告 30 c/mm 以内与标定档小信号的最大差。完整报告因此会较慢。拟合网格和权重保持原样。
+- 内部检查与计分项共用条带，按条件取所需显影时刻的并集。内部检查不计入状态。解盲后复算保留标定记录中的第一次结果，请给每次报告单独的输出目录。
 
 ## 在另一台机器上继续
 
@@ -24,9 +33,9 @@ uv run atlas check-data
 - 出验证报告要先装绘图依赖：`uv sync --group report`。
 - 单条感光条带（约 20 级、一个显影时间、标定档）在 M4 Pro 上约 1.8–3.6 s，首次调用含建潜影查找表的时间。一条 Tri-X D-76 条带的 13 列雅可比约 24 s。
 - 手调参数看曲线的做法见 `docs/research/d1/first-response-diagnosis.md` 第 5、7 节：用 `calibrate.parameters.LibraryOverlay` 覆盖参数，再调 `validate.sensitometer.sensitometric_strip`，不改任何文件。
-- 标定入口是 `atlas calibrate`（可用 `--stages`、`--starts`、`--max-iterations`、`--workers` 缩减），验证报告是 `atlas validate <胶片>`。**问题 1–3 解决之前不要跑完整标定**，原因见下。
+- 标定入口是 `atlas calibrate`（可用 `--stages`、`--starts`、`--explore-iterations`、`--refine-iterations`、`--workers` 缩减），验证报告是 `atlas validate <胶片>`。
 
-## 未解决的问题（按重要性）
+## 2026-12-07 的历史问题清单
 
 ### 1 曝光宽度不够（模型结构问题，标定解决不了）
 

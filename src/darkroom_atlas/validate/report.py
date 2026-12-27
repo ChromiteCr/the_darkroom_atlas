@@ -87,8 +87,9 @@ WITHIN_FLAGS: dict[str, float] = {
     "spectral_absolute": 0.2,  # |mean difference| above this, log S
 }
 CI_REFERENCE_AIM = 0.56  # spec 8.1 item 3 baseline
+_SMALL_TANK_ML = 473.0  # spec 6.1, fallback for the Tri-X time ratio in 8.1
 
-_METRIC_CODE_FILES = ("metrics.py", "reference.py", "splits.py")
+_METRIC_CODE_FILES = ("metrics.py", "reference.py", "report.py", "splits.py")
 _SPECTRAL_WINDOW_NM = (450.0, 600.0)  # spec 6.9 step 4
 _SPECTRAL_STEP_NM = 5.0
 _JOIN = " + "
@@ -116,7 +117,7 @@ def thresholds_sha256() -> str:
 
 
 def metrics_code_sha256() -> str:
-    """Hash of ``validate/metrics.py``, ``reference.py`` and ``splits.py`` (spec 8.4 step 3)."""
+    """Hash of ``validate/metrics.py``, ``reference.py``, ``report.py`` and ``splits.py`` (spec 8.4 step 3)."""
     here = Path(__file__).resolve().parent
     digest = hashlib.sha256()
     for name in _METRIC_CODE_FILES:
@@ -190,8 +191,22 @@ def _sim_metric(name: str) -> Callable[..., Any]:
     return fn
 
 
-def _sim_mtf(condition: Any, freqs: np.ndarray, ctx: RunContext) -> np.ndarray:
-    return np.asarray(_sim_metric("mtf_effective_exposure")(condition, list(freqs), ctx))
+def _sim_mtf(condition: Any, freqs: np.ndarray, ctx: RunContext) -> tuple[np.ndarray, np.ndarray]:
+    mtf = _sim_metric("mtf_effective_exposure")
+    periodic = mtf(
+        condition,
+        list(freqs),
+        dataclasses.replace(ctx, profile="reference"),
+        method="periodic",
+        modulation=0.4,
+    )
+    small = mtf(
+        condition,
+        list(freqs),
+        dataclasses.replace(ctx, profile="calibration"),
+        method="small_signal",
+    )
+    return np.asarray(periodic), np.asarray(small)
 
 
 def _sim_spectral(condition: Any, bands: np.ndarray, ctx: RunContext) -> np.ndarray:
@@ -207,9 +222,8 @@ def _sim_spectral(condition: Any, bands: np.ndarray, ctx: RunContext) -> np.ndar
     )
 
 
-def _sim_granularity(condition: Any, ctx: RunContext) -> float:
-    result = _sim_metric("rms_granularity")(condition, ctx, net_density=1.0, sample=False)
-    return float(result.expected_rms)
+def _sim_granularity(condition: Any, ctx: RunContext) -> Any:
+    return _sim_metric("rms_granularity")(condition, ctx, net_density=1.0, sample=True)
 
 
 def _sim_reciprocity(
@@ -235,6 +249,40 @@ def _sim_reciprocity(
 # --------------------------------------------------------------------------------------
 
 
+def _report_grid(obs: Any, curve_of: Callable[[str], Any]) -> Any:
+    """Evaluate §8.3 on the source curve, independent of the §7.2 fit weights."""
+    from darkroom_atlas.validate.metrics import speed_point
+
+    if obs.kind not in ("density", "spectral"):
+        return obs
+    ref = curve_of(obs.item_id)
+    curve = PchipInterpolator(ref.x, ref.y, extrapolate=False)
+    if obs.kind == "density":
+        start, _ = speed_point(ref.x, ref.y, ref.y[0])
+        if not math.isfinite(start):
+            raise ValueError(f"{obs.item_id}: reference does not reach D_min* + 0.10")
+        # Include the exact crossing and every digitised point above it.
+        x = np.r_[start, ref.x[ref.x > start]]
+        y = curve(x)
+    else:
+        x = np.arange(420.0, 650.0 + 0.5 * _SPECTRAL_STEP_NM, _SPECTRAL_STEP_NM)
+        x = x[(x >= ref.x[0]) & (x <= ref.x[-1])]
+        lo, hi = _SPECTRAL_WINDOW_NM
+        window = (lo <= x) & (x <= hi)
+        if not window.any():
+            raise ValueError(f"{obs.item_id}: no spectral normalisation window")
+        y = curve(x) - np.max(curve(x[window]))
+    return dataclasses.replace(
+        obs,
+        x=x,
+        y=y,
+        sigma=np.full(x.size, math.nan),
+        weight=np.ones(x.size),
+        n_effective=float(x.size),
+        in_objective=False,
+    )
+
+
 @dataclass
 class _Result:
     """Simulated values at the points of one observation; NaN where not computable."""
@@ -249,6 +297,14 @@ class _Result:
         return self.sim - self.obs.y
 
 
+_ResultKey = tuple[str, str, str]
+
+
+def _result_key(obs: Any) -> _ResultKey:
+    """A developer publication can use one item id for a row of several temperatures."""
+    return obs.kind, obs.item_id, repr(obs.condition)
+
+
 def _group_key(cond: Any) -> str:
     return repr(dataclasses.replace(cond, times_s=(1.0,), source=""))
 
@@ -258,10 +314,11 @@ class _Evaluator:
         self, ctx: RunContext, curve_of: Callable[[str], Any], time_of: dict[str, float]
     ) -> None:
         self.ctx = ctx
+        self.diagnostics: list[str] = []
         self.curve_of = curve_of
         self.time_of = time_of
         self.strips: dict[str, Any] = {}
-        self._ci: dict[tuple[str, int], tuple[float, str]] = {}
+        self._ci: dict[str, dict[int, tuple[float, str]]] = {}
         self.reciprocity: dict[str, _Result] = {}  # every reciprocity row evaluated, by id
 
     def prepare(self, observations: Iterable[Any]) -> None:
@@ -271,11 +328,16 @@ class _Evaluator:
             if obs.kind not in ("density", "ci", "table_ci", "speed") or obs.condition is None:
                 continue
             key = _group_key(obs.condition)
-            if key in self.strips:
-                continue
             _cond, times = groups.setdefault(key, (obs.condition, set()))
             times.update(obs.condition.times_s)
-        keys = list(groups)
+        keys = []
+        for key, (_, times) in groups.items():
+            if key in self.strips:
+                previous = self.strips[key].times_s
+                if times.issubset(previous):
+                    continue
+                times.update(previous)
+            keys.append(key)
         conditions = [
             dataclasses.replace(groups[k][0], times_s=tuple(sorted(groups[k][1])), source="")
             for k in keys
@@ -283,6 +345,8 @@ class _Evaluator:
         if conditions:
             for key, strip in zip(keys, _run_strips(conditions, self.ctx), strict=True):
                 self.strips[key] = strip
+                # Inserting a snapshot can shift both row indices and integration steps.
+                self._ci.pop(key, None)
 
     def _strip(self, obs: Any) -> tuple[Any, np.ndarray]:
         strip = self.strips[_group_key(obs.condition)]
@@ -301,15 +365,15 @@ class _Evaluator:
 
         strip, times = self._strip(obs)
         i = self._index(times, t)
-        key = (_group_key(obs.condition), i)
-        if key not in self._ci:
+        cache = self._ci.setdefault(_group_key(obs.condition), {})
+        if i not in cache:
             mv = contrast_index_detail(
                 np.asarray(strip.log_h),
                 np.asarray(strip.visual[i]),
                 float(strip.base_fog_visual[i]),
             )
-            self._ci[key] = (float(mv.value), mv.reason)
-        return self._ci[key]
+            cache[i] = (float(mv.value), mv.reason)
+        return cache[i]
 
     def evaluate(self, obs: Any, *, absolute: bool = False) -> _Result:
         try:
@@ -395,22 +459,35 @@ class _Evaluator:
         return _Result(obs, np.array([res.log_h_m]), res.reason)
 
     def _eval_mtf(self, obs: Any, *, absolute: bool) -> _Result:
-        return _Result(obs, _sim_mtf(obs.condition, obs.x, self.ctx))
+        periodic, small = _sim_mtf(obs.condition, obs.x, self.ctx)
+        keep = obs.x <= 30.0
+        if keep.any():
+            delta = _amax((periodic - small)[keep])
+            flag = "" if delta <= 3.0 else "（警告）"
+            self.diagnostics.append(
+                f"- `{obs.item_id}` {min(obs.x[keep]):g}–{max(obs.x[keep]):g} c/mm："
+                f"参考档周期条带（m = 0.4）与标定档小信号最大差 {_fmt(delta)} 个百分点"
+                f"（上限 3）{flag}。"
+            )
+        return _Result(obs, periodic)
 
     def _eval_spectral(self, obs: Any, *, absolute: bool) -> _Result:
         k = 1 if "d1.0" in obs.item_id else 0
         a, b = _SPECTRAL_WINDOW_NM
-        window = np.arange(a, b + 0.5 * _SPECTRAL_STEP_NM, _SPECTRAL_STEP_NM)
-        bands = np.union1d(obs.x, window)
-        log_s = _sim_spectral(obs.condition, bands, self.ctx)[:, k]
-        at = dict(zip(bands.tolist(), log_s.tolist(), strict=True))
-        sim = np.array([at[float(x)] for x in obs.x])
+        sim = _sim_spectral(obs.condition, obs.x, self.ctx)[:, k]
         if not absolute:
-            sim = sim - float(np.max([at[float(w)] for w in window]))
+            sim = sim - float(np.max(sim[(a <= obs.x) & (obs.x <= b)]))
         return _Result(obs, sim)
 
     def _eval_granularity(self, obs: Any, *, absolute: bool) -> _Result:
-        return _Result(obs, np.array([_sim_granularity(obs.condition, self.ctx)]))
+        g = _sim_granularity(obs.condition, self.ctx)
+        flag = "（警告）" if g.b_ap > 0.05 or g.truncated_fraction > 1e-3 else ""
+        self.diagnostics.append(
+            f"- `{obs.item_id}` 抽样 G = {_fmt(g.rms)}，标准误差 {_fmt(g.standard_error)}，"
+            f"期望 G = {_fmt(g.expected_rms)}，b_ap = {_fmt(g.b_ap)}，"
+            f"截断比例 {_fmt(g.truncated_fraction)}{flag}。"
+        )
+        return _Result(obs, np.array([g.rms]))
 
     def _eval_reciprocity(self, obs: Any, *, absolute: bool) -> _Result:
         """Mean stops of the two criteria under Kodak's paired development change (spec 6.8,
@@ -472,12 +549,19 @@ def _match(obs_list: Sequence[Any], metric_target: str, kinds: tuple[str, ...]) 
     return [o for o in obs_list if o.kind in kinds and (o.item_id == metric_target)]
 
 
+def _result(obs: Any, ev: _Evaluator, results: dict[_ResultKey, _Result]) -> _Result:
+    key = _result_key(obs)
+    if key not in results:
+        results[key] = ev.evaluate(obs)
+    return results[key]
+
+
 def _pair_rows(
     pair: _PairReport,
     ids: Sequence[str],
     obs_list: Sequence[Any],
     ev: _Evaluator,
-    results: dict[str, _Result],
+    results: dict[_ResultKey, _Result],
     only: Sequence[str] | None,
 ) -> None:
     """Score every applicable metric id of the pair (spec 8.3 pair-metric table)."""
@@ -486,9 +570,7 @@ def _pair_rows(
     table: list[Any] = [o for o in obs_list if o.kind == "table_ci"]
 
     def res(obs: Any) -> _Result:
-        if obs.item_id not in results:
-            results[obs.item_id] = ev.evaluate(obs)
-        return results[obs.item_id]
+        return _result(obs, ev, results)
 
     for mid in ids:
         metric, target = mid.split(":", 1)
@@ -695,14 +777,12 @@ def _time_to_ci56(
     return math.nan
 
 
-def _time_ratio(train_obs: Sequence[Any], cond: Any) -> float:
+def _time_ratio(train_obs: Sequence[Any], cond: Any, tank_ml: float) -> float:
     """``r = t_TriX x D-76(20 C, same tank, same dilution) / t_TriX x X(T, ...)`` (spec 8.1)."""
-    t_x = _time_to_ci56(
-        train_obs, cond.developer, cond.dilution, float(cond.tank.volume_ml), cond.temperature_c
-    )
+    t_x = _time_to_ci56(train_obs, cond.developer, cond.dilution, tank_ml, cond.temperature_c)
     t_d = math.nan
     for dilution in (cond.dilution, "stock"):
-        t_d = _time_to_ci56(train_obs, "d-76", dilution, float(cond.tank.volume_ml), 20.0)
+        t_d = _time_to_ci56(train_obs, "d-76", dilution, tank_ml, 20.0)
         if math.isfinite(t_d):
             break
     return t_d / t_x if math.isfinite(t_d) and math.isfinite(t_x) and t_x > 0 else math.nan
@@ -711,20 +791,27 @@ def _time_ratio(train_obs: Sequence[Any], cond: Any) -> float:
 def _baseline_ci(train_obs: Sequence[Any], cond: Any, t: float) -> float:
     from darkroom_atlas.validate.metrics import ci_at_times
 
-    r = _time_ratio(train_obs, cond)
+    # Spec 8.1: if Tri-X lacks the requested tank, use the small tank for both
+    # sides of the ratio and the T-Max reference, keeping temperature and dilution.
+    tank_ml = float(cond.tank.volume_ml)
+    r = _time_ratio(train_obs, cond, tank_ml)
+    if not math.isfinite(r) and tank_ml != _SMALL_TANK_ML:
+        tank_ml = _SMALL_TANK_ML
+        r = _time_ratio(train_obs, cond, tank_ml)
     if not math.isfinite(r):
         return math.nan
-    for o in train_obs:
-        c = o.condition
-        if (
-            o.kind == "ci"
-            and c is not None
-            and c.material_id == "kodak/t-max-100"
-            and c.developer == "d-76"
-            and abs(float(c.tank.volume_ml) - float(cond.tank.volume_ml)) < 1e-6
-            and c.dilution == (cond.dilution if cond.dilution in ("stock", "1+1") else "stock")
-        ):
-            return float(ci_at_times(o.x, o.y, np.array([t * r]))[0])
+    for dilution in (cond.dilution, "stock"):
+        for o in train_obs:
+            c = o.condition
+            if (
+                o.kind == "ci"
+                and c is not None
+                and c.material_id == "kodak/t-max-100"
+                and c.developer == "d-76"
+                and abs(_tank_volume(o) - tank_ml) < 1e-6
+                and c.dilution == dilution
+            ):
+                return float(ci_at_times(o.x, o.y, np.array([t * r]))[0])
     return math.nan
 
 
@@ -732,7 +819,7 @@ def _headline(
     pair: _PairReport,
     held_obs: Sequence[Any],
     train_obs: Sequence[Any],
-    results: dict[str, _Result],
+    results: dict[_ResultKey, _Result],
     ev: _Evaluator,
 ) -> None:
     """Held-out headline number and the naive baseline's (spec 8.1 item 3)."""
@@ -748,8 +835,7 @@ def _headline(
         for o in mine:
             if o.kind not in ("ci", "table_ci"):
                 continue
-            r = results.get(o.item_id) or ev.evaluate(o)
-            results[o.item_id] = r
+            r = _result(o, ev, results)
             err.extend(r.err.tolist())
             for t, y in zip(o.x, o.y, strict=True):
                 base.append(_baseline_ci(train_obs, o.condition, float(t)) - float(y))
@@ -765,10 +851,9 @@ def _headline(
         for o in mine:
             if o.kind != "density":
                 continue
-            r = results.get(o.item_id) or ev.evaluate(o)
-            results[o.item_id] = r
+            r = _result(o, ev, results)
             err.extend(r.err.tolist())
-            base.extend(_baseline_density(train_obs, o).tolist())
+            base.extend(_baseline_density(train_obs, o, ev.curve_of).tolist())
         pair.headline = _rms(np.array(err)) if err else None
         pair.baseline = _rms(np.array(base)) if base else None
         pair.baseline_note = (
@@ -778,7 +863,9 @@ def _headline(
         )
 
 
-def _baseline_density(train_obs: Sequence[Any], o: Any) -> np.ndarray:
+def _baseline_density(
+    train_obs: Sequence[Any], o: Any, curve_of: Callable[[str], Any]
+) -> np.ndarray:
     """T-Max x D-76 curves interpolated linearly in time at ``t * r`` (spec 8.1), per log H."""
     c = o.condition
     t = float(c.times_s[0])
@@ -796,7 +883,10 @@ def _baseline_density(train_obs: Sequence[Any], o: Any) -> np.ndarray:
     if not math.isfinite(r) or len(d76) < 2:
         return np.full(o.x.shape, math.nan)
     times = np.array([x.condition.times_s[0] for x in d76])
-    curves = np.array([PchipInterpolator(x.x, x.y, extrapolate=False)(o.x) for x in d76])
+    # Cropping the training curves at their *own* speed points would remove
+    # usable reference coverage at the requested exposures.
+    refs = [curve_of(x.item_id) for x in d76]
+    curves = np.array([PchipInterpolator(x.x, x.y, extrapolate=False)(o.x) for x in refs])
     target = t * r
     out = np.empty(o.x.size)
     for j in range(o.x.size):
@@ -912,7 +1002,7 @@ def _check_freeze(
         problems.append("split_registry_sha256 differs from the registry")
     if record.metrics_code_sha256 != metrics_code_sha256():
         problems.append(
-            "metrics_code_sha256 differs from validate/metrics.py, reference.py, splits.py"
+            "metrics_code_sha256 differs from validate/metrics.py, reference.py, report.py, splits.py"
         )
     # The record names the commit it was frozen at and is itself rewritten after that commit
     # (by the freeze, then by this evaluation), so the record file is left out of both checks.
@@ -933,23 +1023,9 @@ def _check_freeze(
 
 def _unwritten(record: CalibrationRecord, library: Library) -> list[str]:
     """Parameters of ``record`` whose value in the data files is not the record's value."""
-    from darkroom_atlas.calibrate.parameters import CALIBRATION_PREFIX, parameter_value
+    from darkroom_atlas.calibrate.writeback import unwritten_parameters
 
-    scaled = {
-        r.name[len(CALIBRATION_PREFIX) :].rpartition("/")[0]
-        for r in record.parameters
-        if r.name.startswith(CALIBRATION_PREFIX) and r.name.endswith("/s_abs")
-    }
-    out = []
-    for r in record.parameters:
-        if r.name.startswith(CALIBRATION_PREFIX):
-            continue  # written as derived values (spec D1 7.1)
-        film = r.name.partition(":")[0].removeprefix("films/")
-        if film in scaled and (r.name.endswith(".alpha0") or r.name.endswith(".amplitude")):
-            continue  # s_abs is folded into these
-        if not math.isclose(parameter_value(library, r.name), r.value, rel_tol=1e-9, abs_tol=1e-12):
-            out.append(r.name)
-    return out
+    return unwritten_parameters(record, library)
 
 
 def freeze_record(library: Library, run_id: str | None = None) -> CalibrationRecord:
@@ -1120,6 +1196,7 @@ def validation_report(
     held_out: bool = False,
     after_unblinding: bool = False,
     run_id: str | None = None,
+    start: Path | None = None,
     pairs: Sequence[str] | None = None,
     only: Sequence[str] | None = None,
 ) -> Path:
@@ -1131,7 +1208,9 @@ def validation_report(
     ``held_out=True`` follows spec 8.4: it refuses unless the record is frozen and the freeze
     matches this checkout (thresholds, hashes, commit, clean tree), evaluates the held-out pairs
     and marks the record evaluated. It refuses a partial run and a film without held-out pairs,
-    so neither can use up the single evaluation.
+    so neither can use up the single evaluation. A start file previews an in-memory
+    training model without selecting or updating a calibration record. A repeat after unblinding writes a new
+    report and leaves the original scores in the frozen record.
     """
     from darkroom_atlas import ATLAS_VERSION
     from darkroom_atlas.validate.reference import (
@@ -1157,15 +1236,35 @@ def validation_report(
             raise ValueError("a held-out evaluation cannot be partial (--pair / --only)")
         if not any(PAIR_TIERS[k] == "held_out" for k in pairs_all):
             raise ValueError(f"{material_id!r} has no held-out pairs to evaluate")
-    record = _latest_record(library, run_id)
+    train_view = TrainingLibrary(library)
+    preview = None
+    if start is not None:
+        from darkroom_atlas.calibrate.fit import load_start_values, start_library
+
+        if run_id is not None or held_out or after_unblinding:
+            raise ValueError(
+                "--start is training only and excludes --run-id, --held-out and --after-unblinding"
+            )
+        overlay = start_library(train_view, load_start_values(start))
+        ctx = dataclasses.replace(ctx, library=overlay)
+        encoded = json.dumps(dict(overlay.overrides), sort_keys=True, allow_nan=False).encode()
+        preview = (Path(start).name, hashlib.sha256(encoded).hexdigest(), len(overlay.overrides))
+        record = None
+    else:
+        record = _latest_record(library, run_id)
     if held_out:
         path = record_path(library, record.run_id) if record is not None else None
         record = _check_freeze(record, after_unblinding=after_unblinding, path=path)
+    if record is not None and (missing := _unwritten(record, library)):
+        raise FreezeError(
+            f"report refused: active data differ from calibration {record.run_id!r} "
+            f"({len(missing)} values, including {missing[0]}). "
+            "Use matching data or preview a training checkpoint with --start."
+        )
     selected = [k for k in pairs_all if pairs is None or k[1] in pairs or f"{k[0]}/{k[1]}" in pairs]
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    train_view = TrainingLibrary(library)
     train_obs_all = training_observations(train_view)
     time_of = {
         o.item_id: float(o.condition.times_s[0])
@@ -1180,22 +1279,26 @@ def validation_report(
     def curve_of(item_id: str) -> Any:
         try:
             return train_view.reference_curve(item_id)
-        except LeakageError:  # held-out curves are read through the base library
+        except LeakageError:
+            if not held_out:
+                raise
             return library.reference_curve(item_id)
 
+    train_obs_all = [_report_grid(o, curve_of) for o in train_obs_all]
+    held_obs_all = [_report_grid(o, curve_of) for o in held_obs_all]
     ev = _Evaluator(ctx, curve_of, time_of)
-    results: dict[str, _Result] = {}
+    results: dict[_ResultKey, _Result] = {}
     reports: list[_PairReport] = []
+    scoring: list[tuple[_PairReport, list[str], list[Any]]] = []
     all_obs: list[Any] = []
     for key in selected:
         tier = PAIR_TIERS[key]
         pair = _PairReport(key[0], key[1], tier, partial=partial)
+        reports.append(pair)
         if tier == "predicted":
-            reports.append(pair)
             continue
         if tier == "held_out" and not held_out:
             pair.evaluated = False
-            reports.append(pair)
             continue
         source = held_obs_all if tier == "held_out" else train_obs_all
         mine = [
@@ -1209,18 +1312,26 @@ def validation_report(
             )
         ]
         ids = [m for m in PAIR_METRICS[key] if only is None or any(s in m for s in only)]
-        wanted = [o for o in mine if _needed(o, ids)]
-        ev.prepare(wanted)
+        all_obs.extend(o for o in mine if _needed(o, ids))
+        scoring.append((pair, ids, mine))
+
+    # A check can need another snapshot of a strip already used by a scored metric.
+    # Share the simulation, keeping those checks outside the scores and the headline.
+    checks = []
+    if not partial:
+        checks = [
+            o
+            for o in within_check_observations(train_view)
+            if o.condition is not None and o.condition.material_id == material_id
+        ]
+    ev.prepare([*all_obs, *checks])
+    for pair, ids, mine in scoring:
         _pair_rows(pair, ids, mine, ev, results, only)
-        if tier == "held_out" and not partial:
+        if pair.tier == "held_out" and not partial:
             _headline(pair, held_obs_all, train_obs_all, results, ev)
-        all_obs.extend(wanted)
-        reports.append(pair)
 
     figures = _write_outputs(out_dir, reports, results, all_obs, ctx)
-    within = (
-        _within_rows(within_check_observations(train_view), ev, material_id) if not partial else []
-    )
+    within = _within_rows(checks, ev)
     reciprocity_rows = _reciprocity_rows(ev, material_id, out_dir)
     md = _render(
         material_id,
@@ -1236,12 +1347,15 @@ def validation_report(
         partial,
         out_dir,
         reciprocity=reciprocity_rows,
+        preview=preview,
+        diagnostics=ev.diagnostics,
     )
     path = out_dir / "report.md"
     path.write_text(md, encoding="utf-8")
 
     evaluated_held = any(p.tier == "held_out" and p.evaluated for p in reports)
-    if held_out and not partial and evaluated_held and record is not None:
+    # Re-evaluation after unblinding must never replace the preregistered scores (8.4).
+    if held_out and evaluated_held and record is not None and not record.held_out_evaluated:
         sha = thresholds_sha256()
         new = [
             PairStatus(
@@ -1296,14 +1410,9 @@ def _needed(o: Any, ids: Sequence[str]) -> bool:
     return False
 
 
-def _within_rows(
-    obs: Sequence[Any], ev: _Evaluator, material_id: str
-) -> list[tuple[str, str, float, str]]:
+def _within_rows(obs: Sequence[Any], ev: _Evaluator) -> list[tuple[str, str, float, str]]:
     rows = []
-    strip_kinds = ("density", "ci", "table_ci", "speed")
-    mine = [o for o in obs if o.condition is not None and o.condition.material_id == material_id]
-    ev.prepare([o for o in mine if o.kind in strip_kinds])
-    for o in mine:
+    for o in obs:
         absolute = o.kind == "spectral"
         r = ev.evaluate(o, absolute=absolute)
         err = r.err
@@ -1386,7 +1495,7 @@ def _reciprocity_rows(
 def _write_outputs(
     out_dir: Path,
     reports: list[_PairReport],
-    results: dict[str, _Result],
+    results: dict[_ResultKey, _Result],
     observations: Sequence[Any],
     ctx: RunContext,
 ) -> list[Path]:
@@ -1394,11 +1503,13 @@ def _write_outputs(
     figures: list[Path] = []
     seen = set()
     by_pair: dict[str, list[Any]] = {}
+    groups: dict[str, list[Any]] = {}
     for o in observations:
-        if o.item_id in seen or o.item_id not in results:
+        result_key = _result_key(o)
+        if result_key in seen or result_key not in results:
             continue
-        seen.add(o.item_id)
-        r = results[o.item_id]
+        seen.add(result_key)
+        r = results[result_key]
         base = _slug(o.item_id)
         if o.kind == "density":
             _write_csv(
@@ -1423,23 +1534,19 @@ def _write_outputs(
                 out_dir / "csv" / f"{base}.csv", ["x", "reference", "simulated"], [o.x, o.y, r.sim]
             )
             by_pair.setdefault(f"{o.condition.material_id}|{o.item_id}|{o.kind}", []).append((o, r))
-    cells = [
-        (o, results[o.item_id])
-        for o in observations
-        if o.kind == "table_ci" and o.item_id in results
-    ]
-    groups: dict[str, list[Any]] = {}
-    for o, r in cells:
-        groups.setdefault(f"{o.condition.material_id}|{o.condition.developer}", []).append((o, r))
+        elif o.kind == "table_ci":
+            key = f"{o.condition.material_id}|{o.condition.developer}"
+            groups.setdefault(key, []).append((o, r))
     for key, items in groups.items():
         name = _slug(key)
         _write_csv(
             out_dir / "csv" / f"table_ci_{name}.csv",
-            ["t_cell_s", "ci_aim", "ci_simulated"],
+            ["t_cell_s", "ci_aim", "ci_simulated", "temperature_c"],
             [
                 np.array([o.x[0] for o, _ in items]),
                 np.array([o.y[0] for o, _ in items]),
                 np.array([r.sim[0] for _, r in items]),
+                np.array([o.condition.temperature_c for o, _ in items]),
             ],
         )
         fig = out_dir / f"table_ci_{name}.svg"
@@ -1485,11 +1592,20 @@ def _render(
     out_dir,
     *,
     reciprocity=(),
+    preview=None,
+    diagnostics=(),
 ) -> str:
     commit, clean = _git_state()
     tree_sha, files = _data_hashes(Path(library.root))
     _write_csv_text(out_dir / "data_hashes.csv", files)
     L: list[str] = [f"# 验证报告：{material_id}", ""]
+    if preview is not None:
+        filename, digest, count = preview
+        L += [
+            f"**训练预览**：内存中应用 `{filename}` 的 {count} 个参数。未写回数据或标定记录。",
+            f"参数值 SHA-256：`{digest}`（按参数名排序的 JSON）。",
+            "",
+        ]
     if after_unblinding:
         L += [
             "**解盲后**：本次评估在唯一一次留出评估之后进行，标题数字不再是预注册的预测误差（spec 8.4）。",
@@ -1608,7 +1724,10 @@ def _render(
                 f"{_fmt(sim, 3)} | {info} |"
             )
         L += ["", "数值见 `csv/reciprocity.csv`。", ""]
-    L += _parameter_section(record)
+    if diagnostics:
+        L += ["## MTF 与颗粒度", "", *diagnostics, ""]
+    if preview is None:
+        L += _parameter_section(record)
     L += ["## 图与数据", ""]
     L += [f"- ![{f.stem}]({f.name})" for f in figures] or [
         "- 没有生成图（未安装 `report` 依赖组：`uv sync --group report`，或没有可画的曲线）。"

@@ -221,6 +221,10 @@ def validate_command(
         str | None,
         typer.Option("--run-id", help="Calibration record (default: the newest)."),
     ] = None,
+    start: Annotated[
+        Path | None,
+        typer.Option("--start", help="Preview start or checkpoint JSON in memory (training only)."),
+    ] = None,
     pair: Annotated[
         list[str] | None,
         typer.Option("--pair", help="Only this developer (repeatable): a quick partial report."),
@@ -252,6 +256,7 @@ def validate_command(
             held_out=held_out,
             after_unblinding=after_unblinding,
             run_id=run_id,
+            start=start,
             pairs=pair,
             only=only,
         )
